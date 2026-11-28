@@ -13,7 +13,16 @@ name: release
 #   This workflow is NOT a required check, and the path filter is safe for that reason: a skipped
 #   run leaves no required check "Pending", so it cannot block another pull request. (rust.yml has
 #   no path filter because its jobs are required checks.)
-# - workflow_dispatch: the same as the pull request run, for a branch chosen by hand.
+# - workflow_dispatch: the same as the pull request run, for a branch chosen by hand. It never
+#   reaches the release job, not even when it is started on an existing `v*` tag: only a push of
+#   a tag does.
+#
+# Where the gates really are: the checks in `validate` (tag format and version, default branch,
+# environment reviewer) run from the release.yml of the tagged commit itself, so a person who can
+# push a tag can push a tag whose workflow skips them. They catch mistakes. What stops a wrong
+# release is outside this file and owned by the repository owner: the tag ruleset on `v*` (who may
+# create, update or delete the tag, and no forced updates) and the `release` environment (required
+# reviewer and the `v*` tag policy).
 # Layer tags (`layer-v*`, spec section 15) do not start with `v`, so they do not trigger it.
 #
 # Runner images (decision-25 follow-up, TASK-55.8.2): the images are named, not `-latest`, so a
@@ -41,6 +50,11 @@ on:
 
 permissions:
   contents: read
+
+# bash with -eo pipefail on every runner, so a failing command on the left of a pipe fails the step.
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -209,12 +223,16 @@ jobs:
         run: |
           binary="target/$TARGET/dist/alz"
           ldd "$binary" || true
-          if readelf -d "$binary" | grep -q '(NEEDED)'; then
+          # The output is kept in a variable first: with pipefail, a `grep -q` that stops reading
+          # early could fail the pipe (SIGPIPE) and hide a match.
+          dynamic=$(readelf -d "$binary")
+          segments=$(readelf -l "$binary")
+          if grep -q '(NEEDED)' <<< "$dynamic"; then
             echo "::error::$TARGET links a shared library"
-            readelf -d "$binary"
+            echo "$dynamic"
             exit 1
           fi
-          if readelf -l "$binary" | grep -q 'INTERP'; then
+          if grep -q 'INTERP' <<< "$segments"; then
             echo "::error::$TARGET names a dynamic loader"
             exit 1
           fi
@@ -252,13 +270,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The only job that writes to the repository, and the only one that signs. It runs for a tag
-  # only, after `release` is approved in the repository settings. contents: write is for the
+  # The only job that writes to the repository, and the only one that signs. It runs for the push
+  # of a tag only (not for a manual run, even one started on a tag), after `release` is approved
+  # in the repository settings. contents: write is for the
   # release, id-token: write for the keyless signature, attestations: write for storing it. The
   # token is the workflow's own, so there is no secret to leak or to rotate.
   release:
     name: publish the GitHub release
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [validate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -267,8 +286,8 @@ jobs:
       contents: write # create the release and upload its files
       id-token: write # the keyless signature of the attestations (Sigstore, from the workflow's OIDC token)
       attestations: write # store the attestations with the repository
+    # The write token is given to the two steps that call the GitHub API, not to the whole job.
     env:
-      GH_TOKEN: ${{ github.token }}
       REPOSITORY: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.validate.outputs.version }}
@@ -310,25 +329,54 @@ jobs:
 
       # One attestation per archive: the subjects are the lines of SHA256SUMS.
       - name: Attest the build provenance of the archives
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
 
-      # Prove the attestations before the release is published: each archive must verify against
-      # this repository, this workflow file and this tag.
+      # Prove the attestations before the release is published. Each archive must verify against
+      # this repository, this workflow file, this tag and this commit, and not come from a
+      # self-hosted runner. First against the bundle the attest step just wrote, which needs no
+      # lookup and so does not wait for the attestation API to catch up, then online against the
+      # stored attestation.
       - name: Verify the attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          COMMIT: ${{ github.sha }}
         run: |
-          for archive in dist/alz-*.tar.gz; do
-            gh attestation verify "$archive" \
+          verify() {
+            gh attestation verify "$@" \
               --repo "$REPOSITORY" \
               --signer-workflow "$REPOSITORY/.github/workflows/release.yml" \
-              --source-ref "refs/tags/$TAG"
+              --source-ref "refs/tags/$TAG" \
+              --source-digest "$COMMIT" \
+              --deny-self-hosted-runners
+          }
+          for archive in dist/alz-*.tar.gz; do
+            verify "$archive" --bundle "$BUNDLE"
+            verify "$archive"
           done
+
+      # The tag could have been moved between the approval and now (the tag ruleset forbids it as
+      # well): the release is made only if the tag still names the commit that was built.
+      - name: Check that the tag still names the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          current=$(gh api "repos/$REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          if [ "$current" != "$COMMIT" ]; then
+            echo "::error::the tag $TAG names $current now, not the built commit $COMMIT"
+            exit 1
+          fi
 
       # The notes are the matching CHANGELOG.md section; without one, GitHub generates them.
       # The release is made as a draft and published after every file is uploaded, so nobody
       # sees a release with some of its files missing. A version with a `-` is a pre-release.
       - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           scripts/release/changelog-section.sh "$VERSION" > notes.md
           flags=(--draft --verify-tag --title "$TAG")

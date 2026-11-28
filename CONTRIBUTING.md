@@ -223,6 +223,21 @@ crate, so it cannot do I/O or reach core internals. To write one:
   owner's identity, because the owner's personal layer declares it. It applies only in the
   owner's clone: in yours, tell your coding agent to commit as you. An agent's commit ends with
   a `Co-Authored-By:` trailer naming the agent.
-- Releases are published only by CI. Never publish, tag or yank a release from your machine.
+- Releases are published only by CI. Never publish, tag or yank a release from your machine. See
+  [Releases](#releases).
 - This repository is public. Never put client, employer or private project names, secrets or
   paths from your machine into code, tests, docs, tasks or commit messages.
+
+## Releases
+
+The owner publishes a release by pushing a tag `v<version>`, and CI does the rest
+(`.github/workflows/release.yml`). The tag must equal the version of `crates/alz`. CI builds the
+four binaries (`aarch64` and `x86_64` macOS, static `x86_64` and `aarch64` Linux), and the release
+job waits for the owner's approval in the `release` environment. It then attests each archive and
+creates the GitHub release with its SHA-256 sums. No token or secret is involved.
+
+To check a change to the release build before any tag exists, open a pull request: a change to the
+workflow, `scripts/release/`, `Cargo.toml`, `Cargo.lock`, `mise.toml` or `mise.lock` runs the four
+builds without attesting or publishing (it is not a required check). To build one target on your
+own machine with the release profile, run `TARGET=<triple> mise run dist:build`; the binary is
+`target/<triple>/dist/alz`. After changing the workflow, run `mise run workflows:lint`.

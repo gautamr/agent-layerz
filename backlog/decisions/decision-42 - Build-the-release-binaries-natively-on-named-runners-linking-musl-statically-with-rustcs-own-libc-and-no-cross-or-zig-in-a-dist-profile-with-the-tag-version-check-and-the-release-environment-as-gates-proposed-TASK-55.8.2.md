@@ -61,12 +61,22 @@ pinned image), `cargo-zigbuild` (zig as the linker, a new tool to pin), or the n
    `LICENSE` and `README.md`. Each has `<archive>.sha256`, and the release has one `SHA256SUMS` and a
    GitHub build attestation per archive. The names carry the OS and architecture keywords that
    mise's github backend scores (`aarch64`, `x86_64`, `darwin`, `linux`, `musl`).
-5. **Gates.** The tag must be `v<semver>` (no build metadata) and its version must equal
-   `crates/alz/Cargo.toml`'s; the tagged commit must be on the default branch; the `release`
+5. **Gates.** In the workflow, the tag must be `v<semver>` (no build metadata) and its version must
+   equal `crates/alz/Cargo.toml`'s; the tagged commit must be on the default branch; the `release`
    environment must exist with at least one reviewer, because a job that names a missing environment
-   creates it without protection. All three fail before anything is built. Only the release job has
-   `contents: write`, `id-token: write` and `attestations: write`; it signs and verifies the
-   attestations before it publishes a draft release.
+   creates it without protection. All three fail before anything is built. The release job runs only
+   for the push of a tag (`github.event_name == 'push'`), never for a manual run on a tag. Only the
+   release job has `contents: write`, `id-token: write` and `attestations: write`, and the write token
+   reaches only the steps that call the API. Before it publishes a draft release it verifies each
+   archive's attestation, from the bundle and online, against the repository, this workflow file, the
+   tag, the commit (`--source-digest`) and no self-hosted runner, and it checks that the tag still
+   names the built commit.
+
+   **These in-workflow gates are not the security boundary.** They run from the `release.yml` of the
+   tagged commit itself, so a person who can push a tag can push one whose workflow leaves them out;
+   they catch mistakes. The gates that hold are the owner's settings outside the workflow: the tag
+   ruleset on `v*` (creation, update, deletion and non-fast-forward restricted to the owner), and the
+   `release` environment's required reviewer and its `v*` tag policy.
 6. **Runners are named**, not `-latest`, so a release does not change its build machine when
    GitHub moves a label. Raising an image is routine upkeep, done as its own change.
 7. **Build proof before a tag.** The build matrix also runs on a pull request that changes the
@@ -81,7 +91,7 @@ pinned image), `cargo-zigbuild` (zig as the linker, a new tool to pin), or the n
   runner has none), and the spec tests run on the host targets in rust.yml, not on the musl builds.
 - The first tag is the first run of the attest, verify and release steps. They are checked by
   reading, by `actionlint` and `zizmor`, and, for the scripts, locally, not by a run.
-- The owner creates the `release` environment with a required reviewer (TASK-55.8.1) before the
-  first tag; the workflow refuses to run without it. The owner may also limit the environment to
-  tags `v*` and add a tag ruleset, which this workflow does not do.
+- The owner's settings are part of the release design: the `release` environment (required reviewer,
+  `v*` tag policy) and the tag ruleset on `v*` exist (TASK-55.8.1). Weakening either removes a real
+  gate, and the workflow cannot restore it.
 - A new C dependency, or a change of `crt-static` or of the musl target list, reopens decision 1.
