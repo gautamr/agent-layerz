@@ -130,6 +130,43 @@ mod tests {
         assert_refused(&run, "error [settings] l:settings.yaml:1:1: ");
     }
 
+    /// Spec §7.9: under `codex:`, `features.hooks` and `features.codex_hooks` duplicate a first-class
+    /// item and are refused below the top level too, and `profile` and `profiles` are reserved
+    /// keys. Each is the error `settings` naming the file and the key path, and no value is printed.
+    #[test]
+    fn codex_keys_that_duplicate_a_first_class_item_or_are_reserved_are_each_refused_without_their_value()
+     {
+        let cases = [
+            (
+                "codex:\n  features:\n    hooks: sentinel-value-7\n",
+                "codex.features.hooks",
+            ),
+            (
+                "codex:\n  features:\n    codex_hooks: sentinel-value-7\n",
+                "codex.features.codex_hooks",
+            ),
+            (
+                "codex:\n  nested:\n    features:\n      hooks: sentinel-value-7\n",
+                "codex.**.features.hooks",
+            ),
+            ("codex:\n  profile: sentinel-value-7\n", "codex.profile"),
+            (
+                "codex:\n  profiles:\n    work:\n      model: sentinel-value-7\n",
+                "codex.profiles",
+            ),
+        ];
+        for (settings, path) in cases {
+            let run = lint(&[("settings.yaml", settings)]);
+            assert_refused(&run, "error [settings] l:settings.yaml:");
+            assert!(run.stderr.contains(path), "{path}: {}", run.stderr);
+            assert!(
+                !run.stderr.contains("sentinel-value-7"),
+                "{path}: the value is printed: {}",
+                run.stderr
+            );
+        }
+    }
+
     #[test]
     fn an_mcp_file_with_a_definition_that_is_not_a_mapping_is_an_error() {
         let run = lint(&[("mcp.yaml", "servers: 1\n")]);

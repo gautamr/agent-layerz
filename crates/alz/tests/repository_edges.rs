@@ -258,4 +258,90 @@ mod tests {
             );
         }
     }
+
+    /// Spec §4.3 "Writing" and §13.30: a file that `layer.lock` lists and that the build still makes,
+    /// whose bytes no longer match the recorded hash and that has no generated mark, is not alz's
+    /// own. The build reports the collision, exits 1, and leaves the file and the rest of the
+    /// repository byte for byte as they were.
+    #[test]
+    fn a_lock_listed_file_without_the_mark_and_with_another_hash_is_not_overwritten() {
+        let world = World::new(&[("instructions/00-core.md", "Keep it small.\n")]);
+        let first = world.alz(&["build"]);
+        assert_eq!((first.code, first.stderr.as_str()), (0, ""));
+        let lock = world.scratch.read_text("repo/layer.lock").expect("read");
+        assert!(
+            lock.contains("AGENTS.md"),
+            "the lock lists AGENTS.md: {lock}"
+        );
+        world
+            .scratch
+            .put("repo/AGENTS.md", "Written by hand, with no header.\n")
+            .expect("written");
+        world
+            .scratch
+            .put(
+                "personal/instructions/00-core.md",
+                "Keep it small, and say so.\n",
+            )
+            .expect("written");
+        let before = read_tree(world.scratch.path()).expect("read");
+        let run = world.alz(&["build"]);
+        assert_eq!((run.code, run.stdout.as_str()), (1, ""), "{}", run.stderr);
+        assert!(
+            run.stderr.contains("error [collision] AGENTS.md: "),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(
+            world.scratch.read_text("repo/AGENTS.md").expect("read"),
+            "Written by hand, with no header.\n"
+        );
+        assert_eq!(read_tree(world.scratch.path()).expect("read"), before);
+    }
+
+    /// Spec §4.3 "Writing" and §13.30: a file that `layer.lock` lists, that the build no longer
+    /// makes and that is not alz's own any more (no mark, another hash) is never deleted. Under a
+    /// folder the adapter manages it is a collision, so the build exits 1 and the tree is unchanged.
+    #[test]
+    fn a_lock_listed_file_that_is_no_longer_made_and_is_not_alzs_own_is_not_deleted() {
+        let world = World::new(&[
+            ("instructions/00-core.md", "Keep it small.\n"),
+            ("agents/helper.md", AGENT),
+        ]);
+        let first = world.alz(&["build"]);
+        assert_eq!((first.code, first.stderr.as_str()), (0, ""));
+        let lock = world.scratch.read_text("repo/layer.lock").expect("read");
+        assert!(
+            lock.contains(".claude/agents/helper.md"),
+            "the lock lists the agent: {lock}"
+        );
+        world
+            .scratch
+            .put(
+                "repo/.claude/agents/helper.md",
+                "---\nname: helper\n---\nMine, with no header.\n",
+            )
+            .expect("written");
+        world
+            .scratch
+            .remove_file("personal/agents/helper.md")
+            .expect("removed");
+        let before = read_tree(world.scratch.path()).expect("read");
+        let run = world.alz(&["build"]);
+        assert_eq!((run.code, run.stdout.as_str()), (1, ""), "{}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("error [collision] .claude/agents/helper.md: "),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(read_tree(world.scratch.path()).expect("read"), before);
+        assert_eq!(
+            world
+                .scratch
+                .read_text("repo/.claude/agents/helper.md")
+                .expect("the file is still there"),
+            "---\nname: helper\n---\nMine, with no header.\n"
+        );
+    }
 }

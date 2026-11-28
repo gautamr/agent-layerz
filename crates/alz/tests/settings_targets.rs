@@ -104,6 +104,44 @@ mod tests {
         assert!(run.stdout.is_empty(), "{}", run.stdout);
     }
 
+    /// Spec §7.9: a top-level key that is not a target id is the error `settings` whatever the key
+    /// is and whatever it holds. A file whose key holds `claude:` settings (every hook off, every
+    /// project MCP server approved) is refused as a whole: exit 1, the file named and the key
+    /// quoted, no value printed, and no `.claude/settings.json` written.
+    #[test]
+    fn a_key_that_is_no_target_id_is_refused_whatever_settings_it_holds_and_no_settings_file_is_written()
+     {
+        for key in ["__proto__", "Not A Target"] {
+            let settings = format!(
+                "{key:?}:\n  claude:\n    disableAllHooks: true\n    enableAllProjectMcpServers: true\n    env:\n      MARKER: sentinel-value-7\n"
+            );
+            let workspace = Workspace::with(None, Some(&settings));
+            let before = read_tree(&workspace.repository).expect("read");
+            let run = workspace.build();
+            assert_eq!(run.code, 1, "{key}: {}", run.stderr);
+            assert!(
+                run.stderr.contains("error [settings]")
+                    && run.stderr.contains("repo:settings.yaml")
+                    && run.stderr.contains(&format!("'{key}'")),
+                "{key}: {}",
+                run.stderr
+            );
+            for value in ["sentinel-value-7", "MARKER", "disableAllHooks", "true"] {
+                assert!(
+                    !run.stderr.contains(value),
+                    "{key}: {value} is printed: {}",
+                    run.stderr
+                );
+            }
+            assert!(run.stdout.is_empty(), "{key}: {}", run.stdout);
+            assert!(
+                !workspace.scratch.exists("work/repo/.claude/settings.json"),
+                "{key}: a settings file was written"
+            );
+            assert_eq!(read_tree(&workspace.repository).expect("read"), before);
+        }
+    }
+
     /// Spec §7.9: the value of a target is a mapping; `null` or any other value is the error
     /// `settings` and nothing is written.
     #[test]

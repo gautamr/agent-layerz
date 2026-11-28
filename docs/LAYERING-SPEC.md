@@ -4266,10 +4266,11 @@ environment unless a case sets them, because `mise run` and an agent session pas
     - A `git:` source with credentials is the error `source`, and the token appears nowhere.
     - Each of these holds for `alz build` as well, and the pre-commit hook case for `alz check`
       (TASK-52, TASK-53, TASK-63, TASK-69).
-29. **Settings and MCP keys** (TASK-55.5): a
-    settings or MCP file whose top-level key is not a known target is refused, whatever the key.
-    For `settings.yaml` the known targets are `claude` and `codex`; for `mcp.yaml` the keys are
-    server ids (§7.7). Through `alz lint --layer` the refusal is an error naming the file; through
+29. **Settings and MCP keys** (TASK-55.5, TASK-106): a
+    settings or MCP file whose top-level key is not accepted is refused, whatever the key.
+    For `settings.yaml` the accepted keys are target ids (§5.2 **Target ids**, §7.9), so `claude`,
+    `codex` and `antigravity` are accepted and `__proto__` and `Claude` are not; for `mcp.yaml` the
+    keys are server ids (§7.7). Through `alz lint --layer` the refusal is an error naming the file; through
     `alz build` it also writes no output.
 30. **The writer and generated headers** (TASK-55.6): each rule of §4.3 holds for `alz build`
     and, where it reports, for `alz check`. A file that `layer.lock` lists but whose bytes no
