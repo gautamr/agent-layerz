@@ -1,8 +1,11 @@
-//! `pty-run [--deadline-ms N] [--] program [argument...]`: runs the program with a
-//! pseudo-terminal as its standard input and this process's own standard output and standard
-//! error. What arrives on this process's standard input is typed into the terminal, and its end is
-//! the terminal's end of file. The exit code is the program's, `128 + signal` for a signal, 124
-//! when the program was killed at the deadline and 125 for a usage or set-up error. The driver
+//! `pty-run [--deadline-ms N] [--stderr-on-terminal | --stderr-on-another-terminal] [--] program
+//! [argument...]`: runs the program with a pseudo-terminal as its standard input and this
+//! process's own standard output and standard error. With `--stderr-on-terminal` the terminal is
+//! the program's standard error too, as in a person's window (`--stderr-on-another-terminal`: a
+//! second terminal), and what the program writes there is forwarded to this process's standard
+//! error. What arrives on this process's standard input is typed into the terminal, and its end
+//! is the terminal's end of file. The exit code is the program's, `128 + signal` for a signal,
+//! 124 when the program was killed at the deadline and 125 for a usage or set-up error. The driver
 //! keeps its end of the terminal open until it exits, so the terminal's hangup never ends it by a
 //! signal in place of its code, whatever the order of its input closing and the program ending.
 

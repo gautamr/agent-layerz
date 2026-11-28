@@ -5,7 +5,9 @@
 //! variable that makes `the_child_that_asks` run: it checks for a person, asks one question for
 //! each name it is given, and prints what happened to standard output. The terminal's settings are
 //! read back through `/dev/tty`, which under `pty-run` is the pseudo-terminal, so this file never
-//! touches standard input.
+//! touches standard input. The question is written to standard error, so the driver gives the child
+//! the terminal as its standard error too (`--stderr-on-terminal`) except in the tests that refuse
+//! for a standard error that is not that terminal.
 
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
@@ -22,6 +24,7 @@ mod tests {
     use alz_core::account::{AccountName, AgentSessionMarker, Answer, Confirmation};
     use alz_io::{EnvSnapshot, PersonAtTerminal};
     use alz_test_support::{pty_run_executable, test_executable};
+    use rustix::io::ioctl_fionread;
     use rustix::termios::tcgetattr;
 
     /// The names the child asks for, comma separated; unset in the tests of the whole file.
@@ -29,6 +32,9 @@ mod tests {
     /// How long a test waits for the child to print what it should.
     const PATIENCE: Duration = Duration::from_secs(20);
     const CTRL_C: &[u8] = b"\x03";
+    /// The number of the question before which the child waits until input is queued on the
+    /// terminal, so that a test can type before that question is shown; unset in most tests.
+    const WAIT_BEFORE: &str = "ALZ_TERMINAL_TEST_TYPED_AHEAD_BEFORE";
 
     #[expect(
         clippy::disallowed_methods,
@@ -36,6 +42,31 @@ mod tests {
     )]
     fn names_to_ask() -> Option<OsString> {
         std::env::var_os(NAMES)
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the re-run of this test binary receives its wait through its environment"
+    )]
+    fn question_to_wait_before() -> Option<usize> {
+        std::env::var(WAIT_BEFORE).ok().and_then(|n| n.parse().ok())
+    }
+
+    /// Waits until a byte is queued on the terminal for reading, so that what a test typed has
+    /// arrived before the question is asked.
+    fn wait_for_queued_input() {
+        let input = File::options()
+            .read(true)
+            .open("/dev/tty")
+            .expect("the child has a controlling terminal");
+        let waited = (0..1500).any(|_| {
+            let queued = ioctl_fionread(&input).is_ok_and(|queued| queued > 0);
+            if !queued {
+                thread::sleep(Duration::from_millis(10));
+            }
+            queued
+        });
+        assert!(waited, "no input arrived on the terminal");
     }
 
     /// The terminal's settings, as text that two reads compare.
@@ -81,6 +112,9 @@ mod tests {
         let before = settings_of_the_terminal();
         for (index, name) in names.to_str().expect("text").split(',').enumerate() {
             let asked = AccountName::try_from(name).expect("a name");
+            if question_to_wait_before() == Some(index + 1) {
+                wait_for_queued_input();
+            }
             let answer = person
                 .ask(&format!("Type {name}: "))
                 .expect("the question is asked");
@@ -157,14 +191,51 @@ mod tests {
         }
     }
 
-    /// The child under a pseudo-terminal, as a person's terminal.
-    fn on_terminal(names: &str, markers: &[(&str, &str)]) -> Running {
+    /// How the child's standard error is set when it runs under a pseudo-terminal.
+    #[derive(Clone, Copy)]
+    enum StandardError {
+        /// The terminal that is its standard input, as in a person's window.
+        SameTerminal,
+        /// A second terminal.
+        AnotherTerminal,
+        /// A pipe, which the driver's own standard error is.
+        Pipe,
+    }
+
+    impl StandardError {
+        fn option(self) -> Option<&'static str> {
+            match self {
+                Self::SameTerminal => Some("--stderr-on-terminal"),
+                Self::AnotherTerminal => Some("--stderr-on-another-terminal"),
+                Self::Pipe => None,
+            }
+        }
+    }
+
+    /// The child under a pseudo-terminal, with `errors` as its standard error, waiting for typed
+    /// input before the question numbered `wait_before`.
+    fn on_terminal_with(
+        errors: StandardError,
+        names: &str,
+        markers: &[(&str, &str)],
+        wait_before: Option<usize>,
+    ) -> Running {
         let mut command = Command::new(pty_run_executable().expect("the driver is built"));
+        command.args(["--deadline-ms", "60000"]);
+        command.args(errors.option());
         command
-            .args(["--deadline-ms", "60000", "--"])
+            .arg("--")
             .arg(test_executable().expect("the test executable"))
             .args(["--exact", "tests::the_child_that_asks", "--nocapture"]);
+        if let Some(question) = wait_before {
+            command.env(WAIT_BEFORE, question.to_string());
+        }
         spawn(command, names, markers)
+    }
+
+    /// The child under a pseudo-terminal, as a person's terminal.
+    fn on_terminal(names: &str, markers: &[(&str, &str)]) -> Running {
+        on_terminal_with(StandardError::SameTerminal, names, markers, None)
     }
 
     impl Running {
@@ -243,24 +314,113 @@ mod tests {
         );
     }
 
+    /// Spec §7.13: input typed before the question appears is discarded and never answers it.
     #[test]
-    fn answers_typed_before_their_question_are_read_by_the_question_they_answer() {
-        let mut child = on_terminal("client-a,client-a-api", &[]);
+    fn input_typed_before_the_first_question_is_discarded_and_never_confirms() {
+        let mut child = on_terminal_with(StandardError::SameTerminal, "client-a", &[], Some(1));
+        // Typed at once: the child asks only after the line is queued on its terminal.
+        child.type_in(b"client-a\n");
         child.wait_for_stderr("Type client-a: ");
-        child.type_in(b"client-a\nclient-a-api\n");
+        child.end_input();
         let finished = child.finish();
         assert_eq!(finished.code, Some(0), "{}", finished.stderr);
         assert!(
             finished
                 .stdout
-                .contains("answer 1: Answer::Line(..) Confirmed")
+                .contains("answer 1: Answer::Ended NotConfirmed"),
+            "{}",
+            finished.stdout
+        );
+        assert!(restored_every_time(&finished, 1), "{}", finished.stdout);
+    }
+
+    /// Spec §7.13: what is typed ahead of the second question is discarded when it is asked.
+    #[test]
+    fn an_answer_typed_ahead_of_the_second_question_is_discarded_and_never_confirms() {
+        let mut child = on_terminal_with(
+            StandardError::SameTerminal,
+            "client-a,client-a-api",
+            &[],
+            Some(2),
+        );
+        child.wait_for_stderr("Type client-a: ");
+        child.type_in(b"client-a\nclient-a-api\n");
+        child.wait_for_stderr("Type client-a-api: ");
+        child.end_input();
+        let finished = child.finish();
+        assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+        assert!(
+            finished
+                .stdout
+                .contains("answer 1: Answer::Line(..) Confirmed"),
+            "{}",
+            finished.stdout
         );
         assert!(
             finished
                 .stdout
-                .contains("answer 2: Answer::Line(..) Confirmed")
+                .contains("answer 2: Answer::Ended NotConfirmed"),
+            "{}",
+            finished.stdout
         );
         assert!(restored_every_time(&finished, 2), "{}", finished.stdout);
+    }
+
+    /// Spec §7.13: what is typed after the question is shown is the answer.
+    #[test]
+    fn input_typed_after_the_question_is_shown_still_answers_it() {
+        let mut child = on_terminal_with(StandardError::SameTerminal, "client-a", &[], Some(1));
+        child.type_in(b"nonsense\n");
+        child.wait_for_stderr("Type client-a: ");
+        child.type_in(b"client-a\n");
+        let finished = child.finish();
+        assert!(
+            finished
+                .stdout
+                .contains("answer 1: Answer::Line(..) Confirmed"),
+            "{}",
+            finished.stdout
+        );
+    }
+
+    /// Spec §7.13: the question is written to standard error, so a standard error that is not the
+    /// terminal of standard input refuses, and nothing is asked.
+    #[test]
+    fn standard_error_that_is_a_pipe_is_refused_before_anything_is_asked() {
+        let mut child = on_terminal_with(StandardError::Pipe, "client-a", &[], None);
+        child.type_in(b"client-a\n");
+        let finished = child.finish();
+        assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+        assert!(
+            finished
+                .stdout
+                .contains("refused: terminal=false markers=\n"),
+            "{}",
+            finished.stdout
+        );
+        assert!(!finished.stdout.contains("answer"));
+        assert!(!finished.stderr.contains("Type client-a"));
+    }
+
+    #[test]
+    fn standard_error_on_another_terminal_is_refused_before_anything_is_asked() {
+        let mut child = on_terminal_with(StandardError::AnotherTerminal, "client-a", &[], None);
+        child.type_in(b"client-a\n");
+        let finished = child.finish();
+        assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+        assert!(
+            finished
+                .stdout
+                .contains("refused: terminal=false markers=\n"),
+            "{}",
+            finished.stdout
+        );
+        assert!(!finished.stdout.contains("answer"));
+        assert!(
+            !finished.stderr.contains("Type client-a"),
+            "nothing was asked on the other terminal: {}",
+            finished.stderr
+        );
     }
 
     #[test]

@@ -7,20 +7,39 @@ use std::time::Duration;
 /// that a stuck program ends a test run rather than hanging it.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
 
-/// What the person who started `pty-run` asked for: a program to run on a terminal, and how long
-/// it may take.
+/// Where the program's standard error goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StandardError {
+    /// The driver's own standard error, which tells the two streams apart.
+    #[default]
+    Driver,
+    /// The same terminal as the program's standard input, as in a person's window. What the
+    /// program writes there is forwarded to the driver's standard error, with no carriage
+    /// returns added.
+    Terminal,
+    /// A second terminal, not the one that is the program's standard input. What the program
+    /// writes there is forwarded to the driver's standard error in the same way.
+    AnotherTerminal,
+}
+
+/// What the person who started `pty-run` asked for: a program to run on a terminal, how long it
+/// may take, and where its standard error goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
     deadline: Duration,
+    standard_error: StandardError,
     program: OsString,
     arguments: Vec<OsString>,
 }
 
-/// A command line that is not `[--deadline-ms N] [--] program [argument...]`.
+/// A command line that is not
+/// `[--deadline-ms N] [--stderr-on-terminal] [--] program [argument...]`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UsageError {
     /// No program was named.
-    #[error("no program to run; usage: pty-run [--deadline-ms N] [--] program [argument...]")]
+    #[error(
+        "no program to run; usage: pty-run [--deadline-ms N] [--stderr-on-terminal] [--] program [argument...]"
+    )]
     NoProgram,
     /// `--deadline-ms` has no value or a value that is not a number of milliseconds.
     #[error("--deadline-ms takes a whole number of milliseconds")]
@@ -48,15 +67,29 @@ impl Invocation {
         } else {
             DEFAULT_DEADLINE
         };
+        let standard_error = match rest.next_if(|argument| {
+            argument == "--stderr-on-terminal" || argument == "--stderr-on-another-terminal"
+        }) {
+            Some(option) if option == "--stderr-on-terminal" => StandardError::Terminal,
+            Some(_) => StandardError::AnotherTerminal,
+            None => StandardError::Driver,
+        };
         // One optional `--` separates the options from the program, so a program named like an
         // option stays reachable.
         drop(rest.next_if(|argument| argument == "--"));
         let program = rest.next().ok_or(UsageError::NoProgram)?;
         Ok(Self {
             deadline,
+            standard_error,
             program,
             arguments: rest.collect(),
         })
+    }
+
+    /// Where the program's standard error goes.
+    #[must_use]
+    pub fn standard_error(&self) -> StandardError {
+        self.standard_error
     }
 
     /// How long the program may run before the driver kills it.
@@ -80,7 +113,7 @@ impl Invocation {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_DEADLINE, Invocation, UsageError};
+    use super::{DEFAULT_DEADLINE, Invocation, StandardError, UsageError};
     use std::ffi::OsString;
     use std::time::Duration;
 
@@ -119,6 +152,27 @@ mod tests {
             Ok(DEFAULT_DEADLINE)
         );
         assert_eq!(invocation.map(|i| i.arguments().len()), Ok(2));
+    }
+
+    #[test]
+    fn standard_error_stays_the_drivers_unless_the_terminal_is_asked_for() {
+        assert_eq!(
+            parse(&["sh"]).map(|i| i.standard_error()),
+            Ok(StandardError::Driver)
+        );
+        assert_eq!(
+            parse(&["--stderr-on-terminal", "--", "sh"]).map(|i| i.standard_error()),
+            Ok(StandardError::Terminal)
+        );
+        assert_eq!(
+            parse(&["--stderr-on-another-terminal", "sh"]).map(|i| i.standard_error()),
+            Ok(StandardError::AnotherTerminal)
+        );
+        assert_eq!(
+            parse(&["--deadline-ms", "5", "--stderr-on-terminal", "sh"])
+                .map(|i| i.standard_error()),
+            Ok(StandardError::Terminal)
+        );
     }
 
     #[test]

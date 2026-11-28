@@ -161,8 +161,8 @@ pub struct PersonRefusal {
 #[must_use]
 pub fn not_a_person(command: AllowCommand, reason: &NotAPerson) -> PersonRefusal {
     let terminal = reason
-        .lacks_terminal()
-        .then(|| Message::new("standard input is not a terminal"));
+        .terminal_fault()
+        .map(|fault| Message::new(fault.reason()));
     let session = reason.agent_session().map(|session| {
         session
             .markers()

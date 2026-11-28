@@ -3,7 +3,10 @@
 //! [`run`] gives a program a pseudo-terminal as its standard input, with the terminal as its
 //! controlling terminal in a session of its own, and forwards the bytes of an input stream to that
 //! terminal. The program's standard output and standard error stay the driver's own, so a test
-//! that starts the `pty-run` binary with pipes still tells the two streams apart. The bytes a test
+//! that starts the `pty-run` binary with pipes still tells the two streams apart; a
+//! [`StandardError`] other than the driver's puts the program's standard error on that terminal
+//! or on a second one, as in a person's window, and forwards what is written there to the
+//! driver's standard error. The bytes a test
 //! sends are what a person types: a line, Ctrl-C (`0x03`), or the end of input, which the driver
 //! sends as the terminal's end-of-file character (`0x04`) once the input stream ends.
 //!
@@ -14,7 +17,7 @@ mod invocation;
 mod outcome;
 mod terminal;
 
-pub use invocation::{DEFAULT_DEADLINE, Invocation, UsageError};
+pub use invocation::{DEFAULT_DEADLINE, Invocation, StandardError, UsageError};
 pub use outcome::{DEADLINE_CODE, Outcome};
 
 use std::fs::File;
@@ -23,9 +26,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process_group};
-use rustix::termios::tcsetpgrp;
+use rustix::termios::{OptionalActions, OutputModes, tcgetattr, tcsetattr, tcsetpgrp};
 
 /// The terminal's end-of-file character in its default settings.
 const END_OF_FILE: u8 = 0x04;
@@ -80,19 +84,47 @@ pub fn run(invocation: &Invocation, input: impl Read + Send + 'static) -> Result
     let pair = terminal::open_pair().map_err(PtyError::Terminal);
     pair.and_then(|pair| {
         terminal::keep_open_until_exit(&pair.master).map_err(PtyError::Terminal)?;
-        let child = start(invocation, &pair)?;
-        wait_for(invocation, input, pair, child)
+        let errors = ErrorStream::of(invocation.standard_error()).map_err(PtyError::Terminal)?;
+        let child = start(invocation, &pair, &errors)?;
+        wait_for(invocation, input, pair, errors, child)
     })
     .map_err(|error| Failure { error })
 }
 
+/// Where the program's standard error goes, with the terminal it needs made.
+enum ErrorStream {
+    Driver,
+    SameTerminal,
+    AnotherTerminal(terminal::Pair),
+}
+
+impl ErrorStream {
+    fn of(wanted: StandardError) -> io::Result<Self> {
+        match wanted {
+            StandardError::Driver => Ok(Self::Driver),
+            StandardError::Terminal => Ok(Self::SameTerminal),
+            StandardError::AnotherTerminal => terminal::open_pair().map(Self::AnotherTerminal),
+        }
+    }
+}
+
 /// Starts the program on the terminal and makes its group the foreground group.
-fn start(invocation: &Invocation, pair: &terminal::Pair) -> Result<Child, PtyError> {
+fn start(
+    invocation: &Invocation,
+    pair: &terminal::Pair,
+    errors: &ErrorStream,
+) -> Result<Child, PtyError> {
     terminal::take_as_controlling_terminal(&pair.slave).map_err(PtyError::Terminal)?;
     let program_input = pair.slave.try_clone().map_err(PtyError::Terminal)?;
+    let program_errors = match errors {
+        ErrorStream::Driver => Stdio::inherit(),
+        ErrorStream::SameTerminal => written_as_is(&pair.slave)?,
+        ErrorStream::AnotherTerminal(other) => written_as_is(&other.slave)?,
+    };
     let mut child = Command::new(invocation.program())
         .args(invocation.arguments())
         .stdin(Stdio::from(program_input))
+        .stderr(program_errors)
         // Its own process group, so that the interrupt key reaches the program and not the driver.
         .process_group(0)
         .spawn()
@@ -102,18 +134,53 @@ fn start(invocation: &Invocation, pair: &terminal::Pair) -> Result<Child, PtyErr
     Ok(child)
 }
 
-/// Feeds the terminal, drains its echo and waits for the program until the deadline.
+/// The program's end of a terminal as its standard error, set to write a line feed as it is, not
+/// as a carriage return and a line feed, so what the program writes reaches a test as written.
+fn written_as_is(slave: &std::os::fd::OwnedFd) -> Result<Stdio, PtyError> {
+    let mut settings = tcgetattr(slave).map_err(|error| PtyError::Terminal(error.into()))?;
+    settings.output_modes.remove(OutputModes::OPOST);
+    tcsetattr(slave, OptionalActions::Now, &settings)
+        .map_err(|error| PtyError::Terminal(error.into()))?;
+    slave
+        .try_clone()
+        .map(Stdio::from)
+        .map_err(PtyError::Terminal)
+}
+
+/// How long the driver waits, after the program ended, for the terminal's last output to be
+/// forwarded.
+const LAST_OUTPUT: Duration = Duration::from_secs(2);
+
+/// Feeds the terminal, drains its echo and waits for the program until the deadline. What the
+/// program writes to a terminal that is its standard error is forwarded to the driver's own.
 fn wait_for(
     invocation: &Invocation,
     input: impl Read + Send + 'static,
     pair: terminal::Pair,
+    errors: ErrorStream,
     child: Child,
 ) -> Result<Outcome, PtyError> {
     let group = Pid::from_child(&child);
-    let typed = File::from(pair.master.try_clone().map_err(PtyError::Terminal)?);
-    let echoed = File::from(pair.master);
+    let terminal::Pair { master, slave } = pair;
+    let typed = File::from(master.try_clone().map_err(PtyError::Terminal)?);
+    let echoed = File::from(master);
     thread::spawn(move || type_into(input, typed));
-    thread::spawn(move || drain(echoed));
+    let (written, last_output) = mpsc::channel();
+    let (other_slave, waits) = match errors {
+        ErrorStream::Driver => {
+            spawn_drain(echoed, false, None);
+            (None, false)
+        }
+        ErrorStream::SameTerminal => {
+            spawn_drain(echoed, true, Some(written));
+            (None, true)
+        }
+        ErrorStream::AnotherTerminal(other) => {
+            spawn_drain(echoed, false, None);
+            spawn_drain(File::from(other.master), true, Some(written));
+            (Some(other.slave), true)
+        }
+    };
 
     let (ended, waited) = mpsc::channel();
     let mut child = child;
@@ -122,7 +189,15 @@ fn wait_for(
         drop(ended.send(child.wait()));
     });
     match waited.recv_timeout(invocation.deadline()) {
-        Ok(status) => status.map(Outcome::of).map_err(PtyError::Wait),
+        Ok(status) => {
+            // With the driver's own ends of the program's terminals closed, each drain ends once
+            // everything written has been read.
+            drop((slave, other_slave));
+            if waits {
+                last_output.recv_timeout(LAST_OUTPUT).unwrap_or_default();
+            }
+            status.map(Outcome::of).map_err(PtyError::Wait)
+        }
         Err(mpsc::RecvTimeoutError::Timeout) => {
             kill_group(group);
             Ok(Outcome::KilledAtDeadline)
@@ -131,6 +206,17 @@ fn wait_for(
             "the thread that waits for the program ended",
         ))),
     }
+}
+
+/// Reads a terminal on a thread of its own; `done` is told when the terminal has hung up.
+fn spawn_drain(terminal: File, forward: bool, done: Option<mpsc::Sender<()>>) {
+    thread::spawn(move || {
+        drain(terminal, forward);
+        // Nobody listens once the driver has stopped waiting for the last output.
+        if let Some(done) = done {
+            done.send(()).unwrap_or_default();
+        }
+    });
 }
 
 /// Makes the program's group the foreground group of the terminal, then wakes it in case it
@@ -180,8 +266,23 @@ fn type_into(mut input: impl Read, mut terminal: File) {
     drop(terminal.write_all(&[END_OF_FILE]));
 }
 
-/// Reads and drops what the terminal gives back (the echo of what was typed).
-fn drain(mut terminal: File) {
+/// Reads what the terminal gives back (the echo of what was typed and, when the program's
+/// standard error is the terminal, what it wrote there) and drops it, or forwards it to standard
+/// error when `forward` is set.
+fn drain(mut terminal: File, forward: bool) {
     let mut chunk = [0_u8; 4096];
-    while matches!(terminal.read(&mut chunk), Ok(read) if read > 0) {}
+    let mut errors = io::stderr();
+    while let Ok(read) = terminal.read(&mut chunk) {
+        let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
+            break;
+        };
+        if forward
+            && errors
+                .write_all(bytes)
+                .and_then(|()| errors.flush())
+                .is_err()
+        {
+            break;
+        }
+    }
 }

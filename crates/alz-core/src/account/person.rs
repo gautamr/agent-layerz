@@ -91,25 +91,55 @@ impl AgentSession {
     }
 }
 
+/// Why standard input and standard error are not one terminal, the two places where the person
+/// reads the question and types the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalFault {
+    /// Standard input is not a terminal.
+    InputNotATerminal,
+    /// Standard input is a terminal, but standard error, where the question is written, is not a
+    /// terminal or is another terminal than standard input.
+    ErrorNotThatTerminal,
+}
+
+impl TerminalFault {
+    /// The reason as a refusal states it (spec §10.3).
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::InputNotATerminal => "standard input is not a terminal",
+            Self::ErrorNotThatTerminal => {
+                "standard error is not the terminal that standard input is"
+            }
+        }
+    }
+}
+
 /// Why nobody counts as a person at a terminal. Every reason that applies is held, so a message
 /// names them all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotAPerson {
-    /// Standard input is not a terminal.
-    NoTerminal,
+    /// Standard input and standard error are not one terminal.
+    NoTerminal(TerminalFault),
     /// An agent session is running.
     AgentSession(AgentSession),
     /// Both.
-    NoTerminalInAgentSession(AgentSession),
+    NoTerminalInAgentSession(TerminalFault, AgentSession),
 }
 
 impl NotAPerson {
-    /// Whether standard input is not a terminal.
+    /// Whether standard input and standard error are not one terminal.
     #[must_use]
     pub const fn lacks_terminal(&self) -> bool {
+        self.terminal_fault().is_some()
+    }
+
+    /// Why standard input and standard error are not one terminal, when they are not.
+    #[must_use]
+    pub const fn terminal_fault(&self) -> Option<TerminalFault> {
         match self {
-            Self::NoTerminal | Self::NoTerminalInAgentSession(_) => true,
-            Self::AgentSession(_) => false,
+            Self::NoTerminal(fault) | Self::NoTerminalInAgentSession(fault, _) => Some(*fault),
+            Self::AgentSession(_) => None,
         }
     }
 
@@ -117,24 +147,26 @@ impl NotAPerson {
     #[must_use]
     pub const fn agent_session(&self) -> Option<&AgentSession> {
         match self {
-            Self::NoTerminal => None,
-            Self::AgentSession(session) | Self::NoTerminalInAgentSession(session) => Some(session),
+            Self::NoTerminal(_) => None,
+            Self::AgentSession(session) | Self::NoTerminalInAgentSession(_, session) => {
+                Some(session)
+            }
         }
     }
 }
 
-/// Decides whether a person is at the terminal: standard input is a terminal and no marker is
-/// set.
+/// Decides whether a person is at the terminal: standard input and standard error are one
+/// terminal (`terminals` is `Ok`) and no marker is set.
 ///
 /// # Errors
 ///
 /// [`NotAPerson`], with every reason that applies.
-pub fn decide(stdin_is_terminal: bool, env: &EnvVars) -> Result<(), NotAPerson> {
-    match (stdin_is_terminal, AgentSession::in_env(env)) {
-        (true, None) => Ok(()),
-        (false, None) => Err(NotAPerson::NoTerminal),
-        (true, Some(session)) => Err(NotAPerson::AgentSession(session)),
-        (false, Some(session)) => Err(NotAPerson::NoTerminalInAgentSession(session)),
+pub fn decide(terminals: Result<(), TerminalFault>, env: &EnvVars) -> Result<(), NotAPerson> {
+    match (terminals, AgentSession::in_env(env)) {
+        (Ok(()), None) => Ok(()),
+        (Err(fault), None) => Err(NotAPerson::NoTerminal(fault)),
+        (Ok(()), Some(session)) => Err(NotAPerson::AgentSession(session)),
+        (Err(fault), Some(session)) => Err(NotAPerson::NoTerminalInAgentSession(fault, session)),
     }
 }
 
@@ -150,13 +182,13 @@ mod tests {
 
     #[test]
     fn a_terminal_and_no_marker_is_a_person() {
-        assert_eq!(decide(true, &env_with(&["HOME", "PATH"])), Ok(()));
+        assert_eq!(decide(Ok(()), &env_with(&["HOME", "PATH"])), Ok(()));
     }
 
     #[test]
     fn every_marker_alone_refuses_even_with_an_empty_value() {
         for marker in AgentSessionMarker::ALL {
-            let refused = decide(true, &env_with(&[marker.name()])).expect_err("a marker is set");
+            let refused = decide(Ok(()), &env_with(&[marker.name()])).expect_err("a marker is set");
             assert!(!refused.lacks_terminal());
             let session = refused.agent_session().expect("an agent session");
             assert_eq!(session.markers().collect::<Vec<_>>(), vec![marker]);
@@ -166,7 +198,7 @@ mod tests {
     #[test]
     fn markers_are_listed_in_the_specs_order_whatever_the_environment_order() {
         let env = env_with(&["CODEX_CI", "AI_AGENT", "CLAUDECODE"]);
-        let refused = decide(true, &env).expect_err("markers are set");
+        let refused = decide(Ok(()), &env).expect_err("markers are set");
         let session = refused.agent_session().expect("an agent session");
         assert_eq!(
             session
@@ -180,7 +212,11 @@ mod tests {
 
     #[test]
     fn no_terminal_and_a_marker_name_both_reasons() {
-        let refused = decide(false, &env_with(&["CODEX_THREAD_ID"])).expect_err("both apply");
+        let refused = decide(
+            Err(TerminalFault::InputNotATerminal),
+            &env_with(&["CODEX_THREAD_ID"]),
+        )
+        .expect_err("both apply");
         assert!(refused.lacks_terminal());
         assert!(
             !refused
@@ -193,15 +229,31 @@ mod tests {
     #[test]
     fn no_terminal_alone_names_only_that_reason() {
         assert_eq!(
-            decide(false, &EnvVars::default()),
-            Err(NotAPerson::NoTerminal)
+            decide(Err(TerminalFault::InputNotATerminal), &EnvVars::default()),
+            Err(NotAPerson::NoTerminal(TerminalFault::InputNotATerminal))
         );
+    }
+
+    /// Spec §7.13: a standard error that is not the terminal of standard input is its own reason.
+    #[test]
+    fn a_standard_error_elsewhere_is_refused_with_its_own_reason() {
+        let refused = decide(
+            Err(TerminalFault::ErrorNotThatTerminal),
+            &EnvVars::default(),
+        )
+        .expect_err("standard error is elsewhere");
+        assert!(refused.lacks_terminal());
+        assert_eq!(
+            refused.terminal_fault().map(TerminalFault::reason),
+            Some("standard error is not the terminal that standard input is")
+        );
+        assert_eq!(refused.agent_session(), None);
     }
 
     #[test]
     fn a_similar_variable_is_not_a_marker() {
         assert_eq!(
-            decide(true, &env_with(&["CLAUDE_CODE", "CODEX_HOME"])),
+            decide(Ok(()), &env_with(&["CLAUDE_CODE", "CODEX_HOME"])),
             Ok(())
         );
     }
