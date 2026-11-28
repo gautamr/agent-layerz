@@ -1,1 +1,2 @@
 - [CI gotchas](ci-gotchas.md) — pinning annotated tags, mise auto-install, cargo-audit arch, path-filter choice
+- [Release workflow facts](release-workflow.md) — mise targets vs lock, missing-environment hazard, mise arm64 hash, local lint quirks
