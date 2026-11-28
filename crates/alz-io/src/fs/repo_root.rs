@@ -17,7 +17,7 @@ use alz_core::Stripped;
 use alz_core::account::AccountFolders;
 use alz_core::adopt::AdoptionPlan;
 use alz_core::identity::{Blocker, GitConfigPlace};
-use alz_core::lock::Lock;
+use alz_core::lock::{Lock, is_env_file};
 use alz_core::path::{AbsolutePath, SafeRelPath};
 use alz_core::render::tree::{FileTree, OutputPath, fold};
 use alz_core::render::write_plan::{ClearPlan, Disk, Observed, gitignore_path, lock_path};
@@ -114,7 +114,10 @@ impl RepoRoot {
             .chain(
                 previous
                     .into_iter()
-                    .flat_map(|lock| lock.files.keys().cloned()),
+                    .flat_map(|lock| lock.files.keys())
+                    // An env file is never opened, whatever lists it (spec §5.3).
+                    .filter(|path| !is_env_file(path))
+                    .cloned(),
             )
             .chain([lock_path().clone(), gitignore_path().clone()])
             .chain(managed.iter().cloned())

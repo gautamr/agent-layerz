@@ -303,10 +303,14 @@ fn any_locked_layer() -> impl Strategy<Value = LockedLayer> {
 
 fn any_files() -> impl Strategy<Value = BTreeMap<SafeRelPath, FileHash>> {
     btree_map(
-        vec("[a-zA-Z0-9 _.\u{e9}\u{4e2d}\u{1f600}\u{ff5e}-]{1,5}", 1..4)
-            .prop_filter_map("a safe path", |segments| {
-                SafeRelPath::try_from(segments.join("/").as_str()).ok()
-            }),
+        vec("[a-zA-Z0-9 _.\u{e9}\u{4e2d}\u{1f600}\u{ff5e}-]{1,5}", 1..4).prop_filter_map(
+            "a safe path",
+            |segments| {
+                SafeRelPath::try_from(segments.join("/").as_str())
+                    .ok()
+                    .filter(|path| !crate::lock::is_env_file(path))
+            },
+        ),
         any_hash_text()
             .prop_filter_map("a file hash", |text| FileHash::try_from(text.as_str()).ok()),
         0..6,
@@ -360,5 +364,43 @@ fn a_file_key_with_a_control_or_format_character_is_refused_by_its_number_withou
             !message.contains("config") && !message.contains("200c"),
             "{message}"
         );
+    }
+}
+
+/// Spec §5.3 "`.env` files": a file whose own name starts with `.env` is never read, so a lock
+/// never lists one, and reading a lock refuses the entry before any path is opened.
+#[test]
+fn a_file_entry_that_names_an_env_file_is_refused_by_its_number_without_the_value() {
+    for key in [
+        ".env",
+        ".env.dev",
+        ".envrc",
+        "sub/.env",
+        ".claude/rules/.env.local",
+    ] {
+        let text = format!(
+            r#"{{"files":{{"first.md":"{HASH}","{key}":"{HASH}"}},"layers":[],"lockVersion":1,"visibility":"public"}}"#
+        );
+        let error = parse(&text).expect_err("refused");
+        assert_eq!(error, LockError::EnvFile { entry: 2 }, "{key}");
+        let message = error.into_diagnostic().to_string();
+        assert!(
+            message.starts_with("error [lock] layer.lock"),
+            "names the lock: {message}"
+        );
+        assert!(message.contains("entry 2"), "{message}");
+        assert!(!message.contains(".env"), "no path or value: {message}");
+        assert!(!message.contains("sub"), "{message}");
+    }
+}
+
+#[test]
+fn a_file_entry_that_only_looks_like_an_env_file_is_read() {
+    // `env.md` does not start with `.env`, and `x` inside a folder named `.env` is not itself one.
+    for key in ["env.md", ".env/x", "docs/environment.md", ".environment/x"] {
+        let text = format!(
+            r#"{{"files":{{"{key}":"{HASH}"}},"layers":[],"lockVersion":1,"visibility":"public"}}"#
+        );
+        assert!(parse(&text).is_ok(), "{key}");
     }
 }
