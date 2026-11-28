@@ -84,7 +84,8 @@ pub fn run(invocation: &Invocation, input: impl Read + Send + 'static) -> Result
     let pair = terminal::open_pair().map_err(PtyError::Terminal);
     pair.and_then(|pair| {
         terminal::keep_open_until_exit(&pair.master).map_err(PtyError::Terminal)?;
-        let errors = ErrorStream::of(invocation.standard_error()).map_err(PtyError::Terminal)?;
+        let errors =
+            ErrorStream::of(invocation.standard_error(), &pair).map_err(PtyError::Terminal)?;
         let child = start(invocation, &pair, &errors)?;
         wait_for(invocation, input, pair, errors, child)
     })
@@ -95,14 +96,19 @@ pub fn run(invocation: &Invocation, input: impl Read + Send + 'static) -> Result
 enum ErrorStream {
     Driver,
     SameTerminal,
+    /// The same terminal, opened again by its path.
+    ReopenedTerminal(std::os::fd::OwnedFd),
     AnotherTerminal(terminal::Pair),
 }
 
 impl ErrorStream {
-    fn of(wanted: StandardError) -> io::Result<Self> {
+    fn of(wanted: StandardError, pair: &terminal::Pair) -> io::Result<Self> {
         match wanted {
             StandardError::Driver => Ok(Self::Driver),
             StandardError::Terminal => Ok(Self::SameTerminal),
+            StandardError::ReopenedTerminal => {
+                terminal::reopen_slave(&pair.master).map(Self::ReopenedTerminal)
+            }
             StandardError::AnotherTerminal => terminal::open_pair().map(Self::AnotherTerminal),
         }
     }
@@ -119,6 +125,7 @@ fn start(
     let program_errors = match errors {
         ErrorStream::Driver => Stdio::inherit(),
         ErrorStream::SameTerminal => written_as_is(&pair.slave)?,
+        ErrorStream::ReopenedTerminal(slave) => written_as_is(slave)?,
         ErrorStream::AnotherTerminal(other) => written_as_is(&other.slave)?,
     };
     let mut child = Command::new(invocation.program())
@@ -174,6 +181,10 @@ fn wait_for(
         ErrorStream::SameTerminal => {
             spawn_drain(echoed, true, Some(written));
             (None, true)
+        }
+        ErrorStream::ReopenedTerminal(reopened) => {
+            spawn_drain(echoed, true, Some(written));
+            (Some(reopened), true)
         }
         ErrorStream::AnotherTerminal(other) => {
             spawn_drain(echoed, false, None);

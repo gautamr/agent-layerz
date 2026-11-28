@@ -17,6 +17,9 @@ pub enum StandardError {
     /// program writes there is forwarded to the driver's standard error, with no carriage
     /// returns added.
     Terminal,
+    /// The same terminal as the program's standard input, opened again by its path: another open
+    /// file description of the same device, not a duplicate of the descriptor.
+    ReopenedTerminal,
     /// A second terminal, not the one that is the program's standard input. What the program
     /// writes there is forwarded to the driver's standard error in the same way.
     AnotherTerminal,
@@ -68,9 +71,18 @@ impl Invocation {
             DEFAULT_DEADLINE
         };
         let standard_error = match rest.next_if(|argument| {
-            argument == "--stderr-on-terminal" || argument == "--stderr-on-another-terminal"
+            [
+                "--stderr-on-terminal",
+                "--stderr-on-reopened-terminal",
+                "--stderr-on-another-terminal",
+            ]
+            .iter()
+            .any(|option| argument == option)
         }) {
             Some(option) if option == "--stderr-on-terminal" => StandardError::Terminal,
+            Some(option) if option == "--stderr-on-reopened-terminal" => {
+                StandardError::ReopenedTerminal
+            }
             Some(_) => StandardError::AnotherTerminal,
             None => StandardError::Driver,
         };
@@ -163,6 +175,10 @@ mod tests {
         assert_eq!(
             parse(&["--stderr-on-terminal", "--", "sh"]).map(|i| i.standard_error()),
             Ok(StandardError::Terminal)
+        );
+        assert_eq!(
+            parse(&["--stderr-on-reopened-terminal", "sh"]).map(|i| i.standard_error()),
+            Ok(StandardError::ReopenedTerminal)
         );
         assert_eq!(
             parse(&["--stderr-on-another-terminal", "sh"]).map(|i| i.standard_error()),
