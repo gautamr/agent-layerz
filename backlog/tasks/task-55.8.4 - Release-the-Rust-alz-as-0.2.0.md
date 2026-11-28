@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@release-engineer'
 created_date: '2026-11-24T17:45:00Z'
-updated_date: '2026-11-28T15:41:00Z'
+updated_date: '2026-11-28T17:17:00Z'
 labels:
   - area:release
   - area:docs
@@ -42,4 +42,6 @@ Owner (2026-11-24): the private security tasks are disclosed with the 0.2.0 rele
 Owner (2026-11-26): the adapter contract (TASK-104 to TASK-112) ships before 0.2.0; the release waits for TASK-112. Autonomy and the WASM host follow in later releases.
 
 README (TASK-131) already lists Homebrew, mise (github backend, mise use -g github:gautamr/agent-layerz) and from source, with Homebrew and mise marked 🔜 and the status table's Install row 🔜. At release: remove those markers, set the rows to ✅, and check that both commands install the release (release asset names must let mise's github backend pick one per OS and architecture). AC #4 should then also name mise.
+
+Owner (2026-11-28): the version is 0.2.0. Readiness audit the same day found release blockers, tracked privately (TASK-95, TASK-142) and as missing neutral command tests in TASK-67, 75, 81, 90; the release waits for them and for the owner's approval of the Security section.
 <!-- SECTION:NOTES:END -->
