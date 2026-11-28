@@ -96,6 +96,17 @@ zizmor --pedantic --offline .github/workflows
 description = "Build the Rust alz release binary from the locked dependency graph"
 run = "cargo build --release --locked --package alz"
 
+[tasks."dist:build"]
+description = "Build the release-profile alz for one target triple: TARGET=<triple> mise run dist:build (the release workflow's build)"
+# What .github/workflows/release.yml builds, so a developer can reproduce one target locally. The
+# target's rust-std must be installed (`rustup target add "$TARGET"`). The `dist` profile is in
+# Cargo.toml. The binary is written to target/<triple>/dist/alz.
+run = '''
+set -eu
+: "${TARGET:?set TARGET to a target triple, for example aarch64-apple-darwin}"
+cargo build --profile dist --locked --package alz --target "$TARGET"
+'''
+
 [tasks."install:local"]
 description = "Build the Rust alz and install or update it as one regular file at ~/.local/bin/alz (PREFIX, BIN_DIR or ALZ_NAME to change)"
 # Installs one regular executable, never a symlink; rerun it to update in place. The environment

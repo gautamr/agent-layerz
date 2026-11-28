@@ -42,6 +42,15 @@ thiserror = { version = "=2.0.21", default-features = false, features = ["std"] 
 # decision-37: NFC only, in alz-core; `std` stays off because alz needs only the iterators.
 unicode-normalization = { version = "=0.1.26", default-features = false }
 
+# The profile of the binaries published as a GitHub release (.github/workflows/release.yml, TASK-55.8.2).
+# Only that build uses it: `mise run install:local` and developer builds keep the `release`
+# profile, so they link quickly. A smaller binary with whole-program optimisation costs a longer build.
+[profile.dist]
+inherits = "release"
+strip = true
+lto = "fat"
+codegen-units = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

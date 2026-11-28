@@ -3,10 +3,11 @@ id: TASK-55.8.2
 title: >-
   Build the four release binaries and publish a GitHub release from a tag, in CI
   only
-status: To Do
+status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-11-24T17:44:00Z'
+updated_date: '2026-11-28T17:04:00Z'
 labels:
   - area:release
   - area:ci
