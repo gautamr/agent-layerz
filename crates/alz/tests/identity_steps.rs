@@ -11,7 +11,7 @@ mod tests {
     use std::time::Duration;
 
     use alz_io::EnvSnapshot;
-    use alz_test_support::{ScratchDir, copy_tree};
+    use alz_test_support::{ScratchDir, copy_tree, read_tree};
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
     const WRONG_NAME: &str = "Shared CI";
@@ -342,6 +342,38 @@ mod tests {
                 .scratch
                 .read_text("home/elsewhere-config")
                 .expect("read"),
+            before
+        );
+        run.never_names_the_wrong_value();
+    }
+
+    /// Spec §7.12 and §13.32: a `.git` that is a symbolic link is not a plain directory. The step
+    /// writes nothing through it, warns with the commands to run by hand and exits 0, and the
+    /// folder the link names is byte for byte as it was.
+    #[test]
+    fn a_link_at_the_git_folder_is_not_written_through_and_is_a_warning() {
+        let workspace = Workspace::new();
+        workspace
+            .scratch
+            .rename("work/repo/.git", "home/moved.git")
+            .expect("moved");
+        workspace
+            .scratch
+            .make_link("work/repo/.git", workspace.scratch.join("home/moved.git"))
+            .expect("linked");
+        let before = read_tree(&workspace.scratch.join("home/moved.git")).expect("read");
+        let run = workspace.alz("repo", &["build", "--adopt"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(run.stderr.contains(
+            "warning [identity] .git is not a plain directory (a linked worktree, submodule or symlink), so alz did not write the git identity declared by layer 'client'"
+        ));
+        assert!(
+            run.stderr
+                .contains("Run by hand: git config --local user.name")
+        );
+        assert!(!run.stdout.contains("set user."));
+        assert_eq!(
+            read_tree(&workspace.scratch.join("home/moved.git")).expect("read"),
             before
         );
         run.never_names_the_wrong_value();
