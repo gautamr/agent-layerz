@@ -6,7 +6,7 @@ use crate::account::AccountFamily;
 use crate::account::resolution::{ExistingFolders, HomeFact, NoRepository};
 use crate::account::{
     AccountName, AllowDecision, AllowEntry, AllowedSource, CachedDeclaration, CachedLayer,
-    NonEmptyTargetMap, allowance, decide, decide_person_at_terminal,
+    NonEmptyTargetMap, TerminalFault, allowance, decide, decide_person_at_terminal,
 };
 use crate::env::EnvVars;
 use crate::layer::{LayerContents, LayerMeta};
@@ -193,7 +193,8 @@ fn a_refusal_names_every_reason_and_the_markers_by_name_only() {
     let env = EnvVars::default()
         .with("CODEX_CI", "secret-value")
         .with("AI_AGENT", "");
-    let reason = decide_person_at_terminal(false, &env).expect_err("not a person");
+    let reason = decide_person_at_terminal(Err(TerminalFault::InputNotATerminal), &env)
+        .expect_err("not a person");
     let refusal = not_a_person(AllowCommand::Remove, &reason);
     assert_eq!(
         refusal.headline.to_string(),
@@ -202,10 +203,27 @@ fn a_refusal_names_every_reason_and_the_markers_by_name_only() {
     assert_eq!(lines(&refusal.following), vec!["nothing was changed"]);
 }
 
+/// Spec §7.13 and §10.3: the question goes to standard error, so a standard error that is not
+/// the terminal of standard input is a reason of its own.
+#[test]
+fn a_standard_error_elsewhere_is_named_as_its_own_reason() {
+    let reason = decide_person_at_terminal(
+        Err(TerminalFault::ErrorNotThatTerminal),
+        &EnvVars::default(),
+    )
+    .expect_err("not a person");
+    let refusal = not_a_person(AllowCommand::Allow, &reason);
+    assert_eq!(
+        refusal.headline.to_string(),
+        "alz account allow must be run by a person at a terminal: standard error is not the terminal that standard input is"
+    );
+    assert_eq!(lines(&refusal.following), vec!["nothing was changed"]);
+}
+
 #[test]
 fn claude_code_adds_the_note_about_integrated_terminals() {
     let env = EnvVars::default().with("CLAUDECODE", "1");
-    let reason = decide_person_at_terminal(true, &env).expect_err("an agent session");
+    let reason = decide_person_at_terminal(Ok(()), &env).expect_err("an agent session");
     let refusal = not_a_person(AllowCommand::Allow, &reason);
     assert_eq!(
         refusal.headline.to_string(),

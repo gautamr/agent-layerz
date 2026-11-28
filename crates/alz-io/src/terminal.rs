@@ -1,19 +1,24 @@
 //! A person at the terminal (spec §7.13 "Trust and `alz account allow`", decision-27's
 //! amendment of 2026-11-24).
 //!
-//! [`PersonAtTerminal`] is the proof that standard input is a terminal and that no agent session
-//! is running. It is made only by [`PersonAtTerminal::check`], which makes no file system call,
-//! and it is the only code in alz that reads standard input (`std::io::stdin` is banned in every
+//! [`PersonAtTerminal`] is the proof that standard input and standard error (where the question
+//! is written) are one terminal, the same device, and that no agent session is running. It is made
+//! only by [`PersonAtTerminal::check`], which makes no file system call by name (it compares the
+//! two open descriptors), and it is the only code in alz that reads standard input (`std::io::stdin` is banned in every
 //! crate's `clippy.toml` but this one's, and a test scans the sources too).
 //!
 //! While one answer is read, the terminal keeps its line editing and echo, but its interrupt key
 //! sends no signal and ends the line instead, so Ctrl-C arrives as an answer that is not the
-//! name. The terminal's settings are saved before and restored on every path: a [`Drop`] guard
-//! covers an unwinding panic, and the normal path restores explicitly so a failure is reported.
+//! name. Input typed before the question is shown is discarded when the settings are changed, so
+//! it can never answer. The terminal's settings are saved before and restored on every path: a
+//! [`Drop`] guard covers an unwinding panic, and the normal path restores explicitly so a failure
+//! is reported.
 
 use std::io::{self, BufRead, Stdin, Write};
+use std::os::fd::AsFd;
 
-use alz_core::account::{Answer, NotAPerson, decide_person_at_terminal};
+use alz_core::account::{Answer, NotAPerson, TerminalFault, decide_person_at_terminal};
+use rustix::fs::fstat;
 use rustix::termios::{
     LocalModes, OptionalActions, SpecialCodeIndex, Termios, isatty, tcgetattr, tcsetattr,
 };
@@ -41,16 +46,17 @@ pub enum TerminalError {
     RestoreSettings(#[source] io::Error),
 }
 
-/// Proof that a person is at a terminal: standard input is one, and no agent-session marker is
-/// set. The capability to ask a question and read the answer.
+/// Proof that a person is at a terminal: standard input and standard error are one terminal, and
+/// no agent-session marker is set. The capability to ask a question and read the answer.
 #[derive(Debug)]
 pub struct PersonAtTerminal {
     stdin: Stdin,
 }
 
 impl PersonAtTerminal {
-    /// Checks that standard input is a terminal and that none of the six agent-session markers
-    /// is set in `env`, even to an empty value. Makes no file system call and reads nothing.
+    /// Checks that standard input and standard error are the same terminal device and that none
+    /// of the six agent-session markers is set in `env`, even to an empty value. Makes no file
+    /// system call by name and reads nothing.
     ///
     /// # Errors
     ///
@@ -61,7 +67,24 @@ impl PersonAtTerminal {
     )]
     pub fn check(env: &EnvSnapshot) -> Result<Self, NotAPerson> {
         let stdin = io::stdin();
-        decide_person_at_terminal(isatty(&stdin), env.vars()).map(|()| Self { stdin })
+        decide_person_at_terminal(one_terminal(&stdin, &io::stderr()), env.vars())
+            .map(|()| Self { stdin })
+    }
+
+    /// Whether standard input is a terminal and no agent-session marker is set, which is all the
+    /// note of `alz build` asks for (spec §7.13). It grants nothing: no question is asked on it.
+    #[must_use]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place that touches standard input (spec §7.13, TASK-55.7.11)"
+    )]
+    pub fn input_is_terminal_and_no_agent_session(env: &EnvSnapshot) -> bool {
+        let terminals = if isatty(io::stdin()) {
+            Ok(())
+        } else {
+            Err(TerminalFault::InputNotATerminal)
+        };
+        decide_person_at_terminal(terminals, env.vars()).is_ok()
     }
 
     /// Writes `prompt` to standard error and reads one answer from standard input. The answer is
@@ -79,6 +102,29 @@ impl PersonAtTerminal {
         let restored = settings.restore();
         let answer = answer?;
         restored.map(|()| answer)
+    }
+}
+
+/// Whether the question, written to `errors`, is shown where the answer is typed: both are
+/// terminals and they are the same device. The devices are compared by what the open descriptors
+/// are (device number, node and file number), never by a name, so a link or a renamed node
+/// cannot make two terminals look alike or one look like two.
+fn one_terminal(input: &impl AsFd, errors: &impl AsFd) -> Result<(), TerminalFault> {
+    if !isatty(input) {
+        return Err(TerminalFault::InputNotATerminal);
+    }
+    let same_device = isatty(errors)
+        && matches!(
+            (fstat(input), fstat(errors)),
+            (Ok(input), Ok(errors))
+                if input.st_rdev == errors.st_rdev
+                    && input.st_dev == errors.st_dev
+                    && input.st_ino == errors.st_ino
+        );
+    if same_device {
+        Ok(())
+    } else {
+        Err(TerminalFault::ErrorNotThatTerminal)
     }
 }
 
@@ -141,7 +187,8 @@ struct InterruptEndsTheLine<'a> {
 impl<'a> InterruptEndsTheLine<'a> {
     /// Saves the settings, then turns signal generation off and makes the interrupt character
     /// also the end-of-line character, so it ends the line it is typed in. Line editing and
-    /// echo are untouched, and no input already typed is discarded.
+    /// echo are untouched. The change is made with the flush action, so input already typed is
+    /// discarded and can never answer the question that follows.
     fn set(stdin: &'a Stdin) -> Result<Self, TerminalError> {
         let saved = tcgetattr(stdin)
             .map_err(io::Error::from)
@@ -155,7 +202,7 @@ impl<'a> InterruptEndsTheLine<'a> {
             stdin,
             saved: Some(saved),
         };
-        tcsetattr(stdin, OptionalActions::Now, &changed)
+        tcsetattr(stdin, OptionalActions::Flush, &changed)
             .map_err(io::Error::from)
             .map_err(TerminalError::ChangeSettings)?;
         Ok(guard)

@@ -2071,9 +2071,12 @@ by a layer applies only after `alz account allow` in that repository:
   reserved name `alz-blocked` is refused. A declaration made inside the repository is never
   offered: it is printed as a warning, as `alz account which` does.
 - It checks that a person is at a terminal before any file system call: it refuses and
-  changes nothing when standard input is not a terminal or when it runs inside an agent
-  session (any agent-session marker below is set, even to an empty value). It names every
-  reason that applies and the markers by name, never by value, and for `CLAUDECODE` adds
+  changes nothing when standard input is not a terminal, when standard error, where it
+  writes the question, is not a terminal or is not the same terminal device as standard
+  input, or when it runs inside an agent session (any agent-session marker below is set,
+  even to an empty value). The two devices are compared as the open descriptors are, by
+  device and file number, never by a name. It names every reason that applies and the
+  markers by name, never by value, and for `CLAUDECODE` adds
   that Claude Code also sets it in an IDE's integrated terminal. There is no `--yes`, `-y`
   or any other way to answer: they are usage errors (exit 2). Only the terminal module
   reads standard input (`alz-io`'s `terminal`).
@@ -2094,8 +2097,10 @@ by a layer applies only after `alz account allow` in that repository:
   not an answer) or Ctrl-C ends with `not confirmed; nothing changed` and exit 1. The answer is never
   printed. While it reads an answer, the terminal keeps its line editing and echo, but its
   interrupt key sends no signal and ends the line instead, so Ctrl-C reaches alz as an answer
-  that is not the name and answers no. alz restores the terminal's settings after each answer
-  and on every other path, an error included. When it cannot read or change those settings,
+  that is not the name and answers no. Input typed before a question is shown is discarded
+  when the terminal's settings are changed for it, so it never answers that question. alz
+  restores the terminal's settings after each answer and on every other path, an error
+  included. When it cannot read or change those settings,
   it asks nothing and ends the same way (TASK-55.7). After the last answer it reads the declaration again and refuses if the map,
   the recorded source, the revision or the layer is not what was shown.
 - It records the repository's real root, the accepted per-target map (with the targets it
@@ -3097,7 +3102,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz use <tool> --account <name>`, `alz use <tool> --reset` | *Planned (TASK-50.6).* Set that tool's account for the current terminal until `--reset`; a `cd` does not undo it. The choice lives in unexported variables of the `alz` shell function, never in the environment. It fails closed as `alz run` does. Needs the hook from `alz activate`; without it, changes nothing, prints the `eval` line to add, and exits non-zero. |
 | `alz activate zsh\|bash` | *Planned (TASK-50.6).* Print the shell hook for `eval "$(alz activate zsh)"`. It defines the `alz` shell function that `alz use` needs and, when loaded and at each prompt where the working directory changed, sets or unsets each target's account variable and its `ALZ_SET_*` marker (§7.13). When a named account cannot apply it warns and always sets the variable to the missing named folder, the recorded account (cache miss, same source) or the blocked folder, never to a newly declared account or the default account. Its evaluated output holds only `export NAME='value'` and `unset NAME` lines; messages go to standard error. |
 | `alz account which [--use <target>=<name>]…` | Print the resolved account per target and its source (`use`, `environment`, `user config`, `layer`, `default`), the reason for each skipped step, and the paths of `accounts.yaml` and `allowed.yaml` (§7.13). `--use` is how the `alz` shell function passes an `alz use` choice (TASK-50.6); nothing in the environment is read as one. When a named account fails closed it prints `layer step skipped (<reason>); fails closed`, what the hook applies (the missing folder, the recorded account or the blocked folder) and the fix command. Prints the `alz account allow` command only when an allowed entry has changed, and lists each valid `allowed.yaml` entry whose root does not exist here as a stale approval (root quoted, `~` for `$HOME`). Warnings go to standard error. Never fetches, runs git or writes. Exits 0 when every target resolves (warnings included), 1 when any target fails closed, 2 for a usage error. |
-| `alz account allow [--remove]` | Show the account this repository's layers name per target, the declaring layer, its source, `ref` and revision, and ask the person to confirm by typing each distinct account name; then, under a lock file, record the repository's real root, the per-target map and the source in `allowed.yaml`, replacing any entry for that root (§7.13, §9.1). `--remove` shows the recorded entry, asks for its names the same way, and removes this root's entry under the same lock file. Both refuse and change nothing without a terminal or inside an agent session, checked before any file system call; there is no `--yes`, and `--yes`, `-y` or any other option or argument is a usage error. They refuse, changing nothing, in every state of `allowed.yaml` that the reader ignores, and never repair it. On a cache miss `allow` changes nothing and says to run `alz build`. Until it runs, and after the map or the source changes, a layer-named account does not apply. Exits 0 when done, when it is already allowed or when there is nothing to remove, 1 when it refuses or the person does not confirm, 2 for a usage error. |
+| `alz account allow [--remove]` | Show the account this repository's layers name per target, the declaring layer, its source, `ref` and revision, and ask the person to confirm by typing each distinct account name; then, under a lock file, record the repository's real root, the per-target map and the source in `allowed.yaml`, replacing any entry for that root (§7.13, §9.1). `--remove` shows the recorded entry, asks for its names the same way, and removes this root's entry under the same lock file. Both refuse and change nothing without a terminal (standard input and standard error the same terminal) or inside an agent session, checked before any file system call; there is no `--yes`, and `--yes`, `-y` or any other option or argument is a usage error. They refuse, changing nothing, in every state of `allowed.yaml` that the reader ignores, and never repair it. On a cache miss `allow` changes nothing and says to run `alz build`. Until it runs, and after the map or the source changes, a layer-named account does not apply. Exits 0 when done, when it is already allowed or when there is nothing to remove, 1 when it refuses or the person does not confirm, 2 for a usage error. |
 | `alz account init <name> [--share <item>]… [--dry-run]` | *Planned (TASK-50.5).* Create the account folders for `<name>` with mode `0700`; by default nothing else (decision-17). Each `--share <item>` links that item to the default folder's copy, if it exists there, with a warning that names its limits; it accepts only the items listed in §7.13 (`agents`, `commands`, `CLAUDE.md`, `skills`, `plugins`, `settings.json`, `projects`, `AGENTS.md`, `sessions`, `memories`) and rejects any other before planning. Claude's `skills/` and `plugins/` are linked entry by entry, keeping `synced/` and `.trash/` per account. Refuses the names `default`, `alz-blocked` and the configured `default_name`. `--dry-run` lists every folder it would create, every item it would link and every existing item it would move aside (rename in the same folder to `<item>.alz-backup-<UTC timestamp>`), and changes nothing. Otherwise it plans everything first, stops on any problem, and prints each backup's path. Rerunning it with the same arguments changes nothing, except to link entries added since to a shared `skills/` or `plugins/`. |
 
 **Planned commands.** These two are not built yet; the table above lists the commands that are (and the other planned ones, each marked in its row).
@@ -3885,7 +3890,8 @@ the repository's real root with `~` for `$HOME`, and `<map>` is as above. A refu
 `error [account-allow] <text>` on standard error with exit 1, and changes nothing:
 - `<command> must be run by a person at a terminal: <reasons>`, where `<command>` is `alz
   account allow` or `alz account allow --remove` and `<reasons>` joins with `; ` each that
-  applies: `standard input is not a terminal`, `an agent session is running here (<markers>
+  applies: `standard input is not a terminal`, `standard error is not the terminal that
+  standard input is`, `an agent session is running here (<markers>
   set)`, the markers by name in §7.13's order, joined by `, `. With `CLAUDECODE` among them the
   next line is `Claude Code also sets CLAUDECODE in an IDE's integrated terminal; run alz
   account allow in a terminal window outside the IDE`, and the last is `nothing was changed`;
@@ -4157,8 +4163,10 @@ environment unless a case sets them, because `mise run` and an agent session pas
     on the default account; `alz build` on a terminal prints the allow command, and prints
     nothing about it with an agent-session marker set. `alz account allow` without a
     terminal, or with any one of the six agent-session markers set (each tested, an empty
-    value included), refuses and writes nothing; on a terminal
-    it accepts only the typed account name. After `allow` the named account applies, and a
+    value included), refuses and writes nothing, and so does a run whose standard error is a
+    pipe or another terminal than standard input; on a terminal
+    it accepts only the typed account name, and input typed before the question is shown never
+    answers it. After `allow` the named account applies, and a
     ref bump of the declaring layer keeps it. A changed per-target map (a target added or
     removed included) or declaring source skips step 4 for every target, and
     `alz account which` warns with the old and new values. When a named account fails

@@ -42,7 +42,8 @@ pub use folder_key::{FolderKey, FolderKeyError, HomeRelative};
 pub use folders::{AccountFolders, Relation, lies_within, names_account_folder};
 pub use name::{AccountName, AccountNameError};
 pub use person::{
-    AgentSession, AgentSessionMarker, NotAPerson, decide as decide_person_at_terminal, markers_set,
+    AgentSession, AgentSessionMarker, NotAPerson, TerminalFault,
+    decide as decide_person_at_terminal, markers_set,
 };
 pub use protected::{
     PROTECTED_VARIABLES, codex_pattern_matches, is_protected_name, matched_protected_names,

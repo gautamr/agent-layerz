@@ -167,13 +167,24 @@ mod tests {
             command
         }
 
-        /// `alz` under a pseudo-terminal, as a person's terminal.
+        /// `alz` under a pseudo-terminal that is its standard input and its standard error, as a
+        /// person's terminal.
         fn on_terminal(&self, markers: &[(&str, &str)], args: &[&str]) -> Running {
+            self.on_terminal_with(Some("--stderr-on-terminal"), markers, args)
+        }
+
+        /// `alz` with a pseudo-terminal as its standard input, and the standard error `errors`
+        /// asks the driver for (`None`: a pipe).
+        fn on_terminal_with(
+            &self,
+            errors: Option<&str>,
+            markers: &[(&str, &str)],
+            args: &[&str],
+        ) -> Running {
             let alz = cargo_bin_cmd!("alz");
             let mut command = Command::new(pty_run_executable().expect("the driver is built"));
-            command
-                .args(["--deadline-ms", "60000", "--"])
-                .arg(alz.get_program());
+            command.args(["--deadline-ms", "60000"]).args(errors);
+            command.arg("--").arg(alz.get_program());
             Running::start(self.command(command, markers, args))
         }
 
@@ -390,6 +401,41 @@ mod tests {
             );
             assert_eq!(finished.stdout, "");
             assert_eq!(read_tree(world.scratch.path()).expect("tree"), before);
+        }
+    }
+
+    /// Spec §7.13: the question is written to standard error, so a standard error that is a pipe
+    /// or another terminal than standard input refuses before anything is asked or written.
+    #[test]
+    fn a_standard_error_that_is_not_the_terminal_of_standard_input_is_refused_before_a_question() {
+        for errors in [None, Some("--stderr-on-another-terminal")] {
+            for args in [
+                &["account", "allow"][..],
+                &["account", "allow", "--remove"][..],
+            ] {
+                let world = World::new();
+                world.allowed("client-a", "client-a");
+                let before = read_tree(world.scratch.path()).expect("tree");
+                let mut run = world.on_terminal_with(errors, &[], args);
+                run.type_in(b"client-a\nclient-a\n");
+                let finished = run.finish();
+                assert_eq!(finished.code, Some(1), "{errors:?}: {}", finished.stderr);
+                assert!(
+                    finished
+                        .stderr
+                        .contains("error [account-allow] alz account allow")
+                        && finished.stderr.contains(
+                            "must be run by a person at a terminal: standard error is not the terminal that standard input is"
+                        )
+                        && !finished.stderr.contains("standard input is not a terminal")
+                        && finished.stderr.contains("nothing was changed")
+                        && !finished.stderr.contains("Type "),
+                    "{errors:?}: {}",
+                    finished.stderr
+                );
+                assert_eq!(finished.stdout, "");
+                assert_eq!(read_tree(world.scratch.path()).expect("tree"), before);
+            }
         }
     }
 
@@ -870,7 +916,7 @@ mod tests {
             let alz = cargo_bin_cmd!("alz");
             let mut command = Command::new(pty_run_executable().expect("the driver is built"));
             command
-                .args(["--deadline-ms", "60000", "--"])
+                .args(["--deadline-ms", "60000", "--stderr-on-terminal", "--"])
                 .arg(alz.get_program());
             let mut command = world.command(command, &[], args);
             command.current_dir(root);

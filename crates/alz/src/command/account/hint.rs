@@ -18,7 +18,7 @@ use crate::command::pipeline::Computed;
 /// apply (at or above `$HOME`, in an account folder or in a configured folder), or there is
 /// nothing to say. `declares` is whether the merged configuration names an account.
 pub fn allow_note(surroundings: Surroundings<'_>, declares: bool) -> Diagnostics {
-    if PersonAtTerminal::check(surroundings.env).is_err() {
+    if !PersonAtTerminal::input_is_terminal_and_no_agent_session(surroundings.env) {
         return Diagnostics::new();
     }
     let Ok(gathered) = gather(surroundings.env, surroundings.directory, &[]) else {
