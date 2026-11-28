@@ -4,4 +4,5 @@
 - [Description bullets vs ACs](project_description_bullets_vs_acs.md) — subtask Descriptions list required cases; ACs get ticked anyway, grep each bullet
 - [Spec-coverage audits](project_spec_coverage_audits.md) — rows omit existing tests and spec messages go unasserted; grep the message text, sort gaps into missing vs unnamed
 - [Docs review checks](project_docs_review_checks.md) — CHANGELOG cites README headings; crate version vs migration text; fixture NN is not spec §13 item
+- [target-facts row reviews](project_target_facts_review.md) — mixed -p/interactive rows get SMOKE; vendor qualifiers (VS Code, cloud, forks) get dropped
 - [Empty decision bodies](project_empty_decision_bodies.md) — backlog decisions can carry only a title; read the body of every cited decision
