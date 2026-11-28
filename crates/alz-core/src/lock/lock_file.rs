@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::diagnostic::{Code, Diagnostic, Message, Where};
 use crate::json::{self, JsonError, JsonNumber, JsonObject, JsonValue};
 use crate::layer::{LayerName, Visibility};
-use crate::lock::content_hash::{ContentHash, FileHash};
+use crate::lock::content_hash::{ContentHash, FileHash, is_env_file};
 use crate::lock::object_id::ObjectId;
 use crate::path::SafeRelPath;
 use crate::render::json::emit;
@@ -124,6 +124,14 @@ pub enum LockError {
         /// The entry's position among the keys of `files`, from 1.
         entry: usize,
     },
+    /// A key of `files` names an env file (§5.3 "`.env` files"), which is never read, so the
+    /// build cannot have listed it and no path of the lock that is one is ever opened. The entry
+    /// is named by its number; the key is never printed.
+    #[error("a key of files (entry {entry}) names an env file")]
+    EnvFile {
+        /// The entry's position among the keys of `files`, from 1.
+        entry: usize,
+    },
 }
 
 impl From<JsonError> for LockError {
@@ -153,6 +161,13 @@ impl LockError {
                 Message::new("the lock's a key of files is missing or not valid (entry ")
                     .then(entry)
                     .then("); delete the lock and rebuild"),
+            ),
+            Self::EnvFile { entry } => Diagnostic::error(
+                Code::Lock,
+                Some(file),
+                Message::new("the lock's a key of files (entry ")
+                    .then(entry)
+                    .then(") names an env file, which is never read; delete the lock and rebuild"),
             ),
         }
     }
@@ -253,10 +268,15 @@ fn file_entry(
     (index, (key, value)): (usize, (&str, &JsonValue)),
 ) -> Result<(SafeRelPath, FileHash), LockError> {
     let entry = index.saturating_add(1);
+    let path = OutputPath::try_from(key)
+        .map(|path| path.as_safe().clone())
+        .map_err(invalid_path(entry))?;
+    // An env file is never read (§5.3), so no path the lock lists may be one.
+    if is_env_file(&path) {
+        return Err(LockError::EnvFile { entry });
+    }
     Ok((
-        OutputPath::try_from(key)
-            .map(|path| path.as_safe().clone())
-            .map_err(invalid_path(entry))?,
+        path,
         FileHash::try_from(text(value, LockField::FileHash)?)
             .map_err(invalid(LockField::FileHash))?,
     ))
@@ -273,7 +293,8 @@ impl Lock {
     /// the first field that is missing or breaks its rule: `lockVersion` other than 1, a layer
     /// `sha` that is not 40 or 64 lowercase hexadecimal characters, a `contentHash` or file hash
     /// that is not `sha256:` and 64 of them, a file path that is not a safe relative path or holds a control or format character
-    /// ([`LockError::FilePath`], naming the entry by number).
+    /// ([`LockError::FilePath`], naming the entry by number), or one that names an env file
+    /// ([`LockError::EnvFile`]).
     pub fn parse(bytes: &[u8]) -> Result<Self, LockError> {
         Self::from_json(&json::parse(bytes)?)
     }

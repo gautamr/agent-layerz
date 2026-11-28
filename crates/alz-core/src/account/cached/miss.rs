@@ -127,9 +127,10 @@ impl From<LayerRefusal> for MissReason {
 #[must_use]
 pub const fn lock_miss(error: &LockError) -> MissReason {
     match error {
-        LockError::Json(_) | LockError::Invalid(_) | LockError::FilePath { .. } => {
-            MissReason::LockUnreadable
-        }
+        LockError::Json(_)
+        | LockError::Invalid(_)
+        | LockError::FilePath { .. }
+        | LockError::EnvFile { .. } => MissReason::LockUnreadable,
     }
 }
 

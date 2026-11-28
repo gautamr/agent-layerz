@@ -1,10 +1,11 @@
 ---
 id: TASK-144
 title: Refuse a layer.lock entry that names an env file
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-11-28T17:19:00Z'
+updated_date: '2026-11-28T17:44:00Z'
 labels:
   - area:security
   - area:rust
@@ -23,7 +24,13 @@ The directory scan never opens a .env file and the spec says their contents are 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Reading a lock refuses an entry for which is_env_file holds, with a diagnostic naming the lock and no file value (unit test)
-- [ ] #2 alz build with such a lock exits with that diagnostic and opens no env file (command test)
-- [ ] #3 The spec section on layer.lock states the rule (diff)
+- [x] #1 Reading a lock refuses an entry for which is_env_file holds, with a diagnostic naming the lock and no file value (unit test)
+- [x] #2 alz build with such a lock exits with that diagnostic and opens no env file (command test)
+- [x] #3 The spec section on layer.lock states the rule (diff)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Before the change, a lock entry for an env file was opened: a build with a lock listing .env (mode 000 in the repository) failed with 'reading .env failed: Permission denied' (command test) and RepoRoot::observe returned that error (io test). Now Lock::parse refuses such a key with LockError::EnvFile (entry number only), observe skips env paths of a lock that was built in memory, and the cached-declaration reader counts the lock as unreadable. Spec §5.3 'Reading the lock' and §10.1 state the rule. Not changed: files in a managed folder are still probed by name, which is a separate path. Checks run: mise run rust:check (exit 0), mise run rust:doc (exit 0).
+<!-- SECTION:NOTES:END -->

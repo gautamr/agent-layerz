@@ -324,6 +324,36 @@ mod tests {
         );
     }
 
+    /// Spec §5.3 "`.env` files": an env file is never read, whatever lists it. A file with no
+    /// permission at all cannot be opened by anyone but its owner's superuser, so a path that was
+    /// opened would be an error naming it.
+    #[test]
+    fn a_path_a_lock_lists_that_names_an_env_file_is_never_opened() {
+        let place = Place::new();
+        for name in [".env", ".env.dev", "sub/.envrc"] {
+            place.write(name, "SECRET=never-read");
+            fs::set_permissions(place.repo().join(name), fs::Permissions::from_mode(0o000))
+                .expect("made unreadable");
+        }
+        let mut previous = previous_lock(&[("AGENTS.md", "g")]);
+        previous.files.extend(
+            [".env", ".env.dev", "sub/.envrc"]
+                .into_iter()
+                .map(|name| (safe(name), FileHash::of(b"x"))),
+        );
+        let files = tree(&[("AGENTS.md", "g")]);
+        let observed = place
+            .root()
+            .observe(&files, Some(&previous), &[])
+            .expect("no env file was opened");
+        // The same observation without the env entries sees the same paths.
+        let without = place
+            .root()
+            .observe(&files, Some(&previous_lock(&[("AGENTS.md", "g")])), &[])
+            .expect("observed");
+        assert_eq!(format!("{observed:?}"), format!("{without:?}"));
+    }
+
     #[test]
     fn an_unmarked_file_a_lock_lists_with_another_hash_is_refused_and_left_alone() {
         let place = Place::new();

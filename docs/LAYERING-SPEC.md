@@ -609,7 +609,10 @@ path is built from it.
 UTF-8 and parsed as one JSON document nested at most 127 levels deep: the top-level value is
 level 1, so at most 127 arrays or objects lie inside one another and a 128th is refused. A duplicate
 key in any object makes the lock invalid, as does a `lockVersion` other than 1. An invalid lock is the error `lock` at
-`layer.lock` (§10.1), and stops the command before any of its values is used.
+`layer.lock` (§10.1), and stops the command before any of its values is used. A key of `files`
+that names a `.env` file (see "`.env` files" below) makes the lock invalid in the same way: an env
+file is never read, so the lock cannot list one and no such path is ever opened. The diagnostic
+names the lock and the entry by its number, never the key.
 
 **What the content hash covers.** The path and content of every regular file of the layer, in
 code point order (name order, §6), except `.env` files (never read), `.DS_Store`, and anything
@@ -942,7 +945,9 @@ before paths. Refs and object ids are validated before they are used (§5.2, §5
   <field> is missing or not valid; delete the lock and rebuild`, where `<field>` is one of
   `the document`, `lockVersion`, `visibility`, `layers`, `layers[].name`, `layers[].source`,
   `layers[].rev`, `layers[].sha`, `layers[].contentHash`, `files`, `a key of files` and
-  `a value of files`. The value is never printed.
+  `a value of files`. A key of `files` that names a `.env` file is `the lock's a key of files
+  (entry <n>) names an env file, which is never read; delete the lock and rebuild`. The value is
+  never printed.
 
 **Pinned `path:` layers.** A pinned `path:` layer is `tree2@<git tree id>`, where the tree is the layer's directory at the
 commit. The prefix is the format version: entries named `tree@<id>`, written by older versions
