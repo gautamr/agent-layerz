@@ -1,0 +1,393 @@
+name: release
+
+# Release binaries (TASK-55.8.2; decisions 4, 25 and 39). A pushed tag v<semver> builds alz for the
+# four decision-25 targets and, after the owner approves the `release` environment, publishes them
+# as a GitHub release with a SHA-256 sum and a build attestation for each archive. Releases are
+# published by this workflow only: no person publishes, tags or yanks from a laptop, and no
+# long-lived token or secret exists. The release job uses the workflow token.
+#
+# Triggers:
+# - push of a tag `v*`: validate, build, then the release job (waits for approval).
+# - pull_request that changes this workflow or what the build reads: validate and build only, so a
+#   change to the release build is proven before any tag exists. Nothing is attested or released.
+#   This workflow is NOT a required check, and the path filter is safe for that reason: a skipped
+#   run leaves no required check "Pending", so it cannot block another pull request. (rust.yml has
+#   no path filter because its jobs are required checks.)
+# - workflow_dispatch: the same as the pull request run, for a branch chosen by hand. It never
+#   reaches the release job, not even when it is started on an existing `v*` tag: only a push of
+#   a tag does.
+#
+# Where the gates really are: the checks in `validate` (tag format and version, default branch,
+# environment reviewer) run from the release.yml of the tagged commit itself, so a person who can
+# push a tag can push a tag whose workflow skips them. They catch mistakes. What stops a wrong
+# release is outside this file and owned by the repository owner: the tag ruleset on `v*` (who may
+# create, update or delete the tag, and no forced updates) and the `release` environment (required
+# reviewer and the `v*` tag policy).
+# Layer tags (`layer-v*`, spec section 15) do not start with `v`, so they do not trigger it.
+#
+# Runner images (decision-25 follow-up, TASK-55.8.2): the images are named, not `-latest`, so a
+# release does not change its build machine when GitHub moves a label.
+#   macos-26          macOS 26, arm64 (Apple silicon). Builds both Apple targets: aarch64 natively,
+#                     x86_64 as a rustup cross target with the Xcode toolchain (alz has no C code).
+#   ubuntu-24.04      Ubuntu 24.04, x86_64. Builds x86_64-unknown-linux-musl natively.
+#   ubuntu-24.04-arm  Ubuntu 24.04, arm64. Builds aarch64-unknown-linux-musl natively.
+# musl is built with rustc's own musl C library (the target's rust-std ships it, and Rust links it
+# statically by default), so no musl-gcc, cross or zig is needed. That is enough because the only
+# native dependency in Cargo.lock is the `libc` crate, which compiles no C code.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - Cargo.toml
+      - Cargo.lock
+      - mise.toml
+      - mise.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# bash with -eo pipefail on every runner, so a failing command on the left of a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Supersede earlier runs of a pull request; never cancel a release in progress.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # As in rust.yml: `mise run` installs every missing tool in mise.toml by default; a job installs
+  # only the Rust toolchain (install_args below), and a missing tool fails the job.
+  MISE_AUTO_INSTALL: "false"
+  # Locked mode: mise install fails unless mise.lock has an entry with a checksum for the tool.
+  # The rust entry of mise.lock has no per-platform part, so the arm64 Linux runner needs no new
+  # lockfile platform (the lockfile still holds linux-x64 and macos-arm64 for the other tools).
+  MISE_LOCKED: "1"
+  # The mise binary is pinned, as in rust.yml: the version decides the aqua registry snapshot.
+  # The sha256 is that of the extracted binary, taken from the official v2026.9.1 release archives
+  # (the linux-arm64 value is the same hash the release publishes in SHASUMS256.txt for the
+  # uncompressed binary). Change the version and all three hashes together, and rust.yml with them.
+  PINNED_MISE_VERSION: "2026.9.1"
+  PINNED_MISE_SHA256_LINUX_X64: c98423c8470d6dc416d9f7036d0646d8ef5ae92ad9186907f8fcc84cbe7db4ea
+  PINNED_MISE_SHA256_LINUX_ARM64: 0ef0a778eaa8599f3e90a8a0979c9fc3f79922cafb5fa6d39f366d974da33bba
+  PINNED_MISE_SHA256_MACOS_ARM64: 3cfbe3295dba1a7e43bd02653517a8cc21135ba91f0635b45c98f1ebecc5513f
+
+jobs:
+  # Decides the version and refuses a tag that cannot be released, before anything is built.
+  # The tag name is untrusted input: it reaches the shell only through `env:`, never through a
+  # `${{ }}` expression inside a script.
+  validate:
+    name: validate the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A tag push: the tag must be v<semver> and its version must equal crates/alz's. Any other
+      # run (pull request, manual) has no tag: the same check runs on v<crates/alz version>, so the
+      # script is exercised on every run, and the version is only used to name the archives.
+      - name: Check the tag against crates/alz
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            tag=$REF_NAME
+          else
+            tag=v$(scripts/release/crate-version.sh)
+          fi
+          version=$(scripts/release/check-tag.sh "$tag")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version"
+
+      # A release comes only from a commit that is already on the default branch, so a tag pushed
+      # on a side branch cannot be released. The compare answers `identical` or `behind` when the
+      # tagged commit is the tip of the default branch or one of its ancestors.
+      - name: Check that the tagged commit is on the default branch
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          status=$(gh api "repos/$REPOSITORY/compare/$DEFAULT_BRANCH...$COMMIT" --jq .status)
+          case "$status" in
+            identical | behind) echo "The tagged commit is on $DEFAULT_BRANCH ($status)." ;;
+            *)
+              echo "::error::the tagged commit is not on $DEFAULT_BRANCH (compare status: $status)"
+              exit 1
+              ;;
+          esac
+
+      # A job that names an environment that does not exist creates it with no protection, so a
+      # tag pushed before the owner created `release` with required reviewers (TASK-55.8.1) would
+      # publish unapproved. On a tag this fails the run before the build; elsewhere it only warns.
+      - name: Check that the release environment requires a reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            scripts/release/check-environment.sh "$REPOSITORY" release
+          else
+            scripts/release/check-environment.sh "$REPOSITORY" release \
+              || echo "::warning::the release environment is not ready (a tag push would fail here)"
+          fi
+
+  # One native build per target. No dependency cache: a release must not build from a cache that a
+  # pull request could have written (cache poisoning), and a clean build is a few minutes.
+  build:
+    name: build ${{ matrix.target }}
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-26
+          - target: x86_64-apple-darwin
+            os: macos-26
+            # The binary is for Intel Macs; Rosetta may run it on the Apple silicon runner.
+            rosetta: true
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            static: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            static: true
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only the Rust toolchain, as in rust.yml (cache is off because mise's Rust is a symlink into
+      # rustup's directory; the token is not exported to later steps).
+      - name: Install the pinned Rust toolchain through mise
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.PINNED_MISE_VERSION }}
+          sha256: ${{ matrix.os == 'ubuntu-24.04-arm' && env.PINNED_MISE_SHA256_LINUX_ARM64 || matrix.os == 'ubuntu-24.04' && env.PINNED_MISE_SHA256_LINUX_X64 || env.PINNED_MISE_SHA256_MACOS_ARM64 }}
+          install_args: rust
+          cache: false
+          persist_github_token: "false"
+
+      # The standard library of the target. mise.toml keeps one toolchain entry for every job, so
+      # the target is added here instead of through the `targets` option, which would change the
+      # lockfile entry of rust and make every job in rust.yml download all four standard libraries.
+      # rustup checks the download against the signed manifest of the pinned toolchain version.
+      - name: Add the Rust standard library of the target
+        run: mise exec -- rustup target add "$TARGET"
+
+      - name: Build alz (dist profile, --locked)
+        run: mise run dist:build
+
+      - name: Show the binary
+        run: |
+          binary="target/$TARGET/dist/alz"
+          ls -l "$binary"
+          file "$binary"
+          case "$TARGET" in
+            *-apple-darwin)
+              otool -L "$binary"
+              # The oldest macOS that runs the binary: rustc sets it from the target's default,
+              # not from the SDK of the runner.
+              otool -l "$binary" | grep -E -A3 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX' | grep -E 'minos|version' || true
+              ;;
+          esac
+
+      # A static musl binary has no interpreter and no needed library (readelf -d lists none), and
+      # `file` says so. ldd is shown for the log; it fails on a static binary, which is the answer.
+      - name: Check that the Linux binary is statically linked
+        if: matrix.static
+        run: |
+          binary="target/$TARGET/dist/alz"
+          ldd "$binary" || true
+          # The output is kept in a variable first: with pipefail, a `grep -q` that stops reading
+          # early could fail the pipe (SIGPIPE) and hide a match.
+          dynamic=$(readelf -d "$binary")
+          segments=$(readelf -l "$binary")
+          if grep -q '(NEEDED)' <<< "$dynamic"; then
+            echo "::error::$TARGET links a shared library"
+            echo "$dynamic"
+            exit 1
+          fi
+          if grep -q 'INTERP' <<< "$segments"; then
+            echo "::error::$TARGET names a dynamic loader"
+            exit 1
+          fi
+          file "$binary" | grep -E 'statically linked|static-pie linked'
+
+      # Every binary runs where the runner can run it. The Intel binary goes through Rosetta, which
+      # a runner may not have: that case is a warning, because it says nothing against the build.
+      - name: Run alz --version
+        env:
+          ROSETTA: ${{ matrix.rosetta }}
+        run: |
+          binary="target/$TARGET/dist/alz"
+          if [ "$ROSETTA" = true ]; then
+            output=$(arch -x86_64 "$binary" --version) || {
+              echo "::warning::$TARGET cannot run on this runner (Rosetta?), so --version was not checked"
+              exit 0
+            }
+          else
+            output=$("$binary" --version)
+          fi
+          echo "$output"
+          if [ "$output" != "alz $VERSION" ]; then
+            echo "::error::'$output' is not 'alz $VERSION'"
+            exit 1
+          fi
+
+      - name: Package the archive and its checksum
+        run: scripts/release/package.sh "$TARGET" "$VERSION" "target/$TARGET/dist/alz" dist
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alz-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that writes to the repository, and the only one that signs. It runs for the push
+  # of a tag only (not for a manual run, even one started on a tag), after `release` is approved
+  # in the repository settings. contents: write is for the
+  # release, id-token: write for the keyless signature, attestations: write for storing it. The
+  # token is the workflow's own, so there is no secret to leak or to rotate.
+  release:
+    name: publish the GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # create the release and upload its files
+      id-token: write # the keyless signature of the attestations (Sigstore, from the workflow's OIDC token)
+      attestations: write # store the attestations with the repository
+    # The write token is given to the two steps that call the GitHub API, not to the whole job.
+    env:
+      REPOSITORY: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      # For CHANGELOG.md and the scripts of the tagged commit. persist-credentials is off: the
+      # write token is passed to gh and the attest action explicitly, not left in .git/config.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: alz-*
+          merge-multiple: true
+          path: dist
+
+      # Re-check each archive against the sum made where it was built, then write the one
+      # SHA256SUMS file (sorted by name, byte order, so it does not depend on the locale).
+      - name: Check the archives and write SHA256SUMS
+        working-directory: dist
+        run: |
+          count=$(find . -maxdepth 1 -name 'alz-*.tar.gz' | wc -l)
+          if [ "$count" -ne 4 ]; then
+            echo "::error::expected 4 archives, found $count"
+            ls -l
+            exit 1
+          fi
+          for archive in alz-*.tar.gz; do
+            case "$archive" in
+              "alz-$VERSION-"*.tar.gz) ;;
+              *) echo "::error::$archive does not belong to version $VERSION"; exit 1 ;;
+            esac
+            sha256sum --check "$archive.sha256"
+          done
+          LC_ALL=C sort -k 2 alz-*.tar.gz.sha256 > SHA256SUMS
+          cat SHA256SUMS
+
+      # One attestation per archive: the subjects are the lines of SHA256SUMS.
+      - name: Attest the build provenance of the archives
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      # Prove the attestations before the release is published. Each archive must verify against
+      # this repository, this workflow file, this tag and this commit, and not come from a
+      # self-hosted runner. First against the bundle the attest step just wrote, which needs no
+      # lookup and so does not wait for the attestation API to catch up, then online against the
+      # stored attestation.
+      - name: Verify the attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          verify() {
+            gh attestation verify "$@" \
+              --repo "$REPOSITORY" \
+              --signer-workflow "$REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" \
+              --source-digest "$COMMIT" \
+              --deny-self-hosted-runners
+          }
+          for archive in dist/alz-*.tar.gz; do
+            verify "$archive" --bundle "$BUNDLE"
+            verify "$archive"
+          done
+
+      # The tag could have been moved between the approval and now (the tag ruleset forbids it as
+      # well): the release is made only if the tag still names the commit that was built.
+      - name: Check that the tag still names the built commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          current=$(gh api "repos/$REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          if [ "$current" != "$COMMIT" ]; then
+            echo "::error::the tag $TAG names $current now, not the built commit $COMMIT"
+            exit 1
+          fi
+
+      # The notes are the matching CHANGELOG.md section; without one, GitHub generates them.
+      # The release is made as a draft and published after every file is uploaded, so nobody
+      # sees a release with some of its files missing. A version with a `-` is a pre-release.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release/changelog-section.sh "$VERSION" > notes.md
+          flags=(--draft --verify-tag --title "$TAG")
+          if [ -s notes.md ]; then
+            flags+=(--notes-file notes.md)
+          else
+            echo "No CHANGELOG.md section for $VERSION: using generated notes."
+            flags+=(--generate-notes)
+          fi
+          if [ "${VERSION#*-}" != "$VERSION" ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" --repo "$REPOSITORY" "${flags[@]}" dist/*.tar.gz dist/*.tar.gz.sha256 dist/SHA256SUMS
+          gh release edit "$TAG" --repo "$REPOSITORY" --draft=false
