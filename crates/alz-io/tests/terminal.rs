@@ -25,16 +25,20 @@ mod tests {
     use alz_io::{EnvSnapshot, PersonAtTerminal};
     use alz_test_support::{pty_run_executable, test_executable};
     use rustix::io::ioctl_fionread;
-    use rustix::termios::tcgetattr;
+    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 
     /// The names the child asks for, comma separated; unset in the tests of the whole file.
     const NAMES: &str = "ALZ_TERMINAL_TEST_NAMES";
     /// How long a test waits for the child to print what it should.
     const PATIENCE: Duration = Duration::from_secs(20);
     const CTRL_C: &[u8] = b"\x03";
+    /// How long a test lets the question settle before it answers.
+    const SETTLE: Duration = Duration::from_millis(150);
     /// The number of the question before which the child waits until input is queued on the
     /// terminal, so that a test can type before that question is shown; unset in most tests.
     const WAIT_BEFORE: &str = "ALZ_TERMINAL_TEST_TYPED_AHEAD_BEFORE";
+    /// When set, the child leaves the terminal out of line mode before it asks.
+    const NO_LINE_MODE: &str = "ALZ_TERMINAL_TEST_NO_LINE_MODE";
 
     #[expect(
         clippy::disallowed_methods,
@@ -67,6 +71,26 @@ mod tests {
             queued
         });
         assert!(waited, "no input arrived on the terminal");
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the re-run of this test binary receives its mode through its environment"
+    )]
+    fn line_mode_is_left_off() -> bool {
+        std::env::var_os(NO_LINE_MODE).is_some()
+    }
+
+    /// Leaves the terminal as a program that wants single bytes leaves it: no line mode.
+    fn turn_line_mode_off() {
+        let tty = File::options()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .expect("the child has a controlling terminal");
+        let mut settings = tcgetattr(&tty).expect("the settings of the terminal");
+        settings.local_modes.remove(LocalModes::ICANON);
+        tcsetattr(&tty, OptionalActions::Now, &settings).expect("changed");
     }
 
     /// The terminal's settings, as text that two reads compare.
@@ -109,6 +133,9 @@ mod tests {
             }
         };
         let mut person = person;
+        if line_mode_is_left_off() {
+            turn_line_mode_off();
+        }
         let before = settings_of_the_terminal();
         for (index, name) in names.to_str().expect("text").split(',').enumerate() {
             let asked = AccountName::try_from(name).expect("a name");
@@ -196,6 +223,8 @@ mod tests {
     enum StandardError {
         /// The terminal that is its standard input, as in a person's window.
         SameTerminal,
+        /// The terminal that is its standard input, opened again by its path.
+        ReopenedTerminal,
         /// A second terminal.
         AnotherTerminal,
         /// A pipe, which the driver's own standard error is.
@@ -206,6 +235,7 @@ mod tests {
         fn option(self) -> Option<&'static str> {
             match self {
                 Self::SameTerminal => Some("--stderr-on-terminal"),
+                Self::ReopenedTerminal => Some("--stderr-on-reopened-terminal"),
                 Self::AnotherTerminal => Some("--stderr-on-another-terminal"),
                 Self::Pipe => None,
             }
@@ -247,6 +277,9 @@ mod tests {
                 self.stderr_so_far
                     .push_str(&String::from_utf8_lossy(&chunk));
             }
+            // The child discards what was typed ahead right after it has written the question; a
+            // person cannot answer within a millisecond of seeing it, a test can.
+            thread::sleep(SETTLE);
         }
 
         fn type_in(&mut self, bytes: &[u8]) {
@@ -341,6 +374,56 @@ mod tests {
             StandardError::SameTerminal,
             "client-a,client-a-api",
             &[],
+            Some(2),
+        );
+        child.wait_for_stderr("Type client-a: ");
+        child.type_in(b"client-a\nclient-a-api\n");
+        child.wait_for_stderr("Type client-a-api: ");
+        child.end_input();
+        let finished = child.finish();
+        assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+        assert!(
+            finished
+                .stdout
+                .contains("answer 1: Answer::Line(..) Confirmed"),
+            "{}",
+            finished.stdout
+        );
+        assert!(
+            finished
+                .stdout
+                .contains("answer 2: Answer::Ended NotConfirmed"),
+            "{}",
+            finished.stdout
+        );
+        assert!(restored_every_time(&finished, 2), "{}", finished.stdout);
+    }
+
+    /// Spec §7.13: standard error opened again by the terminal's path is the same device.
+    #[test]
+    fn standard_error_opened_again_by_the_terminals_path_is_the_same_terminal() {
+        let mut child = on_terminal_with(StandardError::ReopenedTerminal, "client-a", &[], None);
+        child.wait_for_stderr("Type client-a: ");
+        child.type_in(b"client-a\n");
+        let finished = child.finish();
+        assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+        assert!(
+            finished
+                .stdout
+                .contains("answer 1: Answer::Line(..) Confirmed"),
+            "{}",
+            finished.stdout
+        );
+    }
+
+    /// Spec §7.13: the question is asked in line mode, so a terminal left out of it cannot carry
+    /// a second line into the next question, which discards what is typed ahead of it.
+    #[test]
+    fn a_terminal_left_out_of_line_mode_does_not_carry_a_second_line_into_the_next_question() {
+        let mut child = on_terminal_with(
+            StandardError::SameTerminal,
+            "client-a,client-a-api",
+            &[(NO_LINE_MODE, "1")],
             Some(2),
         );
         child.wait_for_stderr("Type client-a: ");

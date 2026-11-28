@@ -247,6 +247,9 @@ mod tests {
                     .unwrap_or_else(|_| panic!("no {needle:?} on stderr: {:?}", self.seen));
                 self.seen.push_str(&String::from_utf8_lossy(&chunk));
             }
+            // alz discards what was typed ahead right after it has written the question; a person
+            // cannot answer within a millisecond of seeing it, a test can.
+            thread::sleep(Duration::from_millis(150));
         }
 
         fn type_in(&mut self, bytes: &[u8]) {

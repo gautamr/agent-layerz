@@ -43,6 +43,21 @@ pub fn open_pair() -> io::Result<Pair> {
     Ok(Pair { master, slave })
 }
 
+/// Opens the program's end of the terminal of `master` again by its path: another open file
+/// description of the same device, as a program that opens its terminal by name has.
+///
+/// # Errors
+///
+/// The error of the name lookup or of the open.
+pub fn reopen_slave(master: &OwnedFd) -> io::Result<OwnedFd> {
+    let name = ptsname(master, Vec::new())?;
+    Ok(open(
+        name.as_c_str(),
+        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?)
+}
+
 /// Makes this process the leader of a session of its own, if it is not one already (a process
 /// that its parent started detached is), and makes `slave` its controlling terminal. Every
 /// program the process starts afterwards is in that session, so it has the terminal as its

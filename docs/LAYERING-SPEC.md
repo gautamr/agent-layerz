@@ -2075,7 +2075,9 @@ by a layer applies only after `alz account allow` in that repository:
   writes the question, is not a terminal or is not the same terminal device as standard
   input, or when it runs inside an agent session (any agent-session marker below is set,
   even to an empty value). The two devices are compared as the open descriptors are, by
-  device and file number, never by a name. It names every reason that applies and the
+  device and file number, never by a name; a descriptor opened through `/dev/tty` has the
+  device of that alias and not of the terminal itself, so it matches only another descriptor
+  opened the same way. It names every reason that applies and the
   markers by name, never by value, and for `CLAUDECODE` adds
   that Claude Code also sets it in an IDE's integrated terminal. There is no `--yes`, `-y`
   or any other way to answer: they are usage errors (exit 2). Only the terminal module
@@ -2097,10 +2099,14 @@ by a layer applies only after `alz account allow` in that repository:
   not an answer) or Ctrl-C ends with `not confirmed; nothing changed` and exit 1. The answer is never
   printed. While it reads an answer, the terminal keeps its line editing and echo, but its
   interrupt key sends no signal and ends the line instead, so Ctrl-C reaches alz as an answer
-  that is not the name and answers no. Input typed before a question is shown is discarded
-  when the terminal's settings are changed for it, so it never answers that question. alz
-  restores the terminal's settings after each answer and on every other path, an error
-  included. When it cannot read or change those settings,
+  that is not the name and answers no. While it asks, the terminal is in line mode, so one
+  read delivers one line, and alz reads the descriptor itself, not through a buffer of the
+  standard library. Input typed ahead, before the question was written out, is discarded
+  once the question has been written, so type-ahead does not answer it; this is not a
+  defence against a process that writes to the terminal. alz restores the terminal's
+  settings after each answer, on an error and on Ctrl-C (which is an answer); a signal
+  that ends alz from outside, such as SIGTERM or SIGHUP, is not handled and may leave them
+  changed. When it cannot read or change those settings,
   it asks nothing and ends the same way (TASK-55.7). After the last answer it reads the declaration again and refuses if the map,
   the recorded source, the revision or the layer is not what was shown.
 - It records the repository's real root, the accepted per-target map (with the targets it

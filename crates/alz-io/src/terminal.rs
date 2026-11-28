@@ -9,18 +9,21 @@
 //!
 //! While one answer is read, the terminal keeps its line editing and echo, but its interrupt key
 //! sends no signal and ends the line instead, so Ctrl-C arrives as an answer that is not the
-//! name. Input typed before the question is shown is discarded when the settings are changed, so
-//! it can never answer. The terminal's settings are saved before and restored on every path: a
-//! [`Drop`] guard covers an unwinding panic, and the normal path restores explicitly so a failure
-//! is reported.
+//! name. Input typed ahead, before the question was written out, is discarded, so it does not answer
+//! it (type-ahead is not an answer). The terminal's settings are saved before and restored on a
+//! normal return, on an error and on the interrupt key: a [`Drop`] guard covers an unwinding
+//! panic, and the normal path restores explicitly so a failure is reported. A signal that ends the
+//! process from outside (SIGTERM, SIGHUP) is not handled.
 
-use std::io::{self, BufRead, Stdin, Write};
+use std::io::{self, Stdin, Write};
 use std::os::fd::AsFd;
 
 use alz_core::account::{Answer, NotAPerson, TerminalFault, decide_person_at_terminal};
 use rustix::fs::fstat;
+use rustix::io::{Errno, read};
 use rustix::termios::{
-    LocalModes, OptionalActions, SpecialCodeIndex, Termios, isatty, tcgetattr, tcsetattr,
+    LocalModes, OptionalActions, QueueSelector, SpecialCodeIndex, Termios, isatty, tcdrain,
+    tcflush, tcgetattr, tcsetattr,
 };
 use thiserror::Error;
 
@@ -135,6 +138,12 @@ fn prompt_and_read(stdin: &Stdin, prompt: &str) -> Result<Answer, TerminalError>
         .write_all(prompt.as_bytes())
         .and_then(|()| standard_error.flush())
         .map_err(TerminalError::Prompt)?;
+    // What was typed before the question was shown is type-ahead: once the question has been
+    // written out, it is discarded, so only what follows the question can answer it.
+    tcdrain(&standard_error)
+        .and_then(|()| tcflush(stdin, QueueSelector::IFlush))
+        .map_err(io::Error::from)
+        .map_err(TerminalError::ChangeSettings)?;
     let answer = read_answer(stdin).map_err(TerminalError::Read)?;
     // An answer that ended without a newline (the interrupt key, the end of input) leaves the
     // cursor on the prompt's line; the next message starts on a line of its own. A failure to
@@ -145,18 +154,22 @@ fn prompt_and_read(stdin: &Stdin, prompt: &str) -> Result<Answer, TerminalError>
     Ok(answer)
 }
 
-/// One answer, from what one read of the terminal delivered.
+/// One answer, from what one read of the terminal delivered. The read is made on the descriptor
+/// itself, never through the buffer of [`Stdin`], so nothing a read took beyond one line can wait
+/// there for the next question; the terminal is in line mode while it is asked (see
+/// [`InterruptEndsTheLine`]), so a read delivers at most one line.
 fn read_answer(stdin: &Stdin) -> io::Result<Answer> {
-    let mut input = stdin.lock();
-    let (answer, taken) = loop {
-        match input.fill_buf() {
-            Ok(available) => break answer_in(available),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
+    let mut chunk = [0_u8; 4096];
+    loop {
+        match read(stdin, &mut chunk) {
+            Ok(count) => {
+                let delivered = chunk.get(..count).unwrap_or_default();
+                return Ok(answer_in(delivered).0);
+            }
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
         }
-    };
-    input.consume(taken);
-    Ok(answer)
+    }
 }
 
 /// The answer at the start of `delivered` and how many bytes it used. In line mode a read of the
@@ -187,14 +200,15 @@ struct InterruptEndsTheLine<'a> {
 impl<'a> InterruptEndsTheLine<'a> {
     /// Saves the settings, then turns signal generation off and makes the interrupt character
     /// also the end-of-line character, so it ends the line it is typed in. Line editing and
-    /// echo are untouched. The change is made with the flush action, so input already typed is
-    /// discarded and can never answer the question that follows.
+    /// echo are untouched, and line mode is made certain, so that a read delivers one line.
     fn set(stdin: &'a Stdin) -> Result<Self, TerminalError> {
         let saved = tcgetattr(stdin)
             .map_err(io::Error::from)
             .map_err(TerminalError::ReadSettings)?;
         let mut changed = saved.clone();
         changed.local_modes.remove(LocalModes::ISIG);
+        // Line mode, so that one read delivers one line whatever mode the terminal was left in.
+        changed.local_modes.insert(LocalModes::ICANON);
         let interrupt = changed.special_codes[SpecialCodeIndex::VINTR];
         changed.special_codes[SpecialCodeIndex::VEOL] = interrupt;
         // From here the guard exists, so a change that half-succeeded is undone too.
@@ -202,7 +216,7 @@ impl<'a> InterruptEndsTheLine<'a> {
             stdin,
             saved: Some(saved),
         };
-        tcsetattr(stdin, OptionalActions::Flush, &changed)
+        tcsetattr(stdin, OptionalActions::Now, &changed)
             .map_err(io::Error::from)
             .map_err(TerminalError::ChangeSettings)?;
         Ok(guard)

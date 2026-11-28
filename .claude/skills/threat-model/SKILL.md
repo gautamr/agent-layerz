@@ -35,8 +35,12 @@ description: The agent-layerz threat model and review checklist. Use when review
 6. **Adoption.** It plans everything before writing; any problem means nothing changes. It
    never copies a literal environment value.
 7. **Symlinks.** Layer files that are symlinks are skipped, so a layer cannot point outside itself.
-8. **Person-only commands.** `alz account allow` and `--remove` refuse without a TTY on
-   standard input or with any agent-session marker set, before any file system call. They
+8. **Person-only commands.** `alz account allow` and `--remove` refuse unless standard input
+   and standard error (where the question is written) are the same terminal device, compared
+   by `fstat` on the open descriptors and never by name, or with any agent-session marker
+   set, before any file system call. The terminal is put in line mode, the question is
+   written, and input typed ahead of it is discarded (type-ahead does not answer it; this is
+   not a defence against a process that writes to the terminal). They
    have no `--yes`, read the answer only through the terminal capability of `alz-io` (the only code that
    reads standard input), never print an answer, and print repository text
    only through `quote` or `stripControl`; text a person decides on (the source in the
