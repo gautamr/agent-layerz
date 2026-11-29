@@ -6,6 +6,38 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+The first release of the Rust `alz`: one static binary for macOS and Linux, with no runtime,
+installed from GitHub releases. Every requirement of `docs/LAYERING-SPEC.md` is proven by Rust
+tests. Layer checks are stricter than in 0.1.0, so a layer that 0.1.0 accepted can now fail with
+an error that names the file; the Changed section lists each difference. The JavaScript package
+of 0.1.0 is deprecated.
+
+### Security
+
+Each of these is fixed in this release. Some were present in 0.1.0 and some only in code that
+was never released. Everyone on 0.1.0 should move to this release. In each case the untrusted
+input is the content of the repository being built, as the spec's threat model says.
+
+- A top-level key of `settings.yaml` that was not a target skipped every settings check, so a
+  repository's layer could switch off locked hooks or approve all of the project's MCP servers.
+  The top level now takes only target ids (TASK-67).
+- Codex keys below the top level of `settings.yaml` could switch off hooks or loosen approval
+  and sandbox settings. They are refused at any depth (TASK-75). This release writes no Codex
+  configuration.
+- One wrongly typed Claude settings value made Claude Code ignore the whole generated
+  `.claude/settings.json`, its locked hooks and deny rules included. Every value must now have
+  the type recorded for its key (TASK-78, TASK-79).
+- A `layer.lock` committed in the repository could make `alz build` overwrite or delete a file
+  that alz did not generate. A build now changes only a file that carries alz's mark or whose
+  content matches the hash alz recorded (TASK-81).
+- A link swapped in at `.git` or `.git/config` could redirect the commit-identity write outside
+  the repository. Neither is written through a link (TASK-90).
+- The confirmation of `alz account allow` could be answered by input typed before it appeared,
+  and needed only standard input to be a terminal. It now needs standard input and standard
+  error on the same terminal and discards input typed before the question (TASK-95, TASK-143).
+- A `layer.lock` could list a `.env` file, which `alz build` then opened to hash it. A lock that
+  lists an env file is now an error, and no env file is opened (TASK-142, TASK-144).
+
 ### Changed
 
 - `alz` is one Rust binary with no runtime, installed as the README's Install section says. The
