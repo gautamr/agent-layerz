@@ -2,11 +2,14 @@
 name = "alz"
 version = "0.2.0-rc.1"
 description = "Compose layered coding-agent configuration into repositories"
+readme = "../../README.md"
+keywords = ["claude-code", "codex", "ai-agents", "configuration", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+publish = true
 
 [dependencies]
 alz-adapter.workspace = true
