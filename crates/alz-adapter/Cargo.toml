@@ -1,12 +1,13 @@
 [package]
 name = "alz-adapter"
 version = "0.1.0"
-description = "The adapter contract of agent-layerz: the model, the descriptor and the output an adapter returns"
+description = "The adapter contract of agent-layerz: the model, the descriptor and the output an adapter returns. Internal to alz: not a stable API"
+categories = ["development-tools"]
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+publish = true
 
 # decision-40: the contract depends on no other alz crate, so an adapter depends on it and never
 # on alz-core. thiserror is the one dependency; decision-31 records it.

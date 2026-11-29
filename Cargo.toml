@@ -14,7 +14,7 @@ alz-adapter = { path = "crates/alz-adapter", version = "0.1.0" }
 alz-core = { path = "crates/alz-core", version = "0.1.0" }
 alz-io = { path = "crates/alz-io", version = "0.1.0" }
 alz-target-claude = { path = "crates/alz-target-claude", version = "0.1.0" }
-alz-test-support = { path = "crates/alz-test-support", version = "0.1.0" }
+alz-test-support = { path = "crates/alz-test-support" }
 assert_cmd = "2.2.2"
 clap = { version = "4.6.9", features = ["derive"] }
 # decision-35: dev-dependency only, with std and without fork, timeout or bit-set.

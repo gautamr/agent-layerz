@@ -1,9 +1,11 @@
 ---
 id: TASK-147
 title: Decide whether and how to publish alz to crates.io from CI
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@gautamr'
 created_date: '2026-11-29T13:06:00Z'
+updated_date: '2026-11-29T16:04:00Z'
 labels:
   - area:release
   - needs:owner-approval
@@ -23,6 +25,14 @@ crates.io would give cargo install alz and cargo binstall alz. The names alz, al
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A decision records the choice, with the crates.io facts it relies on and where they were read (decision file)
-- [ ] #2 If publishing: a task exists for the CI job, and the names are reserved or the reason they are not is recorded (task ID or decision)
+- [x] #1 A decision records the choice, with the crates.io facts it relies on and where they were read (decision file)
+- [x] #2 If publishing: a task exists for the CI job, and the names are reserved or the reason they are not is recorded (task ID or decision)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Owner (2026-11-29): publish the five crates; first version locally with a token, then trusted publishing (decision-43). Prep PR: publish = true on five crates, alz-test-support by path only, metadata, allow-wildcard-paths in deny.toml. cargo publish --workspace --locked --dry-run passes (five crates packaged and verified, upload aborted); rust:check 2433 passed; rust:deny ok; alz:check passed.
+
+CI job: TASK-150. The names are reserved by the first publish of 0.2.0.
+<!-- SECTION:NOTES:END -->
