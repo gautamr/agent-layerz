@@ -868,9 +868,9 @@ exit $status
     }
 
     /// A file name with the byte 0xFF cannot be made on macOS: APFS refuses it with `EILSEQ`
-    /// (spec §5.3 "File names"). The clone's checkout can create it only on Linux, so this case
-    /// runs there. The commit is made with plumbing (`mktree -z`), so the name is any bytes.
-    #[cfg(target_os = "linux")]
+    /// (spec §5.3 "File names"). The clone is never checked out and the tree is judged before
+    /// anything is written, so this case runs on every system. The commit is made with plumbing
+    /// (`mktree -z`), so the name is any bytes.
     #[test]
     fn a_clone_that_holds_a_name_that_is_not_utf8_is_the_layer_error_and_publishes_nothing() {
         let world = World::new();

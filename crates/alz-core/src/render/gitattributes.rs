@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::path::SafeRelPath;
+pub use crate::render::managed_block::BrokenBlock;
 use crate::render::managed_block::Markers;
 use crate::render::tree::{FileTree, OutputPath};
 
@@ -17,7 +18,7 @@ pub const BLOCK_END: &str = "# <<< agent-layerz line ends";
 
 /// The marker lines of the block.
 const MARKERS: Markers = Markers {
-    starts: &["# >>> agent-layerz line ends"],
+    starts: &["# >>> agent-layerz line ends (do not edit this block)"],
     ends: &["# <<< agent-layerz line ends"],
 };
 
@@ -134,11 +135,19 @@ fn block(tree: &FileTree, folders: &[SafeRelPath]) -> String {
 /// `current` with its block replaced by the block for `tree` and the repository layers'
 /// `folders`, or with the block added at the end.
 ///
-/// The block is the first one found: from the start line to the next end line and the line end
-/// after it, a carriage return before the line feed included. A line feed is added before a new
-/// block when the text before it does not end with one. Every other byte stays.
-#[must_use]
-pub fn synced(current: &str, tree: &FileTree, folders: &[SafeRelPath]) -> String {
+/// The block is found by its marker lines, each a whole line with an optional carriage return:
+/// from the start line to the end line and the line end after it. A line feed is added before a
+/// new block when the text before it does not end with one. Every other byte stays.
+///
+/// # Errors
+///
+/// [`BrokenBlock`] when the marker lines of `current` do not make one block (a start without an
+/// end, an end without a start, a start before an end, two blocks); nothing is changed then.
+pub fn synced(
+    current: &str,
+    tree: &FileTree,
+    folders: &[SafeRelPath],
+) -> Result<String, BrokenBlock> {
     MARKERS.replaced(current, &block(tree, folders))
 }
 

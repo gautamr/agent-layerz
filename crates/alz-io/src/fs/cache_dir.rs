@@ -287,7 +287,7 @@ pub(super) fn open_folder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Errno
     )
 }
 
-/// `.tmp-<pid>-<n>`: a name no entry has, because entries start with `git-`, `tree2@` or
+/// `.tmp-<pid>-<n>`: a name no entry has, because entries start with `git2-`, `tree2@` or
 /// `pathref@`.
 fn temporary_name() -> String {
     format!(

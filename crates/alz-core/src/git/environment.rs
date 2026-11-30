@@ -51,9 +51,11 @@ pub enum GitOperation {
         /// How the source is reached.
         transport: CloneTransport,
     },
-    /// `rev-parse` and `checkout` in a temporary clone or a cache entry.
+    /// `git version`, and a `rev-parse` of a revision in a cache entry that is not read as a
+    /// layer's tree.
     CacheRead,
-    /// Every call that reads a pinned layer's tree: `rev-parse`, `ls-tree` and `cat-file`.
+    /// Every call that reads a layer's tree, a pinned `path:` layer's or a clone's: `rev-parse`,
+    /// `ls-tree` and `cat-file`.
     TreeRead,
 }
 

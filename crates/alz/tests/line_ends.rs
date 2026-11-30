@@ -664,4 +664,59 @@ mod tests {
         }
         assert_eq!(world.alz(&["check"]).code, 0);
     }
+
+    /// Spec §4.3 "The `.gitignore` block", "The `.gitattributes` block": a start line without its
+    /// end line, or the other way round, is a collision that names the file; the file, the whole
+    /// repository and the lock stay as they were, build after build, and `alz check` fails.
+    #[test]
+    fn an_orphan_marker_is_a_collision_and_the_users_lines_are_kept_by_every_build() {
+        for (file, start, mine) in [
+            (".gitattributes", BLOCK_START, "*.png binary\n"),
+            (
+                ".gitignore",
+                "# >>> agent-layerz generated (do not edit this block)",
+                "target/\n",
+            ),
+        ] {
+            let world = World::new(false);
+            let manifest = world.text("repo/layer.yaml");
+            world.put(
+                "repo/layer.yaml",
+                &format!("{manifest}options:\n  commit_generated: false\n"),
+            );
+            world.put(
+                &format!("repo/{file}"),
+                &format!("{mine}{start}\n/old\n{mine}"),
+            );
+            let before = read_tree(&world.path("repo")).expect("read");
+            let collision = format!(
+                "error [collision] {file}: holds an agent-layerz block whose start and end lines do not match (one is missing, repeated or out of order); fix or remove the block by hand, and alz changes nothing in this file\n"
+            );
+            for _ in 0..2 {
+                let built = world.alz(&["build"]);
+                assert_eq!(built.code, 1, "{file}: {}", built.stderr);
+                assert!(
+                    built.stderr.contains(&collision),
+                    "{file}: {}",
+                    built.stderr
+                );
+                assert_eq!(read_tree(&world.path("repo")).expect("read"), before);
+            }
+            assert_eq!(world.alz(&["check"]).code, 1, "{file}");
+            assert_eq!(read_tree(&world.path("repo")).expect("read"), before);
+        }
+    }
+
+    /// Spec §4.3: a comment line that holds the marker text is not a marker, so the block is
+    /// still written after it and the comment is kept.
+    #[test]
+    fn a_comment_holding_the_marker_text_is_kept_and_does_not_stop_the_block() {
+        let world = World::new(false);
+        let comment = format!("# the block starts at {BLOCK_START} and ends at {BLOCK_END}\n");
+        world.put("repo/.gitattributes", &comment);
+        let built = world.alz(&["build"]);
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        assert!(world.text("repo/.gitattributes").starts_with(&comment));
+        assert_eq!(world.alz(&["check"]).code, 0);
+    }
 }

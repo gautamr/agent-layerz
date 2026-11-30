@@ -137,17 +137,18 @@ impl<'a> Fetcher<'a> {
     /// Gives the layer in the cache:
     /// 1. when the lock pins the source and its entry exists, the entry is checked against the
     ///    lock's content hash and read, and git is not run;
-    /// 2. otherwise the source is cloned into a temporary entry, `rev-parse` gives the commit
-    ///    (of the lock's `sha`, or of the ref) and the commit is checked out;
-    /// 3. an entry that exists for that commit is compared with the clone, which is discarded,
-    ///    and a difference is the cache error; when there is none, the clone is published.
+    /// 2. otherwise the source is cloned without a checkout into a temporary folder, `rev-parse`
+    ///    gives the commit (of the lock's `sha`, or of the ref), and an entry is written from
+    ///    the commit's tree and blobs; the clone is removed;
+    /// 3. an entry that exists for that commit is compared with the one just written, which is
+    ///    discarded, and a difference is the cache error; when there is none, it is published.
     ///
     /// # Errors
     ///
-    /// The diagnostics of the failure: `source` for a failed clone, `rev-parse` or checkout;
+    /// The diagnostics of the failure: `source` for a failed clone, `rev-parse` or read of the tree;
     /// `layer` for a name that is not valid UTF-8; `cache` for an entry that differs from the
-    /// lock or from a fresh clone, an entry that is a link, or a clone that cannot be read or
-    /// moved into the cache.
+    /// lock or from a fresh clone, an entry that is a link, or an entry that cannot be
+    /// written or moved into the cache.
     pub fn resolve(&self, layer: &GitLayer<'_>) -> Result<FetchedLayer, Diagnostics> {
         let pinned = layer
             .locked
@@ -304,7 +305,7 @@ impl<'a> Fetcher<'a> {
         .map_err(fail)?;
         let rev = locked_sha.map_or_else(|| layer.git_ref.clone(), |sha| GitRef::of_commit(&sha));
         let commit = git
-            .rev_parse_commit(&path, ReadScope::CacheEntry, &rev)
+            .rev_parse_commit(&path, ReadScope::PinnedTree, &rev)
             .map_err(fail)?
             .ok_or_else(|| cannot_fetch(Self::source_text(layer), None))?;
         let tree = git

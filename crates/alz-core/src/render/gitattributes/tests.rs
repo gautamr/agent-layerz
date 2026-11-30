@@ -1,8 +1,14 @@
 use proptest::prelude::*;
 
-use super::{BLOCK_END, BLOCK_START, synced};
+use super::synced as try_synced;
+use super::{BLOCK_END, BLOCK_START, BrokenBlock};
 use crate::path::SafeRelPath;
 use crate::render::tree::{FileTree, GeneratedFile, OutputPath};
+
+/// [`try_synced`] of text whose markers are sound.
+fn synced(current: &str, tree: &FileTree, folders: &[SafeRelPath]) -> String {
+    try_synced(current, tree, folders).expect("the markers make one block")
+}
 
 fn tree(paths: &[&str]) -> FileTree {
     FileTree::from_files(paths.iter().map(|path| {
@@ -150,11 +156,25 @@ fn a_block_whose_marker_lines_end_in_cr_lf_is_found_and_replaced_whole() {
 }
 
 #[test]
-fn a_start_line_without_its_end_line_is_not_a_block() {
-    let before = format!("{BLOCK_START}\n/old -text\n");
-    let text = synced(&before, &FileTree::new(), &[]);
-    assert!(text.starts_with(&before), "{text}");
-    assert!(text.ends_with(&format!("{BLOCK_END}\n")), "{text}");
+fn markers_that_do_not_make_one_block_are_refused_and_nothing_is_changed() {
+    let files = tree(&["a.md"]);
+    let orphan_start = format!("mine\n{BLOCK_START}\n/old -text\nmore of mine\n");
+    let orphan_end = format!("mine\n{BLOCK_END}\nmore of mine\n");
+    let two_starts = format!("{BLOCK_START}\n{BLOCK_START}\n/x -text\n{BLOCK_END}\n");
+    let two_blocks = format!("{BLOCK_START}\n{BLOCK_END}\nmine\n{BLOCK_START}\n{BLOCK_END}\n");
+    let end_first = format!("{BLOCK_END}\n{BLOCK_START}\n");
+    for text in [orphan_start, orphan_end, two_starts, two_blocks, end_first] {
+        assert_eq!(try_synced(&text, &files, &[]), Err(BrokenBlock), "{text}");
+    }
+}
+
+#[test]
+fn a_comment_that_holds_the_marker_text_is_not_a_marker() {
+    let files = tree(&["a.md"]);
+    let text = format!("# see {BLOCK_START} and {BLOCK_END}\n{BLOCK_START} extra\n  {BLOCK_END}\n");
+    let written = synced(&text, &files, &[]);
+    assert!(written.starts_with(&text), "{written}");
+    assert_eq!(written.matches(BLOCK_START).count(), 3, "{written}");
 }
 
 #[test]
