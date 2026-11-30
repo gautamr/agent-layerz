@@ -8,17 +8,27 @@ use crate::render::tree::fold;
 /// names. Paths are compared after the case folding of §4.3.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inputs {
-    /// The folders, folded.
-    folders: Vec<String>,
+    /// The folders as the stack names them, in stack order.
+    folders: Vec<SafeRelPath>,
+    /// The same folders, folded.
+    folded: Vec<String>,
 }
 
 impl Inputs {
     /// The inputs of a build whose stack has repository layers in `folders`.
     #[must_use]
     pub fn new(folders: impl IntoIterator<Item = SafeRelPath>) -> Self {
+        let folders: Vec<SafeRelPath> = folders.into_iter().collect();
         Self {
-            folders: folders.into_iter().map(|folder| fold(&folder)).collect(),
+            folded: folders.iter().map(fold).collect(),
+            folders,
         }
+    }
+
+    /// The folders of the repository layers as the stack names them, in stack order.
+    #[must_use]
+    pub fn folders(&self) -> &[SafeRelPath] {
+        &self.folders
     }
 
     /// Whether `path` is the manifest, lies under `.layer/` or under a repository layer's folder,
@@ -28,7 +38,7 @@ impl Inputs {
         let key = fold(path);
         key == "layer.yaml"
             || key.starts_with(".layer/")
-            || self.folders.iter().any(|folder| {
+            || self.folded.iter().any(|folder| {
                 key == *folder
                     || key
                         .strip_prefix(folder.as_str())

@@ -91,3 +91,16 @@ fn an_empty_tree_leaves_the_empty_line() {
         format!("{BLOCK_START}\n\n{BLOCK_END}\n")
     );
 }
+
+#[test]
+fn a_block_whose_marker_lines_end_in_cr_lf_is_found_and_replaced_whole() {
+    let crlf = format!("keep\r\n{BLOCK_START}\r\n/old\r\n{BLOCK_END}\r\nafter\r\n");
+    assert_eq!(
+        synced(&crlf, &tree(&["a.md"]), Generated::Ignored),
+        format!("keep\r\nafter\r\n{BLOCK_START}\n/a.md\n{BLOCK_END}\n")
+    );
+    assert_eq!(
+        synced(&crlf, &tree(&["a.md"]), Generated::Committed),
+        "keep\r\nafter\r\n"
+    );
+}

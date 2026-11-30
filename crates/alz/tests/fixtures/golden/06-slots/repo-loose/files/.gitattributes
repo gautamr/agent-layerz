@@ -1,0 +1,9 @@
+# >>> agent-layerz line ends (do not edit this block)
+/.gitattributes -text
+/layer.lock -text
+/layer.yaml -text
+/.layer/** -text
+/.claude/skills/domain-glossary/SKILL.md -text
+/AGENTS.md -text
+/CLAUDE.md -text
+# <<< agent-layerz line ends

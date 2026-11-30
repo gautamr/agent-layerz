@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 
 use crate::lock::{FileHash, Lock};
 use crate::path::SafeRelPath;
-use crate::render::gitignore::{Generated, synced};
+use crate::render::gitattributes;
+use crate::render::gitignore::{self, Generated};
 use crate::render::header::has_generated_mark;
 use crate::render::protected::Protected;
 use crate::render::tree::{FileMode, FileTree, GeneratedFile, OutputPath, fold};
@@ -21,6 +22,10 @@ static LOCK_PATH: LazyLock<SafeRelPath> =
 static GITIGNORE_PATH: LazyLock<SafeRelPath> =
     LazyLock::new(|| SafeRelPath::try_from(".gitignore").expect("a constant safe path"));
 
+/// The path of the attributes file that holds the managed block of line ends.
+static GITATTRIBUTES_PATH: LazyLock<SafeRelPath> =
+    LazyLock::new(|| SafeRelPath::try_from(".gitattributes").expect("a constant safe path"));
+
 /// The path of `layer.lock`, which the writer writes last.
 #[must_use]
 pub fn lock_path() -> &'static SafeRelPath {
@@ -31,6 +36,12 @@ pub fn lock_path() -> &'static SafeRelPath {
 #[must_use]
 pub fn gitignore_path() -> &'static SafeRelPath {
     &GITIGNORE_PATH
+}
+
+/// The path of `.gitattributes`, which holds the managed block of line ends (§4.3).
+#[must_use]
+pub fn gitattributes_path() -> &'static SafeRelPath {
+    &GITATTRIBUTES_PATH
 }
 
 /// One thing the writer does to a generated file.
@@ -151,6 +162,7 @@ pub struct WritePlan {
     changes: Vec<Change>,
     collisions: Vec<Collision>,
     gitignore: Option<Vec<u8>>,
+    gitattributes: Option<Vec<u8>>,
     lock_text: String,
     lock_changed: bool,
 }
@@ -188,12 +200,25 @@ impl WritePlan {
         self.gitignore.is_some()
     }
 
+    /// Whether the block of `.gitattributes` is missing or out of date.
+    #[must_use]
+    pub const fn gitattributes_changed(&self) -> bool {
+        self.gitattributes.is_some()
+    }
+
+    /// The new bytes of `.gitattributes`, when its block changes.
+    #[must_use]
+    pub fn gitattributes(&self) -> Option<&[u8]> {
+        self.gitattributes.as_deref()
+    }
+
     /// Whether the plan changes nothing and refuses nothing.
     #[must_use]
     pub fn is_settled(&self) -> bool {
         self.changes.is_empty()
             && self.collisions.is_empty()
             && self.gitignore.is_none()
+            && self.gitattributes.is_none()
             && !self.lock_changed
     }
 
@@ -207,6 +232,7 @@ impl WritePlan {
             Ok(ClearPlan {
                 changes: self.changes,
                 gitignore: self.gitignore,
+                gitattributes: self.gitattributes,
                 lock: self.lock_changed.then_some(self.lock_text),
             })
         } else {
@@ -220,6 +246,7 @@ impl WritePlan {
 pub struct ClearPlan {
     changes: Vec<Change>,
     gitignore: Option<Vec<u8>>,
+    gitattributes: Option<Vec<u8>>,
     lock: Option<String>,
 }
 
@@ -234,6 +261,12 @@ impl ClearPlan {
     #[must_use]
     pub fn gitignore(&self) -> Option<&[u8]> {
         self.gitignore.as_deref()
+    }
+
+    /// The new bytes of `.gitattributes`, when its block changes.
+    #[must_use]
+    pub fn gitattributes(&self) -> Option<&[u8]> {
+        self.gitattributes.as_deref()
     }
 
     /// The new text of `layer.lock`, when it changes.
@@ -289,11 +322,13 @@ pub fn plan_writes(
     let lock_changed = lock_collision.is_none()
         && !matches!(lock_path_state, Observed::Regular { bytes, .. } if bytes == lock_text.as_bytes());
     let (gitignore, gitignore_collision) = gitignore_of(tree, disk, generated);
+    let (gitattributes, gitattributes_collision) = gitattributes_of(tree, disk, protected, inputs);
     let mut collisions: Vec<Collision> = made_collisions
         .into_iter()
         .chain(unmade_collisions)
         .chain(lock_collision)
         .chain(gitignore_collision)
+        .chain(gitattributes_collision)
         .collect();
     collisions.sort_by(|left, right| left.path.cmp(&right.path));
     WritePlan {
@@ -305,6 +340,7 @@ pub fn plan_writes(
             .collect(),
         collisions,
         gitignore,
+        gitattributes,
         lock_text,
         lock_changed,
     }
@@ -470,23 +506,47 @@ fn gitignore_of(
     disk: &Disk,
     generated: Generated,
 ) -> (Option<Vec<u8>>, Option<Collision>) {
-    let observed = disk.get(&GITIGNORE_PATH);
-    if let Some(refused) = refusal(&GITIGNORE_PATH, observed) {
+    synced_text(&GITIGNORE_PATH, disk, |current| {
+        gitignore::synced(current, tree, generated)
+    })
+}
+
+/// The new bytes of `.gitattributes` when its block differs, and the collision when the file
+/// cannot be read as text. A `.gitattributes` that a protected path covers is left alone.
+fn gitattributes_of(
+    tree: &FileTree,
+    disk: &Disk,
+    protected: &Protected,
+    inputs: &Inputs,
+) -> (Option<Vec<u8>>, Option<Collision>) {
+    if covered(protected, &GITATTRIBUTES_PATH) {
+        (None, None)
+    } else {
+        synced_text(&GITATTRIBUTES_PATH, disk, |current| {
+            gitattributes::synced(current, tree, inputs.folders())
+        })
+    }
+}
+
+/// The text `next` makes of the text at `path` (nothing when the file is absent), as bytes when it
+/// differs, and the collision when the entry is no regular file or is not UTF-8 text.
+fn synced_text(
+    path: &SafeRelPath,
+    disk: &Disk,
+    next: impl FnOnce(&str) -> String,
+) -> (Option<Vec<u8>>, Option<Collision>) {
+    let observed = disk.get(path);
+    if let Some(refused) = refusal(path, observed) {
         return (None, Some(refused));
     }
     let current = match observed {
         Observed::Regular { bytes, .. } => match std::str::from_utf8(bytes) {
             Ok(text) => text,
-            Err(_) => {
-                return (
-                    None,
-                    Some(collision(&GITIGNORE_PATH, CollisionReason::NotText)),
-                );
-            }
+            Err(_) => return (None, Some(collision(path, CollisionReason::NotText))),
         },
         Observed::Absent | Observed::Link | Observed::NotRegular | Observed::TooLarge => "",
     };
-    let next = synced(current, tree, generated);
+    let next = next(current);
     let changed = next != current;
     (changed.then(|| next.into_bytes()), None)
 }
@@ -511,9 +571,9 @@ fn is_input(path: &SafeRelPath, inputs: &Inputs) -> bool {
     inputs.covers(path)
 }
 
-/// The files the lock never lets the writer delete: the lock, `.gitignore` and the inputs, each
-/// compared after the case folding of §4.3.
+/// The files the lock never lets the writer delete: the lock, `.gitignore`, `.gitattributes` and
+/// the inputs, each compared after the case folding of §4.3.
 fn is_reserved(path: &SafeRelPath, inputs: &Inputs) -> bool {
     let key = fold(path);
-    key == "layer.lock" || key == ".gitignore" || is_input(path, inputs)
+    key == "layer.lock" || key == ".gitignore" || key == ".gitattributes" || is_input(path, inputs)
 }

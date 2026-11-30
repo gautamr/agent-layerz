@@ -20,7 +20,9 @@ use alz_core::identity::{Blocker, GitConfigPlace};
 use alz_core::lock::{Lock, is_env_file};
 use alz_core::path::{AbsolutePath, SafeRelPath};
 use alz_core::render::tree::{FileTree, OutputPath, fold};
-use alz_core::render::write_plan::{ClearPlan, Disk, Observed, gitignore_path, lock_path};
+use alz_core::render::write_plan::{
+    ClearPlan, Disk, Observed, gitattributes_path, gitignore_path, lock_path,
+};
 
 use crate::EnvSnapshot;
 use crate::fs::dir::Dir;
@@ -86,7 +88,7 @@ impl RepoRoot {
     }
 
     /// Looks at what the plan asks about, without following a link: each path of `tree`, each path
-    /// the previous lock lists, `layer.lock` and `.gitignore`, every file in the
+    /// the previous lock lists, `layer.lock`, `.gitignore` and `.gitattributes`, every file in the
     /// `managed_folders`, and the names beside each generated path that differ from it only in
     /// case.
     ///
@@ -119,7 +121,11 @@ impl RepoRoot {
                     .filter(|path| !is_env_file(path))
                     .cloned(),
             )
-            .chain([lock_path().clone(), gitignore_path().clone()])
+            .chain([
+                lock_path().clone(),
+                gitignore_path().clone(),
+                gitattributes_path().clone(),
+            ])
             .chain(managed.iter().cloned())
             .collect();
         let seen = wanted
@@ -191,7 +197,7 @@ impl RepoRoot {
     }
 
     /// Applies a plan that has no collision: each file as a temporary file in its folder renamed
-    /// into place, the deletes, the folders they left empty, `.gitignore`, and `layer.lock` last.
+    /// into place, the deletes, the folders they left empty, `.gitignore`, `.gitattributes`, and `layer.lock` last.
     /// It stops at the first failure, which leaves every file either as it was or complete, and
     /// the lock as it was.
     ///

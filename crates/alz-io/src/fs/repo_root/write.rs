@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use alz_core::path::SafeRelPath;
 use alz_core::render::tree::FileMode;
-use alz_core::render::write_plan::{Change, ClearPlan, Observed, gitignore_path, lock_path};
+use alz_core::render::write_plan::{
+    Change, ClearPlan, Observed, gitattributes_path, gitignore_path, lock_path,
+};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 
@@ -39,12 +41,14 @@ pub struct Applied {
     pub deleted: usize,
     /// Whether `.gitignore` was written.
     pub gitignore_written: bool,
+    /// Whether `.gitattributes` was written.
+    pub gitattributes_written: bool,
     /// Whether `layer.lock` was written.
     pub lock_written: bool,
 }
 
 /// Applies `plan` below `root`: each create and update, then each delete, the folders the deletes
-/// left empty, `.gitignore`, and `layer.lock` last. It stops at the first failure, so a lock is
+/// left empty, `.gitignore`, `.gitattributes`, and `layer.lock` last. It stops at the first failure, so a lock is
 /// written only after every file before it was.
 pub(super) fn apply(root: &OwnedFd, plan: &ClearPlan) -> Result<Applied, RepoError> {
     let applied =
@@ -109,6 +113,11 @@ pub(super) fn apply(root: &OwnedFd, plan: &ClearPlan) -> Result<Applied, RepoErr
         .map(|bytes| write_file(root, gitignore_path(), bytes, false))
         .transpose()?
         .is_some();
+    let gitattributes_written = plan
+        .gitattributes()
+        .map(|bytes| write_file(root, gitattributes_path(), bytes, false))
+        .transpose()?
+        .is_some();
     let lock_written = plan
         .lock()
         .map(|text| write_file(root, lock_path(), text.as_bytes(), false))
@@ -116,6 +125,7 @@ pub(super) fn apply(root: &OwnedFd, plan: &ClearPlan) -> Result<Applied, RepoErr
         .is_some();
     Ok(Applied {
         gitignore_written,
+        gitattributes_written,
         lock_written,
         ..applied
     })
