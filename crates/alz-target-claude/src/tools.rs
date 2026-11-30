@@ -51,6 +51,17 @@ pub(super) fn rule(entry: &str) -> String {
     )
 }
 
+/// Whether a permission entry is a shell-command rule: the bare `bash` or `bash:<pattern>` (spec
+/// §7.6 **Shell-command rules.**).
+pub(super) fn is_shell_rule(entry: &str) -> bool {
+    entry.split_once(':').map_or(entry, |(name, _)| name) == "bash"
+}
+
+/// The bare rule that turns Claude's PowerShell tool off (target-facts §21 PS1, PS4): the adapter
+/// writes it to `deny` when the stack denies shell commands (spec §8.1 **Shell commands on
+/// Windows.**, decision-50).
+pub(super) const POWERSHELL_DENY: &str = "PowerShell";
+
 /// The native `permissionMode` of a neutral mode.
 pub(super) const fn permission_mode(mode: Mode) -> &'static str {
     match mode {

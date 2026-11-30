@@ -17,6 +17,19 @@ All notable changes to agent-layerz are recorded here. The format follows
   the layers can be read. `commit_generated: false` is an error with it. The lock format and the
   generated output do not change.
 
+### Changed
+
+- The generated `.claude/settings.json` denies Claude Code's PowerShell tool when the stack holds
+  a `bash:` deny rule (spec §7.6 **Shell-command rules.**, §8.1 **Shell commands on Windows.**,
+  decision-50, TASK-151.7). `permissions.deny` gets one bare `PowerShell` entry after the stack's
+  rules, which blocks every PowerShell command; a stack with no `bash:` deny rule is unchanged, and
+  no `bash:` rule or hook matcher is written for PowerShell. On native Windows, `Bash` rules do not
+  reach the PowerShell tool, so a deny rule such as `bash:git push*` used to leave it open. Where
+  Git for Windows is installed, Claude keeps using Bash and the rules apply as before. Without Git
+  for Windows, Claude has no shell. Install Git for Windows. A repository with a `bash:` deny rule
+  gets a different `settings.json` and `layer.lock` on its next `alz build`; the layer format does
+  not change.
+
 ## [0.3.0] - 2026-11-30
 
 A minor release: it adds a value and a field to the layer format and a section to the

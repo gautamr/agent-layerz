@@ -1466,7 +1466,9 @@ Rules:
 - In a native event `<target>:<Event>`, `<target>` is `claude` or `codex`, and `<Event>` matches
   `^[A-Z][A-Za-z]+$`. A native hook may list only its own target in `targets`. `targets: []` is
   an error.
-- `match.tools` lists bare neutral tools or `mcp__` tools, without a scope.
+- `match.tools` lists bare neutral tools or `mcp__` tools, without a scope. `bash` there names the
+  target's Bash tool only, so a hook on `bash` never sees PowerShell commands (§7.6
+  **Shell-command rules.**).
 - Ids:
   - A duplicate id within one layer is a `hooks` error.
   - A disabled id stays taken: defining it again in a later layer is a `hooks` error.
@@ -1515,6 +1517,20 @@ default_mode: default
   keys (TASK-76). It writes `permissions.disableBypassPermissionsMode` as the string `"disable"`,
   never `true`, because Claude Code takes that key as a string, and the two `block...` keys as
   booleans (`docs/target-facts.md` §13, TASK-55.5.16).
+
+**Shell-command rules.** (decision-50.) `bash` names the target's Bash tool: a `bash` rule of
+`allow`, `ask` or `deny`, and `bash` in a hook's `match.tools` (§7.5), apply to that tool and no
+other. A target may run shell commands through a second tool, as Claude does through PowerShell on
+native Windows, which no `bash` rule reaches. So a stack that holds at least one `bash` deny rule
+also denies that second tool as a whole, so that no shell is left unguarded (§8.1 **Shell commands
+on Windows.**).
+- No `bash` rule, whether `allow`, `ask` or `deny`, and no hook on `bash`, is written for the
+  second tool. A pattern written for one shell (`git push*`, `rm -rf *`) need not mean the same in
+  the other, and an allow rule or a hook that answers `allow` must not widen access to a shell the
+  layer did not name.
+- A stack with no `bash` deny rule gets no entry for the second tool.
+- The coverage report (§8.0) gives each `bash` deny rule as expressed, since the second tool is
+  denied outright.
 
 **Targets that cannot enforce an item** (decision-40, TASK-127). A layer's security items
 (§8.0 **Model.**) are its deny rules, the floor fields it sets to `true`, its `default_mode` floor
@@ -3098,6 +3114,7 @@ target-facts section each item relies on is given in brackets.
   `web_fetch` WebFetch, `web_search` WebSearch, `agent` Agent, `notebook_edit` NotebookEdit,
   `todo_write` TodoWrite, `skill` Skill. An `mcp__` tool keeps its name. A permission or hook rule
   `<tool>:<pattern>` becomes `<Tool>(<pattern>)`, and a bare `<tool>` becomes `<Tool>` [§7b].
+  `bash` gives `Bash` only; PowerShell is denied as a whole (**Shell commands on Windows.** below).
 - **Modes** [§1]: `bypass_permissions` bypassPermissions, `auto` auto, `accept_edits`
   acceptEdits, `default` default, `dont_ask` dontAsk, `plan` plan.
 - **Skills** [§5]: every file of the winning skill folder, at `.claude/skills/<name>/`, byte for
@@ -3151,6 +3168,24 @@ target-facts section each item relies on is given in brackets.
 - **Territory** (§8.0, checked from TASK-109): `CLAUDE.md`, `.mcp.json` and the folder
   `.claude/`.
 - **Verified range**: Claude Code `>=2.1.311 <2.2.0`, which `alz doctor` checks.
+
+**Shell commands on Windows.** (decision-50.) On native Windows Claude Code runs shell commands
+through its PowerShell tool, always when Git Bash is not installed, and `Bash` rules and `Bash`
+matchers do not reach that tool [§21 PS2, PS3, PS5]. So:
+- When the merged stack holds at least one `bash` deny rule (`bash` or `bash:<pattern>` in `deny`,
+  §7.6 **Shell-command rules.**), `permissions.deny` gets one bare `PowerShell` entry, after the
+  rules of the stack. It blocks every PowerShell command [§21 PS1, PS4]. A stack with no `bash`
+  deny rule gets none, and its `settings.json` is as it was before.
+- No `bash` rule is written as a `PowerShell(<pattern>)` rule, in `allow`, `ask` or `deny`, and no
+  hook matcher or `if` names `PowerShell`. A hook matcher, an agent's `tools` and a native
+  hook's `matcher` (§7.5) are written as before: an agent's `bash` stays `Bash`.
+- The coverage report (§8.0) gives each `bash` deny rule as expressed, through the bare deny.
+
+Where Git Bash is installed, Claude keeps using the Bash tool and the `Bash` rules apply as before
+[§21 PS3]. Without Git for Windows, Claude has no shell instead of an unguarded one, so teams
+require Git for Windows. This changes the generated `.claude/settings.json` of every stack with a
+`bash` deny rule, so it is a user-facing change for the release notes. Whether the bare deny blocks
+PowerShell on native Windows is DOCS only until the smoke run of TASK-151.8.
 
 ### 8.2 `codex` adapter
 | Neutral item | Output |

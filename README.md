@@ -495,9 +495,11 @@ Honest gaps, each tracked on the board:
 
 - **Claude Code only.** The Codex adapter is next; others need an adapter.
 - **`alz` runs on macOS and Linux.** On Windows, run it in WSL2. Teammates on native Windows need
-  no `alz` at all, since the output is committed. Without Git for Windows, Claude Code on native
-  Windows runs shell commands through PowerShell, where `bash:` rules and hooks restrict nothing
-  (documented, not yet tested on Windows), so install Git for Windows.
+  no `alz` at all, since the output is committed, but they need Git for Windows. Without it
+  Claude Code on native Windows runs shell commands through PowerShell, which `bash:` rules do not
+  reach, so a stack with a `bash:` deny rule also denies the PowerShell tool. Git for Windows is
+  required: without it Claude has no shell, because the PowerShell tool is denied. This is
+  documented, not yet tested on Windows. An agent's own `bash` tool is unchanged (TASK-151.11).
 - **A private layer must be reachable wherever the full `alz check` runs.** CI needs read access
   to every private layer in the stack. `alz check --lock-only` needs none, but it only compares
   the repository with the lock: whoever can edit a generated file can edit the lock too.

@@ -30,7 +30,8 @@
     "defaultMode": "default",
     "deny": [
       "Read(.env*)",
-      "Bash(rm -rf *)"
+      "Bash(rm -rf *)",
+      "PowerShell"
     ]
   }
 }

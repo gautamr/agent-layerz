@@ -50,6 +50,20 @@ pub(super) fn render(model: &Model, context: &Context) -> Option<JsonValue> {
             )
         })
     };
+    // A stack that denies shell commands also denies the PowerShell tool, which `Bash` rules do
+    // not reach (spec §8.1 **Shell commands on Windows.**, decision-50).
+    let deny: Vec<String> = permissions
+        .deny
+        .iter()
+        .cloned()
+        .chain(
+            permissions
+                .deny
+                .iter()
+                .any(|rule| tools::is_shell_rule(rule))
+                .then(|| tools::POWERSHELL_DENY.to_owned()),
+        )
+        .collect();
     let directories = (!context.additional_directories.is_empty())
         .then(|| texts(context.additional_directories.iter().map(String::as_str)));
     let floors = permissions.floor_fields.iter().map(|field| {
@@ -59,7 +73,7 @@ pub(super) fn render(model: &Model, context: &Context) -> Option<JsonValue> {
     let entries: Vec<(&str, JsonValue)> = [
         rules(&permissions.allow).map(|value| ("allow", value)),
         rules(&permissions.ask).map(|value| ("ask", value)),
-        rules(&permissions.deny).map(|value| ("deny", value)),
+        rules(&deny).map(|value| ("deny", value)),
         permissions
             .default_mode
             .map(|mode| ("defaultMode", text(tools::permission_mode(mode)))),
