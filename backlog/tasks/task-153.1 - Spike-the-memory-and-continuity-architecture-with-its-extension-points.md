@@ -1,11 +1,11 @@
 ---
 id: TASK-153.1
 title: 'Spike: the memory and continuity architecture, with its extension points'
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-11-30T11:48:00Z'
-updated_date: '2026-11-30T12:15:00Z'
+updated_date: '2026-11-30T12:43:00Z'
 labels:
   - area:spec
   - area:memory
@@ -92,3 +92,9 @@ Owner accepted decision-47 on 2026-11-30 ("go ahead") with every recommendation:
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Spike done: decision-47 (accepted) and spec §4.6 and §7.14 (planned), with target facts §19, merged in #71. Key fact: autoMemoryDirectory is honoured from the committed .claude/settings.json, so project memory needs no hooks and no alz on a teammate's machine. Follow-ups TASK-153.2 to 153.7.
+<!-- SECTION:FINAL_SUMMARY:END -->

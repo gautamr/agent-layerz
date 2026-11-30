@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-11-30T09:37:00Z'
-updated_date: '2026-11-30T11:11:00Z'
+updated_date: '2026-11-30T12:43:00Z'
 labels:
   - area:spec
   - area:windows
@@ -26,9 +26,9 @@ Git for Windows sets core.autocrlf=true by default, so a checkout turns LF into 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The spec states how generated files, hook scripts and layer sources keep LF line endings on a checkout with core.autocrlf=true
-- [ ] #2 A command test clones a built repository with core.autocrlf=true, and alz check passes on that clone
-- [ ] #3 A remote layer fetched into the cache on a system with core.autocrlf=true produces the same layer.lock as on one without it
+- [x] #1 The spec states how generated files, hook scripts and layer sources keep LF line endings on a checkout with core.autocrlf=true
+- [x] #2 A command test clones a built repository with core.autocrlf=true, and alz check passes on that clone
+- [x] #3 A remote layer fetched into the cache on a system with core.autocrlf=true produces the same layer.lock as on one without it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -86,6 +86,8 @@ Research batch 2 (architect, 2026-11-30), SMOKE git 2.50.1, fake HOME:
 Spec, target-facts §18 and spec-coverage edits are on the worktree branch worktree-agent-a6f448f3dbe701c2f, uncommitted; they land with TASK-151.2.1. Guard: cargo test -p alz-test-support --test spec_coverage passes (9 tests). The diagnostic_codes guard needs a case or NOT_REACHED_HERE entry for the new code line-ends (TASK-151.2.1 adds the entry). Proposed decision decision-45. Subtasks TASK-151.2.1, TASK-151.2.2, TASK-151.2.3; discovered TASK-152 (.gitignore block escaping). AC 1 is met by the spec text once the owner accepts decision-45; AC 2 and AC 3 wait for the subtasks.
 
 Implementation (implementer, 2026-11-30), worktree branch worktree-agent-a6f448f3dbe701c2f, commits 26fec14 (151.2.1), df6767f (151.2.2), 24a7227 (151.2.3); mise run rust:check and rust:ci exit 0. Deviations: spec 6 'Validating the stack' now says a git: tree with an unsafe path is the error layer of the pinned layers (not cannot store), since the entry is written from the tree; the line-ends winner layer is the last contribution to the hook, skill or passthrough item; a protected-dropped passthrough file still gets the warning; golden trees gained .gitattributes; Cargo versions not bumped (release is CI's).
+
+2026-11-30: all three ACs are proven by tests merged in #70 (crates/alz/tests/line_ends.rs and the git_sources cache test). The parent stays open until 151.2.1's release AC and the follow-ups 151.2.4 to 151.2.6 are settled.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
