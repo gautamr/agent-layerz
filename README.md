@@ -259,7 +259,7 @@ commit_identity: each-person
 |---|---|
 | `alz init [--stack <source>]… [--hub <dir>]` | Scaffold `layer.yaml` and `.layer/`. `--hub` adds the hub's client layer at its newest `layer-v*` tag. `--kind layer` scaffolds a new layer. With a named commit identity it also sets the repo-local git identity. |
 | `alz build [--adopt]` | Resolve, merge and write the generated files and `layer.lock`. `--adopt` first turns hand-written native config into repo-layer sources; if any part cannot be adopted safely, nothing changes. `--adopt` also sets the repo-local git identity; plain `build` warns when it differs from the named one. |
-| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
+| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
 | `alz diff` | Show what the next build would change. |
 | `alz ls [--live]` | List built items and the layer that decides each. `--live` asks Claude Code what it loaded (one short model call) and fails on anything missing. |
 | `alz explain <type> <name>` | Every layer that contributed to an item, in order, and the merged result. |
@@ -276,6 +276,10 @@ commit_identity: each-person
   lie inside a repository, an account folder or a git work tree, and neither may its real path
   when it is a link. Missing parent folders are created with mode 0700.
 - It never overwrites a file it did not generate: that is a collision, unless you pass `--adopt`.
+- It keeps one block of `-text` lines at the end of `.gitattributes`, for the files it reads and
+  writes, so git never converts their line ends: a Windows checkout with `core.autocrlf=true`
+  then gives the same bytes, and `alz check` passes. `alz check` fails when the block is missing
+  or out of date; list `.gitattributes` in `protected_paths` to opt out.
 - The only git config it writes is the missing `user.name` and `user.email` in the repository's
   own `.git/config`, by `init` and `build --adopt`; never a global or system file.
 - It never reads credentials or `.env` files, and never stores secret values: MCP servers name

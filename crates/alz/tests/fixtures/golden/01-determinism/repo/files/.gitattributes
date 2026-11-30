@@ -1,0 +1,17 @@
+# >>> agent-layerz line ends (do not edit this block)
+/.gitattributes -text
+/layer.lock -text
+/layer.yaml -text
+/.layer/** -text
+/.claude/agents/reviewer.md -text
+/.claude/hooks/personal/scripts/block-secrets.sh -text
+/.claude/settings.json -text
+/.claude/skills/domain-glossary/SKILL.md -text
+/.claude/skills/learn/SKILL.md -text
+/.claude/skills/review-checklist/SKILL.md -text
+/.claude/skills/review-checklist/references/checklist.md -text
+/.claude/skills/stack-conventions/SKILL.md -text
+/.mcp.json -text
+/AGENTS.md -text
+/CLAUDE.md -text
+# <<< agent-layerz line ends

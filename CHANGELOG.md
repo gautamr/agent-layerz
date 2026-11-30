@@ -6,8 +6,9 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
-The next release is 0.3.0: it adds a value to the layer format and a section to the generated
-`AGENTS.md`.
+The next release is 0.3.0, a minor bump: it adds a value to the layer format and a section to
+the generated `AGENTS.md`, writes a new block into `.gitattributes`, and adds a check that fails
+until the repository is built again.
 
 ### Added
 
@@ -21,6 +22,18 @@ The next release is 0.3.0: it adds a value to the layer format and a section to 
   `user.email`, so a teammate's clone keeps its own identity. A layer that declares it fails on
   0.2.0 with a schema error on `commit_identity`. A stack that declares only named identities, or
   none, builds the same bytes as before.
+
+### Changed
+
+- A checkout on Windows (Git for Windows sets `core.autocrlf=true`) turned every line feed of the
+  generated files into CR LF, so `alz check` failed and `alz build` refused to overwrite them.
+  `alz build` now keeps a block of `-text` lines at the end of `.gitattributes` for
+  `.gitattributes`, `layer.lock`, `layer.yaml`, the folder of each repository layer and every
+  generated file, and git converts none of their line ends. The block is in every repository,
+  whatever `commit_generated` says. `alz check` fails with `.gitattributes: the agent-layerz block
+  is missing or out of date` until you run `alz build` and commit the result, and `alz diff`
+  shows the change. To opt out, list `.gitattributes` in `protected_paths`. A layer file that
+  would be written to `.gitattributes` is the error `passthrough` (TASK-151.2.1).
 
 ## [0.2.0] - 2026-11-30
 

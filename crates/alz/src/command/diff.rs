@@ -1,10 +1,12 @@
 //! `alz diff` (spec §10.3): the change a build would make, as one unified diff for each file and
-//! one for `layer.lock`. It makes no write.
+//! one for the `.gitattributes` block and one for `layer.lock`. It makes no write.
 
 use std::io::{self, Write};
 
 use alz_core::render::diff::compare;
-use alz_core::render::write_plan::{Change, Collision, Disk, Observed, lock_path};
+use alz_core::render::write_plan::{
+    Change, Collision, Disk, Observed, gitattributes_path, lock_path,
+};
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
 
 use crate::command::Surroundings;
@@ -33,6 +35,13 @@ pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut
             );
         }
     };
+    let attributes_patch = plan.gitattributes().map(|bytes| {
+        patch(
+            gitattributes_path().as_str(),
+            &old_bytes(&disk, gitattributes_path()),
+            bytes,
+        )
+    });
     let lock_patch = plan.lock_changed().then(|| {
         patch(
             lock_path().as_str(),
@@ -44,9 +53,11 @@ pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut
         .changes()
         .iter()
         .map(|change| patch_of(change, &disk))
+        .chain(attributes_patch)
         .chain(lock_patch)
         .collect();
-    let nothing_to_change = plan.changes().is_empty() && !plan.lock_changed();
+    let nothing_to_change =
+        plan.changes().is_empty() && !plan.gitattributes_changed() && !plan.lock_changed();
     let notes = plan
         .collisions()
         .iter()

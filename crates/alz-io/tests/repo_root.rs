@@ -722,6 +722,51 @@ mod tests {
     }
 
     #[test]
+    fn the_gitattributes_block_is_written_through_the_same_rules_and_before_the_lock() {
+        let place = Place::new();
+        place.write(".gitattributes", "* text=auto\r\n");
+        let files = tree(&[("AGENTS.md", "x")]);
+        let root = place.root();
+        let run = |previous: Option<&Lock>| {
+            let disk = root.observe(&files, previous, &[]).expect("observed");
+            plan_writes(
+                &files,
+                &lock_for(&files),
+                previous,
+                &disk,
+                &Protected::new(&[], &[]),
+                &Inputs::new([SafeRelPath::try_from(".layer").expect("a path")]),
+                Generated::Committed,
+            )
+        };
+        let applied = root
+            .apply(&run(None).into_clear().expect("clear"))
+            .expect("applied");
+        assert!(applied.gitattributes_written && applied.lock_written);
+        assert_eq!(
+            place.read(".gitattributes").as_deref(),
+            Some(
+                "* text=auto\r\n# >>> agent-layerz line ends (do not edit this block)\n/.gitattributes -text\n/layer.lock -text\n/layer.yaml -text\n/.layer/** -text\n/AGENTS.md -text\n# <<< agent-layerz line ends\n"
+            )
+        );
+        // Written once: the same plan again changes nothing.
+        let again = run(Some(&lock_for(&files)));
+        assert!(!again.gitattributes_changed(), "{again:?}");
+        // A link as `.gitattributes` is a collision, and its target stays.
+        fs::remove_file(place.repo().join(".gitattributes")).expect("removed");
+        fs::write(place.outside().join("attributes"), "outside").expect("written");
+        place.link(".gitattributes", &place.outside().join("attributes"));
+        assert_eq!(
+            reasons(&run(Some(&lock_for(&files)))),
+            [(".gitattributes".to_owned(), CollisionReason::Link)]
+        );
+        assert_eq!(
+            fs::read_to_string(place.outside().join("attributes")).expect("read"),
+            "outside"
+        );
+    }
+
+    #[test]
     fn a_lock_that_lists_layer_yaml_and_the_layer_folder_with_matching_hashes_deletes_neither() {
         let place = Place::new();
         place.write("layer.yaml", "name: x\n");
@@ -820,6 +865,7 @@ mod tests {
                 prop_assert!(
                     path.starts_with("repo/")
                         && (relative == "layer.lock"
+                            || relative == ".gitattributes"
                             || named.iter().any(|name| name == relative)
                             || is_folder_of_named),
                     "{path} was touched and is not named by the plan: {named:?}"
