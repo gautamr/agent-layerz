@@ -3414,7 +3414,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 |---|---|
 | `alz init [--stack <source>]… [--hub <dir>]` | Scaffold a repo manifest with these layers, then `.layer/`. `--hub` also adds the hub's `layer/`, pinned to its newest `layer-v*` tag. Then resolves the stack and, with a named commit identity, sets the repo-local git identity (§9.4). A source that is not there to read yet (a `path:` directory that does not exist, a fetch that fails, a ref that does not resolve) only gets a note that `alz build --adopt` will do it. Any other problem with the stack or with a declaration (a refused source, a schema error, a layer that may not declare `commit_identity` or `account`) is printed as a warning, nothing is written (a refused `account` declaration also stops `init` from setting the commit identity), and `init` still exits 0 because the scaffold succeeded; `alz build` fails on the same problem. `--kind layer` scaffolds a new layer. |
 | `alz build [--adopt]` | Resolve, merge, render, write, update the lock. Warns when the effective git identity differs from the named commit identity (§9.4). `--adopt` also adopts hand-written config (§4.3) and sets the repo-local git identity. |
-| `alz check [--skip-identity]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. *Planned (TASK-151.10):* `--lock-only` compares the repository with `layer.lock` alone and reads no layer, cache or network, so CI needs no credential for a private layer; it is a drift check, not a security check (§10.4). |
+| `alz check [--skip-identity] [--lock-only]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. `--lock-only` compares the repository with `layer.lock` alone and reads no layer outside the repository, no cache and no network, so CI needs no credential for a private layer; it is a drift check, not a security check (§10.4). |
 | `alz ls [--live]` | List what the stack builds and the layer that decides each item. `--live` also asks Claude what it loaded (one short model call) and fails on any built item it did not load. |
 | `alz explain <type> <name>` | Show which layers contributed to an item, in order, with the merged result. |
 | `alz diff` | Show the effective change a pending build would make. |
@@ -3556,7 +3556,7 @@ How values print in these messages:
 | Code | Level | Raised for |
 | --- | --- | --- |
 | `collision` | error | a path the build writes that exists and is not alz's own, is a link or lies under one, or is not a regular file; a file in a managed folder that is not alz's own (§4.3); an `AGENTS.override.md` anywhere in the repository, which hides the generated `AGENTS.md` from Codex (target-facts §8.4); a note from `alz diff` for each such path |
-| `check` | error | in `alz check`, a generated file that is missing, differs from a fresh build or is stale, a `layer.lock` that is out of date, and a `.gitattributes` block that is missing or out of date (§4.3, §10.3) |
+| `check` | error | in `alz check`, a generated file that is missing, differs from a fresh build or is stale, a `layer.lock` that is out of date, and a `.gitattributes` block that is missing or out of date (§4.3, §10.3); in `alz check --lock-only`, a listed file that is missing or differs, an unlisted file in a managed folder, the lock's own lines and `commit_generated: false` (§10.4) |
 | `write` | error | the repository could not be listed or written by `alz build` or `alz check`: a failure of the operating system, a folder with too many entries, or a folder that became a link while the build ran (§4.3), or a working directory alz cannot open |
 | `budget` | error | an `AGENTS.md` longer than `instructions_max_lines` or `instructions_max_bytes`, its Commits section included (§7.1) |
 | `line-ends` | warning | a file the build copies from a layer that starts with `#!` and holds a carriage return (§4.3 "Line ends") |
@@ -4290,9 +4290,7 @@ or above `$HOME`, inside an account folder or inside a folder `CLAUDE_CONFIG_DIR
 - `the account declaration was not checked: <miss>`, on a cache miss, and only when the merged
   configuration names an account.
 
-### 10.4 Checking against the lock alone (planned)
-
-*Planned: TASK-151.10, decision-48 (proposed). Nothing here is built.*
+### 10.4 Checking against the lock alone
 
 `alz check` rebuilds the stack, so it reads every layer: it fetches `git:` and `github:` layers,
 runs git and reads `path:` layers outside the repository. A repository that stacks a private
@@ -4349,7 +4347,9 @@ order (§6), the collisions, the `.gitattributes` line, then the lines about the
   `error [check] layer.lock: out of date: it is not the text alz writes`.
 
 A missing lock is `error [check] layer.lock: missing`, and nothing else is compared. After any
-error comes `check failed: run \`alz build\` and commit the result`. Otherwise it prints `check
+difference found by the comparison, and after a missing lock, comes `check failed: run \`alz build\`
+and commit the result`; an invalid `layer.yaml` or lock, an in-repository layer that cannot be
+walked and `commit_generated: false` stop the command with their error alone. Otherwise it prints `check
 passed (lock only): <n> generated files match layer.lock; the layers were not read` on standard
 output, where `<n>` counts the lock's `files`. The exit codes are those of §10.1: 0 when it
 passed, warnings included, 1 for any error, 2 for a usage error, 70 for an internal failure.
