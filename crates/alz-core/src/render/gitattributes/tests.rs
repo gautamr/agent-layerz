@@ -267,3 +267,13 @@ proptest! {
         prop_assert_eq!(synced(&once, &files, &[]), once);
     }
 }
+
+#[test]
+fn the_block_of_paths_is_the_block_a_tree_of_those_paths_makes() {
+    let generated = tree(&["b.md", "a.md", ".claude/x.md"]);
+    let layers = folders(&[".layer", "team/layer"]);
+    assert_eq!(
+        super::block_of_paths(generated.paths(), &layers),
+        synced("", &generated, &layers)
+    );
+}

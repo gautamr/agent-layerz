@@ -92,7 +92,7 @@ impl fmt::Display for Pattern {
 /// repository layer, in stack order, then each generated path in name order. A pattern is written
 /// once. A folder whose name holds a character that cannot be written on one line is left out.
 fn patterns<'a>(
-    tree: &'a FileTree,
+    paths: impl Iterator<Item = &'a OutputPath> + 'a,
     folders: &'a [SafeRelPath],
 ) -> impl Iterator<Item = Pattern> + 'a {
     let roots = ROOT_FILES
@@ -109,7 +109,7 @@ fn patterns<'a>(
             path,
             reach: Reach::Folder,
         });
-    let generated = tree.paths().map(|path| Pattern {
+    let generated = paths.map(|path| Pattern {
         path: path.clone(),
         reach: Reach::File,
     });
@@ -123,9 +123,16 @@ fn patterns<'a>(
         .flatten()
 }
 
-/// The whole block for `tree`, with the repository layers' `folders`.
-fn block(tree: &FileTree, folders: &[SafeRelPath]) -> String {
-    let lines = patterns(tree, folders)
+/// The whole block for the generated `paths`, with the repository layers' `folders`.
+///
+/// `paths` are taken in the order given; the tree's paths come in name order, which the spec
+/// asks for.
+#[must_use]
+pub fn block_of_paths<'a>(
+    paths: impl Iterator<Item = &'a OutputPath> + 'a,
+    folders: &'a [SafeRelPath],
+) -> String {
+    let lines = patterns(paths, folders)
         .map(|pattern| format!("{pattern} -text"))
         .collect::<Vec<_>>()
         .join("\n");
@@ -148,7 +155,20 @@ pub fn synced(
     tree: &FileTree,
     folders: &[SafeRelPath],
 ) -> Result<String, BrokenBlock> {
-    MARKERS.replaced(current, &block(tree, folders))
+    synced_paths(current, tree.paths(), folders)
+}
+
+/// [`synced`] for the generated `paths` instead of a tree.
+///
+/// # Errors
+///
+/// [`BrokenBlock`] as [`synced`].
+pub fn synced_paths<'a>(
+    current: &str,
+    paths: impl Iterator<Item = &'a OutputPath> + 'a,
+    folders: &'a [SafeRelPath],
+) -> Result<String, BrokenBlock> {
+    MARKERS.replaced(current, &block_of_paths(paths, folders))
 }
 
 #[cfg(test)]

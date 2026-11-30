@@ -374,7 +374,7 @@ pub(crate) fn owns(bytes: &[u8], recorded: Option<&FileHash>) -> bool {
 }
 
 /// The refusal for an entry that is no regular file, or `None` for a regular file or nothing.
-fn refusal(path: &SafeRelPath, observed: &Observed) -> Option<Collision> {
+pub(crate) fn refusal(path: &SafeRelPath, observed: &Observed) -> Option<Collision> {
     let reason = match observed {
         Observed::Absent | Observed::Regular { .. } => return None,
         Observed::Link => CollisionReason::Link,
@@ -387,7 +387,7 @@ fn refusal(path: &SafeRelPath, observed: &Observed) -> Option<Collision> {
     })
 }
 
-fn collision(path: &SafeRelPath, reason: CollisionReason) -> Collision {
+pub(crate) fn collision(path: &SafeRelPath, reason: CollisionReason) -> Collision {
     Collision {
         path: path.clone(),
         reason,
@@ -537,7 +537,7 @@ fn gitattributes_of(
 
 /// The text `next` makes of the text at `path` (nothing when the file is absent), as bytes when it
 /// differs, and the collision when the entry is no regular file or is not UTF-8 text.
-fn synced_text(
+pub(crate) fn synced_text(
     path: &SafeRelPath,
     disk: &Disk,
     next: impl FnOnce(&str) -> Result<String, BrokenBlock>,
@@ -571,7 +571,7 @@ fn claimed(tree: &FileTree, path: &SafeRelPath) -> bool {
     output(path).is_some_and(|path| tree.claim_of(&path).is_some())
 }
 
-fn covered(protected: &Protected, path: &SafeRelPath) -> bool {
+pub(crate) fn covered(protected: &Protected, path: &SafeRelPath) -> bool {
     output(path).is_some_and(|path| protected.covers(&path))
 }
 
@@ -584,7 +584,7 @@ fn is_input(path: &SafeRelPath, inputs: &Inputs) -> bool {
 
 /// The files the lock never lets the writer delete: the lock, `.gitignore`, `.gitattributes` and
 /// the inputs, each compared after the case folding of §4.3.
-fn is_reserved(path: &SafeRelPath, inputs: &Inputs) -> bool {
+pub(crate) fn is_reserved(path: &SafeRelPath, inputs: &Inputs) -> bool {
     let key = fold(path);
     key == "layer.lock" || key == ".gitignore" || key == ".gitattributes" || is_input(path, inputs)
 }

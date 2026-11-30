@@ -10,7 +10,7 @@ use alz_core::merge::{Merged, Placements, merge};
 use alz_core::path::AbsolutePath;
 use alz_core::render::gitignore::Generated;
 use alz_core::render::rendered::{Rendered, render};
-use alz_core::render::write_plan::{Disk, Inputs, WritePlan, plan_writes};
+use alz_core::render::write_plan::{Disk, WritePlan, plan_writes};
 use alz_core::stack::{Manifest, ResolvedStack};
 use alz_core::target::Registry;
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where, leak_guard};
@@ -236,7 +236,7 @@ pub fn plan_with_disk(
                         computed.previous.as_ref(),
                         &disk,
                         computed.rendered.protected(),
-                        &inputs_of(&computed.manifest),
+                        computed.rendered.territory().inputs(),
                         generated(&computed.manifest),
                     );
                     (plan, disk)
@@ -245,18 +245,7 @@ pub fn plan_with_disk(
         .transpose()
 }
 
-/// The folders of the repository layers inside the repository: inputs the build never writes or
-/// deletes (§4.3).
-fn inputs_of(manifest: &Manifest) -> Inputs {
-    Inputs::new(
-        manifest
-            .stack()
-            .iter()
-            .filter_map(|entry| entry.source().repository_folder()),
-    )
-}
-
-const fn generated(manifest: &Manifest) -> Generated {
+pub const fn generated(manifest: &Manifest) -> Generated {
     if manifest.options().commit_generated() {
         Generated::Committed
     } else {

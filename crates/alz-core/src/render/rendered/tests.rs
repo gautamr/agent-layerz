@@ -8,6 +8,7 @@ use crate::adapter_model::claude_stacks::stacks;
 use crate::lint::parse_document;
 use crate::merge::testing::{layer, layer_executable, layer_from_yaml};
 use crate::merge::{Placements, merge};
+use crate::path::SafeRelPath;
 use crate::render::tree::{FileMode, OutputPath, fold};
 use crate::stack::{Manifest, ResolvedLayer, ResolvedStack};
 use crate::target::Registry;
@@ -629,4 +630,31 @@ proptest! {
         prop_assert_eq!(locked, made);
         prop_assert!(first.tree().paths().all(|name| fold(name.as_safe()) == name.folded()));
     }
+}
+
+#[test]
+fn a_build_renders_under_the_territory_of_its_manifest() {
+    let text = "stack:\n  - source: path:./.layer\n  - source: path:./team/layer\nprotected_paths: [\"notes/**\"]\ntargets: [claude]\n";
+    let (rendered, _) = build(vec![layer("shop-api", "repo", &[])], text);
+    let node = parse_document(text.as_bytes()).expect("valid YAML");
+    let manifest = Manifest::from_yaml(&node).expect("a manifest");
+    let territory = super::Territory::of(&manifest, &Registry::builtin());
+    assert_eq!(rendered.territory(), &territory);
+    assert!(territory.protected().covers(&path("notes/a.md")));
+    assert!(territory.protected().covers(&path("docs/a.md")));
+    assert!(
+        territory
+            .managed_folders()
+            .iter()
+            .any(|folder| folder.as_str() == ".claude/agents")
+    );
+    assert_eq!(
+        territory
+            .inputs()
+            .folders()
+            .iter()
+            .map(SafeRelPath::as_str)
+            .collect::<Vec<_>>(),
+        [".layer", "team/layer"]
+    );
 }
