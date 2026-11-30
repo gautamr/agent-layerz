@@ -125,6 +125,80 @@ fn a_passthrough_path_equal_to_a_generated_one_after_case_folding_is_the_error_p
     );
 }
 
+/// The warnings `line-ends`, as printed.
+fn line_ends_warnings(rendered: &Rendered) -> Vec<String> {
+    lines(rendered)
+        .into_iter()
+        .filter(|line| line.starts_with("warning [line-ends]"))
+        .collect()
+}
+
+const CR_MESSAGE: &str = "starts with '#!' and holds a carriage return; a shell reads it as part of each line, so the script fails to run; save it with LF line ends";
+
+#[test]
+fn a_hook_script_a_skill_file_and_a_passthrough_file_with_a_shebang_and_a_carriage_return_are_warned_and_copied_as_they_are()
+ {
+    let script = "#!/bin/sh\r\nexit 0\r\n";
+    let (rendered, _) = build(
+        vec![layer(
+            "shop-api",
+            "repo",
+            &[
+                (
+                    "hooks/hooks.yaml",
+                    "- id: guard\n  event: pre_tool\n  match: { tools: [read] }\n  run: scripts/guard.sh\n  on_fail: deny\n",
+                ),
+                ("hooks/scripts/guard.sh", script),
+                (
+                    "skills/s/SKILL.md",
+                    "---\nname: s\ndescription: d\n---\nbody\n",
+                ),
+                ("skills/s/scripts/run.sh", script),
+                ("targets/claude/tool.sh", script),
+            ],
+        )],
+        REPO_MANIFEST,
+    );
+    assert_eq!(
+        line_ends_warnings(&rendered),
+        [
+            format!("warning [line-ends] shop-api:hooks/scripts/guard.sh: {CR_MESSAGE}"),
+            format!("warning [line-ends] shop-api:skills/s/scripts/run.sh: {CR_MESSAGE}"),
+            format!("warning [line-ends] shop-api:targets/claude/tool.sh: {CR_MESSAGE}"),
+        ]
+    );
+    assert!(
+        !rendered.diagnostics().has_errors(),
+        "{:?}",
+        lines(&rendered)
+    );
+    for copied in [
+        ".claude/hooks/shop-api/scripts/guard.sh",
+        ".claude/skills/s/scripts/run.sh",
+        "tool.sh",
+    ] {
+        let file = rendered.tree().get(&path(copied)).expect(copied);
+        assert_eq!(file.bytes, script.as_bytes(), "{copied}");
+    }
+}
+
+#[test]
+fn a_file_without_a_shebang_or_without_a_carriage_return_is_not_warned() {
+    let (rendered, _) = build(
+        vec![layer(
+            "shop-api",
+            "repo",
+            &[
+                ("targets/claude/a.md", "#!/bin/sh\nexit 0\n"),
+                ("targets/claude/b.md", "text\r\nmore\r\n"),
+                ("targets/claude/c.md", " #!/bin/sh\r\n"),
+            ],
+        )],
+        REPO_MANIFEST,
+    );
+    assert_eq!(line_ends_warnings(&rendered), Vec::<String>::new());
+}
+
 #[test]
 fn a_passthrough_file_for_gitattributes_in_any_case_is_the_error_passthrough() {
     for name in [".gitattributes", ".GitAttributes"] {

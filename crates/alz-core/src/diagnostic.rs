@@ -187,6 +187,9 @@ pub enum Code {
     Write,
     /// A generated path that a protected pattern covers, a warning (§4.5).
     Protected,
+    /// A file copied from a layer that starts with `#!` and holds a carriage return, a warning
+    /// (§4.3 "Line ends").
+    LineEnds,
     /// An `AGENTS.md` longer than `instructions_max_lines` or `instructions_max_bytes`, its Commits
     /// section included (§7.1).
     Budget,
@@ -285,6 +288,7 @@ impl Code {
             Self::Ls => "ls",
             Self::Write => "write",
             Self::Protected => "protected",
+            Self::LineEnds => "line-ends",
             Self::Budget => "budget",
             Self::Identity => "identity",
             Self::Account => "account",
