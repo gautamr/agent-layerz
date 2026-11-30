@@ -184,7 +184,8 @@
       "Bash(cargo publish*)",
       "Bash(cargo yank*)",
       "Bash(cargo owner*)",
-      "Bash(cargo login*)"
+      "Bash(cargo login*)",
+      "PowerShell"
     ]
   }
 }
