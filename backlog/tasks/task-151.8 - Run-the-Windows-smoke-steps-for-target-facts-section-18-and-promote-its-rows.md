@@ -1,10 +1,10 @@
 ---
 id: TASK-151.8
-title: Run the Windows smoke steps for target-facts section 18 and promote its rows
+title: Run the Windows smoke steps for target-facts section 20 and promote its rows
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:50:00Z'
-updated_date: '2026-11-30T12:15:00Z'
+updated_date: '2026-11-30T12:50:00Z'
 labels:
   - area:windows
   - owner:human
@@ -28,3 +28,9 @@ TASK-151.1 recorded how Claude Code on native Windows runs hooks at DOCS and SOU
 - [ ] #3 A result that contradicts a row updates the row and the affected follow-up tasks of TASK-151
 - [ ] #4 The run records whether ~/ in autoMemoryDirectory expands to the user's home folder on native Windows (target-facts §19.1, decision-47)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-11-30: the Windows rows were merged as target-facts §20 (W1 to W12), because §18 (line ends) and §19 (project memory) landed first.
+<!-- SECTION:NOTES:END -->
