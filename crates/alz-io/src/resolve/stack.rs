@@ -11,14 +11,12 @@ use std::cell::OnceCell;
 
 use alz_core::account::AccountFolders;
 use alz_core::cache::{CacheLocation, CacheLocationError};
-use alz_core::layer::{LayerContents, LayerMeta, Purpose, ReadLayer, scan_verdict};
+use alz_core::layer::{LayerContents, LayerMeta};
 use alz_core::lint;
 use alz_core::lock::{Lock, LockedLayer};
 use alz_core::merge::Placements;
 use alz_core::path::{AbsolutePath, SafeRelPath};
-use alz_core::stack::resolution_failure::{
-    env_file_in_layer, layer_directory_not_found, layer_touches_account_folder, layer_unreadable,
-};
+use alz_core::stack::resolution_failure::env_file_in_layer;
 use alz_core::stack::{
     FailedEntry, Manifest, Pin, ResolvedEntry, ResolvedLayer, ResolvedStack, Source, SourceDir,
     StackEntry, StackReport, github_origin,
@@ -26,13 +24,14 @@ use alz_core::stack::{
 use alz_core::yaml::MAX_BYTES;
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped};
 
-use crate::fs::{CacheDir, Dir, ReadError, RepositoryPaths, WalkError};
+use crate::fs::{CacheDir, Dir, ReadError, RepositoryPaths};
 use crate::git::{Deadlines, GitRunner};
 use crate::resolve::clone::{FetchedLayer, Fetcher, GitLayer};
 use crate::resolve::folders::{account_folders, real_path};
 use crate::resolve::locate::locate_git_source;
 use crate::resolve::pinned_tree::{PinnedLayer, PinnedRead, PinnedTreeReader};
 use crate::resolve::placement::placements_of_stack;
+use crate::resolve::working_tree::{directory_of, open_working_tree, walk_failure};
 use crate::{EnvSnapshot, WorkingDirectory};
 
 /// Something made once, on the first use. A failure is told to the first user only: the entries
@@ -182,39 +181,14 @@ impl<'a> StackResolver<'a> {
         read_layer(entry.source(), text, found)
     }
 
-    /// The absolute path of a `path:` source: relative to the repository root, as written.
-    fn directory(&self, dir: &SourceDir, text: &Stripped) -> Result<AbsolutePath, Diagnostics> {
-        let written = dir.as_str();
-        let joined = if written.starts_with('/') {
-            written.to_owned()
-        } else {
-            format!(
-                "{}/{written}",
-                self.repository.as_str().trim_end_matches('/')
-            )
-        };
-        AbsolutePath::try_from(joined.as_str())
-            .map_err(|_not_absolute| single(layer_directory_not_found(text.clone())))
-    }
-
     /// An unpinned `path:` layer: the working tree, opened by the component walk and walked with
     /// no budget (§6, §7.13).
     fn working_tree(&self, dir: &SourceDir, text: &Stripped) -> Result<Found, Diagnostics> {
-        let path = self.directory(dir, text)?;
-        let opened = Dir::open(&path, &self.folders).map_err(|error| walk_failure(&error, text))?;
-        let (contents, env_files) = scan_verdict(Purpose::Build, opened.scan(Purpose::Build))
-            .map(ReadLayer::into_parts)
-            .map_err(|refusal| {
-                single(
-                    refusal
-                        .file_name_diagnostic(text.clone())
-                        .unwrap_or_else(|| layer_unreadable(text.clone())),
-                )
-            })?;
+        let tree = open_working_tree(&self.folders, &self.repository, dir, text)?;
         Ok(Found {
-            dir: opened,
-            contents,
-            env_files,
+            dir: tree.dir,
+            contents: tree.contents,
+            env_files: tree.env_files,
             pin: None,
             warnings: Diagnostics::new(),
         })
@@ -229,7 +203,7 @@ impl<'a> StackResolver<'a> {
         locked: Option<&LockedLayer>,
         text: &Stripped,
     ) -> Result<Found, Diagnostics> {
-        let path = self.directory(dir, text)?;
+        let path = directory_of(&self.repository, dir, text)?;
         let (_, real_dir) = Dir::open_with_real_path(&path, &self.folders)
             .map_err(|error| walk_failure(&error, text))?;
         let cache = self.cache()?;
@@ -303,18 +277,6 @@ fn single(diagnostic: Diagnostic) -> Diagnostics {
 
 fn source_text(source: &Source) -> Stripped {
     Stripped::from_untrusted(&source.to_string())
-}
-
-/// A walk that failed for a `path:` layer: a directory that touches an account folder or the home
-/// folder is refused as such (§6), anything else is a directory that is not there.
-fn walk_failure(error: &WalkError, text: &Stripped) -> Diagnostics {
-    single(match error {
-        WalkError::Refused(_) => layer_touches_account_folder(text.clone()),
-        WalkError::Missing
-        | WalkError::NotADirectory
-        | WalkError::TooManyLinks
-        | WalkError::Io(_) => layer_directory_not_found(text.clone()),
-    })
 }
 
 fn found_in_cache(layer: FetchedLayer, warnings: Diagnostics) -> Found {

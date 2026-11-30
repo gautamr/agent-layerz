@@ -18,6 +18,7 @@ pub(crate) mod passthrough;
 pub mod protected;
 pub mod rendered;
 pub(crate) mod sources;
+pub mod territory;
 pub mod tree;
 pub mod write_plan;
 pub mod yaml;

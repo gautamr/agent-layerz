@@ -19,6 +19,7 @@ use crate::render::line_ends;
 use crate::render::lock_of::lock_of;
 use crate::render::passthrough;
 use crate::render::protected::Protected;
+use crate::render::territory::Territory;
 use crate::render::tree::{FileTree, GeneratedFile, OutputPath};
 use crate::stack::{Manifest, ResolvedStack};
 use crate::target::Registry;
@@ -31,8 +32,7 @@ use alz_adapter::{Context, TargetId};
 pub struct Rendered {
     tree: FileTree,
     diagnostics: Diagnostics,
-    managed_folders: Vec<SafeRelPath>,
-    protected: Protected,
+    territory: Territory,
     memory: Option<MemoryStore>,
 }
 
@@ -60,14 +60,20 @@ impl Rendered {
     /// (§4.3).
     #[must_use]
     pub fn managed_folders(&self) -> &[SafeRelPath] {
-        &self.managed_folders
+        self.territory.managed_folders()
     }
 
     /// The patterns the build leaves alone, for the writer: the defaults, the targets' own and
     /// the manifest's.
     #[must_use]
     pub const fn protected(&self) -> &Protected {
-        &self.protected
+        self.territory.protected()
+    }
+
+    /// The territory of the build: the managed folders, the protected paths and the inputs.
+    #[must_use]
+    pub const fn territory(&self) -> &Territory {
+        &self.territory
     }
 
     /// The project memory store the build names (§7.14), when the manifest sets `memory` and the
@@ -105,27 +111,14 @@ pub fn render(registry: &Registry, merged: &Merged, manifest: &Manifest) -> Rend
         let (tree, more) = passthrough::join(tree, merged.passthrough(), target);
         (tree, found.merge(more))
     });
-    let descriptors: Vec<&alz_adapter::Descriptor> = targets
-        .iter()
-        .filter_map(|target| registry.descriptor(target))
-        .collect();
-    let patterns: Vec<&str> = descriptors
-        .iter()
-        .flat_map(|descriptor| descriptor.protected_patterns.iter().map(String::as_str))
-        .collect();
-    let protected = Protected::new(&patterns, manifest.protected_paths());
-    let (tree, dropped) = protected.drop_from(tree);
+    let territory = Territory::of(manifest, registry);
+    let (tree, dropped) = territory.protected().drop_from(tree);
     Rendered {
         tree,
         diagnostics: found
             .merge(dropped)
             .merge(line_ends::warnings(merged, targets)),
-        managed_folders: descriptors
-            .iter()
-            .flat_map(|descriptor| descriptor.managed_folders.iter())
-            .filter_map(|folder| SafeRelPath::try_from(folder.as_str()).ok())
-            .collect(),
-        protected,
+        territory,
         memory: store,
     }
 }

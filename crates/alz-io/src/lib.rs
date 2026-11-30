@@ -33,7 +33,7 @@ pub use memory_store::observe_memory_store;
 pub use resolve::{
     FetchedLayer, Fetcher, GitLayer, PinnedLayer, PinnedRead, PinnedTreeReader, ReadHow,
     StackResolver, locate_git_source, placement_of_directory, placement_of_source,
-    placements_of_stack,
+    placements_of_stack, working_tree_layer,
 };
 pub use surroundings::{
     client_root_of, observe_ancestors, observe_client_root, observe_workspace, resolve_below,

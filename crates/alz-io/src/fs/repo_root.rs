@@ -102,14 +102,6 @@ impl RepoRoot {
         previous: Option<&Lock>,
         managed_folders: &[SafeRelPath],
     ) -> Result<Disk, RepoError> {
-        let handle = self.root.handle();
-        let managed: BTreeSet<SafeRelPath> = managed_folders
-            .iter()
-            .map(|folder| list::files_below(handle, folder))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect();
         let wanted: BTreeSet<SafeRelPath> = tree
             .paths()
             .map(|path| path.as_safe().clone())
@@ -121,6 +113,55 @@ impl RepoRoot {
                     .filter(|path| !is_env_file(path))
                     .cloned(),
             )
+            .collect();
+        let generated: Vec<&OutputPath> = tree.paths().collect();
+        self.observe_in(wanted, &generated, managed_folders)
+    }
+
+    /// Looks at the same things as [`observe`](Self::observe) for a plain list of `paths`: each
+    /// path that is not an env file, `layer.lock`, `.gitignore` and `.gitattributes`, every file in the
+    /// `managed_folders`, and the names beside each path that differ from it only in case.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError`] as [`observe`](Self::observe).
+    pub fn observe_paths(
+        &self,
+        paths: &[SafeRelPath],
+        managed_folders: &[SafeRelPath],
+    ) -> Result<Disk, RepoError> {
+        let generated: Vec<OutputPath> = paths
+            .iter()
+            .filter_map(|path| OutputPath::try_from(path.clone()).ok())
+            .collect();
+        let generated: Vec<&OutputPath> = generated.iter().collect();
+        // An env file is never opened, whatever lists it (spec §5.3).
+        let wanted = paths
+            .iter()
+            .filter(|path| !is_env_file(path))
+            .cloned()
+            .collect();
+        self.observe_in(wanted, &generated, managed_folders)
+    }
+
+    /// Looks at `wanted`, the lock, the ignore files, the managed folders, and the names beside
+    /// the `generated` paths.
+    fn observe_in(
+        &self,
+        wanted: BTreeSet<SafeRelPath>,
+        generated: &[&OutputPath],
+        managed_folders: &[SafeRelPath],
+    ) -> Result<Disk, RepoError> {
+        let handle = self.root.handle();
+        let managed: BTreeSet<SafeRelPath> = managed_folders
+            .iter()
+            .map(|folder| list::files_below(handle, folder))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        let wanted: BTreeSet<SafeRelPath> = wanted
+            .into_iter()
             .chain([
                 lock_path().clone(),
                 gitignore_path().clone(),
@@ -132,9 +173,11 @@ impl RepoRoot {
             .into_iter()
             .map(|path| probe::probe(handle, &path).map(|observed| (path, observed)))
             .collect::<Result<Vec<(SafeRelPath, Observed)>, _>>()?;
-        let folded: BTreeSet<String> = tree.paths().map(OutputPath::folded).collect();
-        let parents: BTreeSet<Option<SafeRelPath>> =
-            tree.paths().map(|path| parent_of(path.as_safe())).collect();
+        let folded: BTreeSet<String> = generated.iter().map(|path| path.folded()).collect();
+        let parents: BTreeSet<Option<SafeRelPath>> = generated
+            .iter()
+            .map(|path| parent_of(path.as_safe()))
+            .collect();
         let listed = parents
             .iter()
             .map(|parent| list::names_in(handle, parent.as_ref()))
