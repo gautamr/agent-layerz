@@ -9,8 +9,8 @@ mod plan;
 pub use disk::{Disk, MAX_COMPARED_BYTES, Observed};
 pub use inputs::Inputs;
 pub use plan::{
-    Change, ClearPlan, Collision, CollisionReason, WritePlan, gitignore_path, lock_path,
-    plan_writes,
+    Change, ClearPlan, Collision, CollisionReason, WritePlan, gitattributes_path, gitignore_path,
+    lock_path, plan_writes,
 };
 
 pub(crate) use plan::owns;

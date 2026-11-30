@@ -5,12 +5,14 @@
 pub mod action_word;
 pub(crate) mod adapter_output;
 pub mod diff;
+pub mod gitattributes;
 pub mod gitignore;
 pub mod glob;
 pub mod header;
 pub mod instructions;
 pub mod json;
 pub mod lock_of;
+pub(crate) mod managed_block;
 pub(crate) mod passthrough;
 pub mod protected;
 pub mod rendered;

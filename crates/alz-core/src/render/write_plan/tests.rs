@@ -12,6 +12,7 @@ use crate::render::gitignore::Generated;
 use crate::render::header::GENERATED_MARK;
 use crate::render::protected::Protected;
 use crate::render::tree::{FileMode, FileTree, GeneratedFile, OutputPath};
+use crate::stack::ProtectedPattern;
 
 fn safe(path: &str) -> SafeRelPath {
     SafeRelPath::try_from(path).expect("a safe path")
@@ -387,6 +388,93 @@ fn the_gitignore_block_is_planned_with_the_text_it_already_holds() {
     assert_eq!(
         collision_reasons(&run(Observed::Link, Generated::Ignored)),
         [(".gitignore".to_owned(), CollisionReason::Link)]
+    );
+}
+
+/// The plan of `files` with `observed` at `.gitattributes`, the repository layers in `folders`
+/// and `protected` patterns.
+fn attributes_plan(
+    files: &FileTree,
+    observed: Observed,
+    folders: &[&str],
+    protected: &Protected,
+) -> WritePlan {
+    plan_writes(
+        files,
+        &lock_of(&[]),
+        None,
+        &Disk::new([(safe(".gitattributes"), observed)], [], []),
+        protected,
+        &Inputs::new(folders.iter().map(|folder| safe(folder))),
+        Generated::Committed,
+    )
+}
+
+#[test]
+fn the_gitattributes_block_is_planned_whatever_commit_generated_says_with_the_text_it_holds() {
+    let files = tree(&[("a.md", "x")]);
+    let open = Protected::new(&[], &[]);
+    let made = attributes_plan(&files, Observed::Absent, &[".layer"], &open);
+    assert!(made.gitattributes_changed());
+    let text = String::from_utf8(made.gitattributes().expect("a block").to_vec()).expect("UTF-8");
+    assert_eq!(
+        text,
+        "# >>> agent-layerz line ends (do not edit this block)\n/.gitattributes -text\n/layer.lock -text\n/layer.yaml -text\n/.layer/** -text\n/a.md -text\n# <<< agent-layerz line ends\n"
+    );
+    let settled = attributes_plan(&files, regular(&text), &[".layer"], &open);
+    assert!(!settled.gitattributes_changed());
+    assert_eq!(settled.collisions(), []);
+    let edited = text.replace("/a.md", "/b.md");
+    assert!(attributes_plan(&files, regular(&edited), &[".layer"], &open).gitattributes_changed());
+    let crlf = text.replace('\n', "\r\n");
+    let replaced = attributes_plan(&files, regular(&crlf), &[".layer"], &open);
+    assert_eq!(
+        replaced.gitattributes().map(<[u8]>::to_vec),
+        Some(text.into_bytes()),
+        "a block with CR LF line ends is replaced whole"
+    );
+}
+
+#[test]
+fn a_gitattributes_that_a_protected_path_covers_is_left_alone() {
+    let files = tree(&[("a.md", "x")]);
+    let protected = Protected::new(&[], &[ProtectedPattern::from(".gitattributes")]);
+    let made = attributes_plan(&files, Observed::Absent, &[], &protected);
+    assert!(!made.gitattributes_changed());
+    assert_eq!(made.collisions(), []);
+}
+
+#[test]
+fn a_gitattributes_that_is_a_link_or_not_text_is_a_collision_and_never_written() {
+    let files = tree(&[("a.md", "x")]);
+    let open = Protected::new(&[], &[]);
+    let reasons =
+        |observed: Observed| collision_reasons(&attributes_plan(&files, observed, &[], &open));
+    assert_eq!(
+        reasons(Observed::Link),
+        [(".gitattributes".to_owned(), CollisionReason::Link)]
+    );
+    assert_eq!(
+        reasons(Observed::Regular {
+            bytes: vec![0xff],
+            executable: false
+        }),
+        [(".gitattributes".to_owned(), CollisionReason::NotText)]
+    );
+}
+
+#[test]
+fn a_gitattributes_the_lock_lists_is_never_deleted_for_being_listed() {
+    let previous = lock_of(&[(".gitattributes", b"old")]);
+    let made = plan(
+        &tree(&[("a.md", "x")]),
+        Some(&previous),
+        &disk(vec![(".gitattributes", regular("old"))]),
+    );
+    assert!(
+        made.changes()
+            .iter()
+            .all(|change| change.path().as_str() != ".gitattributes")
     );
 }
 
@@ -816,6 +904,13 @@ proptest! {
         after.insert(
             safe(".gitignore"),
             clear.gitignore().map_or(Observed::Absent, |bytes| Observed::Regular {
+                bytes: bytes.to_vec(),
+                executable: false,
+            }),
+        );
+        after.insert(
+            safe(".gitattributes"),
+            clear.gitattributes().map_or(Observed::Absent, |bytes| Observed::Regular {
                 bytes: bytes.to_vec(),
                 executable: false,
             }),

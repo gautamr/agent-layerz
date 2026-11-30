@@ -1,5 +1,5 @@
 //! `alz check [--skip-identity]` (spec §10.3): the same steps as `alz build` without a write. It
-//! fails when a generated file, or the lock, differs from a fresh build.
+//! fails when a generated file, the `.gitattributes` block or the lock differs from a fresh build.
 //!
 //! With a declared commit identity it also compares the identity git would use for a commit
 //! (§9.4), as an error, unless `--skip-identity` is passed.
@@ -7,7 +7,7 @@
 use std::io::{self, Write};
 
 use alz_core::identity::Command as IdentityCommand;
-use alz_core::render::write_plan::{Change, WritePlan};
+use alz_core::render::write_plan::{Change, WritePlan, gitattributes_path};
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
 
 use crate::cli::CheckArgs;
@@ -99,7 +99,8 @@ fn identity_problems(
     }
 }
 
-/// One error for each difference, each collision and an outdated lock, in that order.
+/// One error for each difference, each collision, a `.gitattributes` block that is missing or out
+/// of date and an outdated lock, in that order.
 fn problems_of(plan: &WritePlan) -> Diagnostics {
     plan.changes()
         .iter()
@@ -114,12 +115,18 @@ fn problems_of(plan: &WritePlan) -> Diagnostics {
         .fold(Diagnostics::new(), Diagnostics::with)
         .merge(collision_diagnostics(plan.collisions()))
         .merge(
-            if plan.lock_changed() {
-                Some(check_error("layer.lock", "out of date"))
-            } else {
-                None
-            }
+            [
+                plan.gitattributes_changed().then(|| {
+                    check_error(
+                        gitattributes_path().as_str(),
+                        "the agent-layerz block is missing or out of date",
+                    )
+                }),
+                plan.lock_changed()
+                    .then(|| check_error("layer.lock", "out of date")),
+            ]
             .into_iter()
+            .flatten()
             .fold(Diagnostics::new(), Diagnostics::with),
         )
 }

@@ -673,6 +673,7 @@ mod tests {
             "account-allow",
             "crates/alz/tests/account_allow.rs (the error) and crates/alz/tests/allow_hint.rs (the note): it needs a terminal",
         ),
+        ("line-ends", "TASK-151.2.3: the warning is not built yet"),
     ];
 
     /// The codes of the first column of the two tables of §10.1.

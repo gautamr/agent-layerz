@@ -88,7 +88,7 @@ mod tests {
     }
 
     /// Spec §10.3 `alz diff`: the changes come in the order of §4.3, the paths the build makes in
-    /// name order, then `layer.lock`.
+    /// name order, then the `.gitattributes` block, then `layer.lock`.
     #[test]
     fn prints_the_files_of_a_first_build_in_name_order_and_the_lock_last() {
         let workspace = Workspace::new();
@@ -96,12 +96,12 @@ mod tests {
         assert_eq!(run.code, 0, "{}", run.stderr);
         assert_eq!(
             headers(&run.stdout),
-            ["AGENTS.md", "CLAUDE.md", "layer.lock"]
+            ["AGENTS.md", "CLAUDE.md", ".gitattributes", "layer.lock"]
         );
     }
 
     /// Spec §10.3 `alz diff`: the paths the build makes (created and changed together) in name
-    /// order, then the deleted ones, then `layer.lock`.
+    /// order, then the deleted ones, then the `.gitattributes` block, then `layer.lock`.
     #[test]
     fn prints_the_made_paths_in_name_order_then_the_deleted_ones_then_the_lock() {
         let workspace = Workspace::new();
@@ -132,6 +132,7 @@ mod tests {
                 ".claude/agents/mm.md",
                 "CLAUDE.md",
                 ".claude/agents/zz.md",
+                ".gitattributes",
                 "layer.lock"
             ]
         );

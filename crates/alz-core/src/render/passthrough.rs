@@ -4,12 +4,14 @@
 //! A passthrough path that a file system would make one file with a path already in the tree,
 //! compared after case folding (§4.3), is the error `passthrough` at the layer file when the
 //! path is a generated file's, and the generated file is kept. Two passthrough files that
-//! collide are the error `collision`, and the first stays.
+//! collide are the error `collision`, and the first stays. The same goes for `.gitattributes`,
+//! which holds the managed block of line ends (§4.3).
 
 use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
 use crate::item::{PassthroughFile, place};
 use crate::merge::{MergedPassthrough, Replace, Traced};
 use crate::path::SafeRelPath;
+use crate::render::gitattributes::holds_block;
 use crate::render::tree::{
     FileMode, FileTree, GeneratedFile, OutputPath, OutputPathError, PathCollision,
 };
@@ -30,8 +32,12 @@ pub(crate) fn join(
             let outcome = OutputPath::try_from(path.clone())
                 .map_err(|error| unprintable(error, path, file))
                 .and_then(|output| {
-                    tree.insert(output, generated_file(file.value()))
-                        .map_err(|collision| refused(&collision, &generated, file))
+                    if holds_block(&output) {
+                        Err(collides(&output, file))
+                    } else {
+                        tree.insert(output, generated_file(file.value()))
+                            .map_err(|collision| refused(&collision, &generated, file))
+                    }
                 });
             match outcome {
                 Ok(()) => (tree, found),
@@ -66,13 +72,7 @@ fn refused(
     file: &Traced<PassthroughFile>,
 ) -> Diagnostic {
     if generated.claim_of(collision.rejected()).is_some() {
-        Diagnostic::error(
-            Code::Passthrough,
-            at(file),
-            Message::new("passthrough ")
-                .then(Stripped::from_untrusted(collision.rejected().as_str()))
-                .then(" collides with a generated file"),
-        )
+        collides(collision.rejected(), file)
     } else {
         Diagnostic::error(
             Code::Collision,
@@ -80,6 +80,17 @@ fn refused(
             Message::new("").then(Stripped::from_untrusted(&collision.to_string())),
         )
     }
+}
+
+/// The error `passthrough` for a file whose path is a generated file's.
+fn collides(path: &OutputPath, file: &Traced<PassthroughFile>) -> Diagnostic {
+    Diagnostic::error(
+        Code::Passthrough,
+        at(file),
+        Message::new("passthrough ")
+            .then(Stripped::from_untrusted(path.as_str()))
+            .then(" collides with a generated file"),
+    )
 }
 
 fn unprintable(

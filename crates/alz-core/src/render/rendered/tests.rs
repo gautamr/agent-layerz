@@ -126,6 +126,27 @@ fn a_passthrough_path_equal_to_a_generated_one_after_case_folding_is_the_error_p
 }
 
 #[test]
+fn a_passthrough_file_for_gitattributes_in_any_case_is_the_error_passthrough() {
+    for name in [".gitattributes", ".GitAttributes"] {
+        let (rendered, _) = build(
+            with_settings(&[(&format!("targets/claude/{name}"), "* text=auto\n")]),
+            REPO_MANIFEST,
+        );
+        assert_eq!(
+            lines(&rendered)
+                .into_iter()
+                .filter(|line| line.starts_with("error"))
+                .collect::<Vec<_>>(),
+            [format!(
+                "error [passthrough] shop-api:targets/claude/{name}: passthrough {name} collides with a generated file"
+            )]
+        );
+        assert!(rendered.tree().get(&path(name)).is_none());
+        assert!(rendered.to_write().is_none());
+    }
+}
+
+#[test]
 fn a_passthrough_path_equal_to_a_generated_one_exactly_is_the_error_passthrough() {
     let (rendered, _) = build(
         with_settings(&[("targets/claude/.claude/settings.json", "{}\n")]),

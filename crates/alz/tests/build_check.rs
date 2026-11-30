@@ -335,7 +335,7 @@ mod tests {
     }
 
     /// Spec §10.3 `alz check`: a file alz owns that the build no longer makes is `is stale`,
-    /// and the lock that lists it is `out of date`.
+    /// the `.gitattributes` block that listed it is out of date, and so is the lock.
     #[test]
     fn check_names_a_file_the_build_no_longer_makes_as_stale_and_the_lock_as_out_of_date() {
         let world = World::new();
@@ -351,7 +351,7 @@ mod tests {
             (
                 1,
                 "",
-                "error [check] .claude/agents/foo.md: is stale\nerror [check] layer.lock: out of date\ncheck failed: run `alz build` and commit the result\n"
+                "error [check] .claude/agents/foo.md: is stale\nerror [check] .gitattributes: the agent-layerz block is missing or out of date\nerror [check] layer.lock: out of date\ncheck failed: run `alz build` and commit the result\n"
             )
         );
         assert_eq!(world.tree(), before);
