@@ -6,6 +6,12 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+A minor release for teams: `alz check --lock-only` for CI without access to private layers, and
+a deny of Claude Code's PowerShell tool wherever the stack denies shell commands. `alz-core`,
+`alz-io` and `alz-target-claude` move to 0.3.0 with it; `alz-adapter` is unchanged.
+
 ### Added
 
 - `alz check --lock-only` (spec §10.4, decision-48, TASK-151.10) compares the repository with
@@ -288,6 +294,7 @@ input is the content of the repository being built, as the spec's threat model s
 
   The lock format does not change. These are part of the minor version bump at the cutover.
 
-[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.4.0
 [0.3.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.2.0

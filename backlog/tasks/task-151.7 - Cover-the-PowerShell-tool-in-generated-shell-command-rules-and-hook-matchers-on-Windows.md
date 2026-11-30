@@ -3,11 +3,11 @@ id: TASK-151.7
 title: >-
   Cover the PowerShell tool in generated shell-command rules and hook matchers
   on Windows
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-11-30T09:49:00Z'
-updated_date: '2026-11-30T14:58:00Z'
+updated_date: '2026-11-30T16:47:00Z'
 labels:
   - area:spec
   - area:windows
@@ -27,9 +27,9 @@ On native Windows the PowerShell tool is the primary shell whenever it is on: al
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The spec says how a layer's shell-command permission rules and hook matchers apply to the PowerShell tool on Windows
-- [ ] #2 An adapter test shows the rendered settings.json for a layer with a shell deny rule and a Bash hook matcher follows the spec
-- [ ] #3 docs/target-facts.md has a SMOKE row for what a Bash deny rule does to the PowerShell tool on Windows, or this task records why DOCS suffices
+- [x] #1 The spec says how a layer's shell-command permission rules and hook matchers apply to the PowerShell tool on Windows
+- [x] #2 An adapter test shows the rendered settings.json for a layer with a shell deny rule and a Bash hook matcher follows the spec
+- [x] #3 docs/target-facts.md has a SMOKE row for what a Bash deny rule does to the PowerShell tool on Windows, or this task records why DOCS suffices
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -88,6 +88,10 @@ Architect draft 1 (2026-11-30), facts from the docs, fetched with curl 2026-11-3
 Next: SMOKE on macOS in a throwaway folder whether a PowerShell(...) deny loads and whether it warns "matches no known tool" where the tool is off.
 
 Architect draft 2 (2026-11-30): SMOKE on macOS, Claude Code 2.1.326, throwaway HOME and CLAUDE_CONFIG_DIR, project .claude/settings.json then claude -p hi --max-turns 1: deny PowerShell(git push *), bare PowerShell, ask PowerShell(git push *) and a PreToolUse matcher Bash|PowerShell with if PowerShell(git push *) load with no message; Pwsh(...) and Bsh(x) give 'matches no known tool'; 'PowerShell(git push *) x' is skipped as malformed. Recorded as target-facts §21 (PS1 to PS7). Drafts on the architect worktree, uncommitted: docs/target-facts.md §21, LAYERING-SPEC §7.5 pointer, §7.6 **Shell-command rules.**, §8.1 **Shell commands on Windows.** (all planned), docs/spec-coverage.md two planned rows; cargo test -p alz-test-support --test spec_coverage: 9 passed; cargo test -p alz-test-support: ok; cargo test -p alz-core facts: 6 passed. decision-49 proposed: the CLI created an empty file in the main checkout; the filled body is the worktree copy (replace the main copy with it when merging).
+
+Implementer (2026-11-30), branch worktree-agent-af3b22b822fee8362, four commits on origin/main 6f3f8f9: docs drafts (4681d49), code and goldens (ba05f13), docs flipped to covered with CHANGELOG [Unreleased] Changed and README Limits (8f0fedf), this repository's own config rebuilt (0ad8c9f). Code: tools.rs gains SHELL_COMMAND_TOOLS, rule_tools and rules (replacing rule); permissions.rs and hooks.rs use them; tool() is kept for agents so an agent's bash stays Bash. Tests: 8 unit tests and one proptest law in alz-target-claude/src/tests.rs, AC#2 test a_shell_deny_rule_and_a_bash_hook_cover_the_powershell_tool in alz-core claude_stacks/settings.rs with a new golden claude-settings/shell-commands. Goldens regenerated with the built alz and reviewed by diff: golden 01-determinism and 07-permission-floor/repo-combine (settings.json and layer.lock), claude-settings 01, 07 and mix. Not in the plan: crates/alz/tests/adopt.rs rendered_native_settings_equal_the_adopted_ones now ignores the PowerShell twins of an adopted Bash rule. Deny floor: this repository's settings.json has 12 Bash deny rules and 12 PowerShell twins, every earlier deny kept. alz explain hook shows the pair of handlers and the Bash|PowerShell matcher. Checks: mise run rust:ci exit 0 (85 test result: ok lines, 0 others), alz:check --skip-identity passed. Open: PowerShell rule matching on Windows is TASK-151.8; target-facts §21 was not changed beyond the §20.2 bullet.
+
+Implementer rework (2026-11-30) for decision-50, superseding decision-49, as four more commits on the same branch: 076325d (code, tests, goldens, coverage rows), 385c5fe (spec §7.5/§7.6/§8.1, target-facts §20.2 and §21.2, CHANGELOG, README), then the alz:build commit. A bash deny rule (bare or scoped) adds one bare PowerShell entry at the end of permissions.deny; nothing else is mirrored and hook matchers are as on main. Goldens: only the two trees with bash denies change (one added PowerShell deny line plus lock hashes); this repository's settings.json differs from main by one added PowerShell deny line. Adoption proptest: needed a smaller change than reverting, it drops the added 'deny: PowerShell' line before comparing. Test names: a_shell_deny_rule_denies_the_powershell_tool_and_nothing_else_is_mirrored (core, AC#2) and the bare-deny tests in alz-target-claude/src/tests.rs. rust:ci exit 0, 85 test result: ok lines and 0 others; alz:check --skip-identity passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -110,4 +114,19 @@ created: 2026-11-30T14:58:00Z
 Owner accepted decision-49, option (a), on 2026-11-30 with every recommendation: mirror allow, ask and deny bash rules onto PowerShell; mirror hooks that may answer allow, with the spec's warning; an agent's bash tool giving PowerShell is a follow-up task; no neutral powershell tool for now. Target release 0.4.0 (0.3.0 is already out).
 
 ---
+
+author: @owner
+created: 2026-11-30T15:33:00Z
+
+---
+
+Owner, 2026-11-30, after the security review of the mirroring branch: decision-50 replaces decision-49. Deny the PowerShell tool as a whole when the stack has a bash deny rule; mirror nothing. The branch is reworked accordingly.
+
+---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+decision-50, which superseded decision-49 after a security review: when the stack holds a bash: deny rule, the Claude adapter adds one bare PowerShell entry to permissions.deny, and mirrors nothing. With Git for Windows Claude uses Bash; without it Claude has no shell. AC #3 is met as recorded: the design does not depend on PS3, and DOCS suffices. Spec §7.6 and §8.1 and target facts §21. Merged in #79 (2569 tests passed). Open: the Windows smoke test (TASK-151.8) and an agent's bash tool (TASK-151.11). Ships in 0.4.0.
+<!-- SECTION:FINAL_SUMMARY:END -->
