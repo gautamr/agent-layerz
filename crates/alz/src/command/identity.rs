@@ -2,7 +2,8 @@
 //!
 //! `alz-core` decides what is wrong and words every line; `alz-io`'s [`RepositoryGit`] runs the
 //! git calls. This module joins them: it asks git, turns the answers into the lines of the report
-//! and, for the setup commands, the keys that were written. Without a declared identity nothing
+//! and, for the setup commands, the keys that were written. Without a named identity (no
+//! declaration, or `each-person`, §7.12) nothing
 //! here runs, so no git command is started and no line is printed.
 
 use alz_core::identity::{
@@ -43,10 +44,11 @@ pub struct Step<'a> {
     directory: &'a AbsolutePath,
 }
 
-/// The declared identity of a merged build: the winning declarer and the source it was read from.
-/// `None` when no layer declares one, or the declarations conflict.
+/// The named identity of a merged build: the winning declarer and the source it was read from.
+/// `None` when no layer names one, the declarations conflict, or the stack declares `each-person`
+/// (§7.12): then no [`Step`] can be made, so no git command starts and nothing is written.
 pub fn declared_of(computed: &Computed) -> Option<DeclaredIdentity> {
-    DeclaredIdentity::from_winner(computed.merged.commit_identity().declared(), |layer| {
+    DeclaredIdentity::from_rule(&computed.merged.commit_rule(), |layer| {
         computed
             .stack
             .layers()

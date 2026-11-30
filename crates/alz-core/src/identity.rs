@@ -5,6 +5,7 @@
 
 mod check;
 mod commit_identity;
+mod declaration;
 mod declared;
 mod effective;
 mod finding;
@@ -20,6 +21,7 @@ pub use check::{Command, Findings, IdentityCheck, RepoState, Verdicts};
 pub use commit_identity::{
     CommitIdentity, EmailAddress, EmailError, IdentityName, IdentityNameError,
 };
+pub use declaration::{CommitIdentityDeclaration, CommitIdentityShapeError};
 pub use declared::{DeclaredBy, DeclaredIdentity};
 pub use effective::{Agreement, Effective};
 pub use finding::{ConfigAnswer, Finding, Presence, Source, SourceKey, locate};

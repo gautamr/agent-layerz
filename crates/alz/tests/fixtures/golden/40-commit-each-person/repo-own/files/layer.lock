@@ -1,0 +1,20 @@
+{
+  "files": {
+    "AGENTS.md": "sha256:4b8d1d8ef7dba6e3f803d40d606725b6d064c7e601422d777997085a35ba987d",
+    "CLAUDE.md": "sha256:855ed73fdde32a5df3751057672759c634fe8db08e347ea4a2072b60108e9c6b"
+  },
+  "layers": [
+    {
+      "contentHash": "sha256:855d5ad4bc5f8af51ee69151f6e29abfbb97019e90b113e982d6cecd5e73a7e2",
+      "name": "personal",
+      "source": "path:../personal"
+    },
+    {
+      "contentHash": "sha256:0d35802048dd763f5aa30e9bda24565694b44a799f3746a2d7e4fb7244464a9c",
+      "name": "repo-own",
+      "source": "path:./.layer"
+    }
+  ],
+  "lockVersion": 1,
+  "visibility": "private"
+}

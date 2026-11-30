@@ -1,0 +1,3 @@
+name: repo-client
+kind: repo
+visibility: private

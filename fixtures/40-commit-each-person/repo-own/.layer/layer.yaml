@@ -1,0 +1,4 @@
+name: repo-own
+kind: repo
+visibility: private
+commit_identity: each-person

@@ -1,7 +1,7 @@
 //! The `layer.yaml` of a layer (spec §5.1), read from the YAML tree into one value.
 
 use crate::account::AccountDeclaration;
-use crate::identity::CommitIdentity;
+use crate::identity::{CommitIdentity, CommitIdentityDeclaration};
 use crate::layer::kind::Kind;
 use crate::layer::name::LayerName;
 use crate::layer::text::{Description, ForbidPatternText, LayerVersion, SlotName};
@@ -37,7 +37,7 @@ pub struct LayerMeta {
     provides_slots: Vec<SlotName>,
     requires_slots: Vec<SlotName>,
     forbid_patterns: Vec<ForbidPatternText>,
-    commit_identity: Option<CommitIdentity>,
+    commit_identity: Option<CommitIdentityDeclaration>,
     account: Option<AccountDeclaration>,
 }
 
@@ -96,9 +96,16 @@ fn described(section: &Section<'_>) -> Checked<Described> {
 /// The two declarations that only some layers may make (the merge decides who).
 fn declarations(
     section: &Section<'_>,
-) -> Checked<(Option<CommitIdentity>, Option<AccountDeclaration>)> {
+) -> Checked<(
+    Option<CommitIdentityDeclaration>,
+    Option<AccountDeclaration>,
+)> {
     zip(
-        optional(section, "commit_identity", CommitIdentity::from_node),
+        optional(
+            section,
+            "commit_identity",
+            CommitIdentityDeclaration::from_node,
+        ),
         // Test 29: `account: null` is refused, so this field reads the node as written.
         section
             .written_node("account")
@@ -195,10 +202,20 @@ impl LayerMeta {
         &self.forbid_patterns
     }
 
-    /// The commit identity the layer declares, if any.
+    /// The commit identity the layer names (§7.12), if it declares one; `each-person` names none.
     #[must_use]
-    pub const fn commit_identity(&self) -> Option<&CommitIdentity> {
-        self.commit_identity.as_ref()
+    pub fn named_identity(&self) -> Option<&CommitIdentity> {
+        self.commit_identity
+            .as_ref()
+            .and_then(CommitIdentityDeclaration::named)
+    }
+
+    /// Whether the layer declares `commit_identity: each-person` (§7.12).
+    #[must_use]
+    pub fn declares_each_person(&self) -> bool {
+        self.commit_identity
+            .as_ref()
+            .is_some_and(CommitIdentityDeclaration::is_each_person)
     }
 
     /// The account the layer declares, if any.

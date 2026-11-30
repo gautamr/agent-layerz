@@ -1,6 +1,9 @@
 # LAYERING-SPEC.md — Layered agent configuration for any client and project
 
-**Status:** Draft v1 · 2026-11-26 (§7.12 commit identity added; needs agent-layerz 0.2.0.
+**Status:** Draft v1 · 2026-11-30 (§7.12 commit identity added; needs agent-layerz 0.2.0.
+Its `each-person` form, for repositories that several people commit in, is built by
+TASK-151.3 (decision-44) and needs agent-layerz 0.3.0; it changes the layer format and the
+generated `AGENTS.md`, and the CHANGELOG records it.
 §7.13 account selection specified and planned in TASK-50, aligned with the tool facts in
 `docs/target-facts.md` §12; built so far (TASK-50.8): the `account` layer field, who may
 declare it, and the refusal of layers that set the account variables, none of which changes
@@ -89,7 +92,8 @@ repo       (private)  — repo-specific stack, commands, paths, contract ownersh
 ```
 
 `kind` is a free-form label, with one exception: only a layer with `kind: client` may
-override the commit identity (§7.12) and, once built, the account (§7.13, planned).
+override the commit identity with a named one (§7.12) and, once built, the account (§7.13,
+planned).
 
 Each layer declares a `visibility`: `public`, `private` or `confidential`. A layer may only
 `extend` layers whose visibility is the **same or more public** (a public layer can't
@@ -446,15 +450,15 @@ requires_slots:                # skills this layer references but expects others
   - domain-glossary
 forbid_patterns:               # leak guard for public layers (§9.2), regex
   - "(?i)\\b(acme|clientname)\\b"
-commit_identity:               # optional; first layer or one client layer only (§7.12)
-  name: Your Name
+commit_identity:               # optional; first layer or one client layer only (§7.12),
+  name: Your Name              # or `commit_identity: each-person` in any layer
   email: you@example.com
 account: client-a              # optional; first layer or one client layer only (§7.13)
 ```
 
 Unknown fields are a schema error, so a layer that declares `commit_identity` needs
-agent-layerz 0.2.0 or later, and a layer that declares `account` needs the minor release that
-adds it (its release note names the version).
+agent-layerz 0.2.0 or later, and a layer that declares `account` or `commit_identity:
+each-person` needs the minor release that adds it (its release note names the version).
 
 **Field rules** (TASK-55.3). Each error here is
 `layer` at `<layer>:layer.yaml` and follows §10.1: it names the field and never prints its value.
@@ -1730,6 +1734,10 @@ commit_identity:
   email: you@example.com
 ```
 
+This is a *named identity*, for repositories that one person commits in. A repository that
+several people commit in declares `each-person` instead (Each person's own identity, at the
+end of this section), which says which of the rules below apply to it.
+
 - **Who may declare it.** A layer is *outside the repository* when its source is `github:`
   or a `git:` URL of a remote, or a `path:` (or a `git:` local path or `file://` URL, read
   against the repo root) that resolves outside the repo root both as written and after
@@ -1826,8 +1834,64 @@ commit_identity:
   cannot tell your personal layer from someone else's. Three things limit the damage: only
   the setup commands write (§9.4); they only add missing local keys and never replace one;
   and every write and report names the declaring layer and its source.
-- The identity belongs to one person. In a repository that several people build, everyone
-  but the owner sees the `build` warning and fails `check`; they pass `--skip-identity` (§10).
+- A named identity belongs to one person. In a repository that several people build with a
+  named identity, everyone but the owner sees the `build` warning and fails `check`, so they
+  pass `--skip-identity` (§10), and the Commits section tells their agents not to commit. Such
+  a repository declares `each-person` instead.
+
+**Each person's own identity** (TASK-151.3, decision-44). The generated `AGENTS.md` is
+committed, so everyone who works in the repository reads the same Commits section, and alz
+cannot tell who runs it without reading something private. A layer therefore says that several
+people commit in the repositories it serves, each under their own git identity, with the other
+form of the field:
+
+```yaml
+commit_identity: each-person
+```
+
+- **Form.** `commit_identity` is either a mapping, the named identity above, or the text
+  `each-person`, written exactly so. Any other text, and a number, a boolean or a list, is a
+  schema error of `layer.yaml` parsing and `alz lint` (code `layer`) that names
+  `commit_identity` and never prints the value. `alz lint` of a single layer accepts
+  `each-person` in any layer.
+- **Who may declare it.** Any layer: the first, a client, a group or the repo layer, public or
+  private, inside the repository or outside it. It writes nothing, names nobody and starts no
+  git command, and the repository already chooses its own stack, so declaring it gives a layer
+  no power that the repository lacks. A named identity keeps the rules above: a layer that may
+  not declare one, or a second client layer that declares one, is still a build error, whatever
+  else the stack declares.
+- **It wins.** When any layer declares `each-person`, it applies, whatever the other layers
+  declare and in whatever order; no named identity applies in that build. Several
+  `each-person` declarations agree. The most specific layer that declares it, the last in stack
+  order, is the declaring layer: the Commits section names it, and the `AGENTS.md` header's
+  sources gain `<layer>@<rev>:layer.yaml` for it and for no other declaring layer.
+- **Generated Commits rule.** The build appends this section as the last section of `AGENTS.md`
+  instead of the named one, with the declaring layer's name in place of `<layer>`. It follows
+  the rules of the named section: it is derived from layer content only, counts towards the
+  instruction budgets, cannot be replaced or removed by any layer, and a change to its text
+  needs a release note.
+
+  ```markdown
+  ## Commits
+
+  - Several people commit in this repository (declared by layer `<layer>`), each under their own git identity: a commit made in a local clone is authored and committed by the person who works in that clone, as that person's git config sets it. Never change `user.name` or `user.email`, and never commit locally under a CI, bot or shared identity.
+  - A commit made by an agent ends with a `Co-Authored-By:` trailer that names the agent. Use the trailer your tool adds; if it adds none, write one.
+  - Bots that commit on the hosting service, such as release or CI bots, are exempt from this rule.
+  ```
+
+- **No git identity step.** §9.4 applies to a named identity only. With `each-person`, `alz
+  init`, `alz build` (with or without `--adopt`) and `alz check` run no git command for the
+  identity, never write `user.name` or `user.email`, and print nothing about it, as without a
+  declaration. `alz check` passes without `--skip-identity`, which is still accepted and
+  changes nothing. So a teammate's clone keeps the identity its person set, and alz never
+  writes one person's identity into another person's clone.
+- **A person's own identity in such a repository.** A person who wants a particular identity
+  there, such as a client-issued email, sets it in their own git configuration; alz neither
+  writes nor checks it.
+- **Output.** A stack that declares only named identities, or none, builds the same bytes as
+  before. `each-person` changes the layer format and the generated `AGENTS.md`, so it needs a
+  minor release with a release note; versions before it refuse the layer with a schema error
+  (§5.1).
 
 ### 7.13 Account selection
 *Planned: TASK-50, decision-15 as amended by decision-16 (the owner's decisions recorded in
@@ -3014,7 +3078,7 @@ it was written; it does not make the cache a trust anchor against someone who ca
 lock as well as the cache.
 
 ### 9.4 Repository git identity
-With a declared `commit_identity` (§7.12):
+With a named `commit_identity` (§7.12; `each-person` runs none of this):
 
 - **Effective identity** is what git would use for a commit in the repo root:
   `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`. Name and email are compared
@@ -3101,9 +3165,9 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 
 | Command | Does |
 |---|---|
-| `alz init [--stack <source>]… [--hub <dir>]` | Scaffold a repo manifest with these layers, then `.layer/`. `--hub` also adds the hub's `layer/`, pinned to its newest `layer-v*` tag. Then resolves the stack and, with a declared commit identity, sets the repo-local git identity (§9.4). A source that is not there to read yet (a `path:` directory that does not exist, a fetch that fails, a ref that does not resolve) only gets a note that `alz build --adopt` will do it. Any other problem with the stack or with a declaration (a refused source, a schema error, a layer that may not declare `commit_identity` or `account`) is printed as a warning, nothing is written (a refused `account` declaration also stops `init` from setting the commit identity), and `init` still exits 0 because the scaffold succeeded; `alz build` fails on the same problem. `--kind layer` scaffolds a new layer. |
-| `alz build [--adopt]` | Resolve, merge, render, write, update the lock. Warns when the effective git identity differs from the declared commit identity (§9.4). `--adopt` also adopts hand-written config (§4.3) and sets the repo-local git identity. |
-| `alz check [--skip-identity]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the declared commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. |
+| `alz init [--stack <source>]… [--hub <dir>]` | Scaffold a repo manifest with these layers, then `.layer/`. `--hub` also adds the hub's `layer/`, pinned to its newest `layer-v*` tag. Then resolves the stack and, with a named commit identity, sets the repo-local git identity (§9.4). A source that is not there to read yet (a `path:` directory that does not exist, a fetch that fails, a ref that does not resolve) only gets a note that `alz build --adopt` will do it. Any other problem with the stack or with a declaration (a refused source, a schema error, a layer that may not declare `commit_identity` or `account`) is printed as a warning, nothing is written (a refused `account` declaration also stops `init` from setting the commit identity), and `init` still exits 0 because the scaffold succeeded; `alz build` fails on the same problem. `--kind layer` scaffolds a new layer. |
+| `alz build [--adopt]` | Resolve, merge, render, write, update the lock. Warns when the effective git identity differs from the named commit identity (§9.4). `--adopt` also adopts hand-written config (§4.3) and sets the repo-local git identity. |
+| `alz check [--skip-identity]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. |
 | `alz ls [--live]` | List what the stack builds and the layer that decides each item. `--live` also asks Claude what it loaded (one short model call) and fails on any built item it did not load. |
 | `alz explain <type> <name>` | Show which layers contributed to an item, in order, with the merged result. |
 | `alz diff` | Show the effective change a pending build would make. |
@@ -3713,8 +3777,8 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
 - Then come `created <path>` for each file, and `next: run \`alz build --adopt\` to take over
   existing agent config, or \`alz build\`` or `next: run \`alz lint\``.
 
-**The commit identity step (§9.4).** It runs only when the merged configuration declares a
-`commit_identity`; without one, no git command runs for it and nothing is printed. `alz init`
+**The commit identity step (§9.4).** It runs only when a named `commit_identity` applies
+(§7.12); without one, no git command runs for it and nothing is printed. `alz init`
 (repo kind) runs it after the scaffold, `alz build` and `alz build --adopt` after the account
 note, and `alz check` as above. `init` and `build --adopt` are the setup commands: they write
 the missing keys. In what follows `<by>` is `layer '<name>' (<source>)`, the declaring layer's
@@ -4311,6 +4375,20 @@ environment unless a case sets them, because `mise run` and an agent session pas
     platform; the identity step's git calls get none of the variables §9.4 removes; a link at
     `.git` or `.git/config` found before a write stops it and one found after it is reported;
     and with `HOME` unset and no user database entry, resolution fails closed (TASK-72).
+33. **Each person's own identity** (§7.12, TASK-151.3): a first layer outside the
+    repository declares a named identity (reserved domains only) and a later layer declares
+    `each-person`: a private `kind: client` layer outside the repository in one stack, the repo
+    layer in another. The build succeeds; the Commits section is the `each-person` text naming
+    that later layer, and the header names its `layer.yaml`; no generated file holds the named
+    identity's name or email, `GIT_AUTHOR_IDENT` or `do not commit`. In a fresh git repository
+    whose global config holds another identity, `alz init` and `alz build --adopt` leave
+    `.git/config` without `user.name` and `user.email`, start no git command for the identity
+    and print no `identity` line, and `alz check` without `--skip-identity` passes.
+    `each-person` in a group layer and in a public layer builds alike, and a named identity
+    that a layer may not declare is still a build error next to it. `Each-Person`, `true`, a
+    number and a list are the error `layer` naming `commit_identity` without the value. A stack
+    that declares only named identities, or none, builds byte-identical output to before
+    (the golden trees of §13.31 are unchanged).
 
 ---
 
@@ -4324,13 +4402,16 @@ environment unless a case sets them, because `mise run` and an agent session pas
    (§4.4). Put the domain context, constraints, persona overlays and client-wide slot fills
    in `hub/layer/` (`kind: client`, private), plus a `commit_identity` if the client issues
    you an email, and tag it `layer-v0.1.0`. Put the docs, specs and Backlog.md board in the
-   rest of the hub.
+   rest of the hub. If several people commit in the client's repositories, declare
+   `commit_identity: each-person` there instead; a single repository that several people
+   commit in declares it in its repo layer (§7.12).
 3. **Repo layer:** in each repo, run `alz init`, add the stack-specific slot fills
    (`stack-conventions`, …), set the MCP allowlist and budgets, then `alz build`.
 4. **Clean the account dirs:** move agents and skills out of `~/.claude*` and `~/.codex*`
    into the right layer until `alz doctor` is clean.
 5. **CI:** add `alz check --skip-identity` to each repo's pipeline (a CI runner has no owner
-   identity), and plain `alz check` to the agent's Stop hook if wanted.
+   identity; with `each-person` the flag changes nothing), and plain `alz check` to the
+   agent's Stop hook if wanted.
 6. **Iterate:** each lesson learned (e.g. from a `/learn` command) goes into the narrowest
    layer it applies to, as a PR on that layer's repo, followed by `alz update` in consumers.
 

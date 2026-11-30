@@ -216,7 +216,7 @@ fn serde_json_string(text: &str) -> String {
 #[test]
 fn a_commit_identity_that_test_26_accepts_is_read() {
     let meta = identity("Owner O'Example", "owner@example.com").expect("valid");
-    let declared = meta.commit_identity().expect("declared");
+    let declared = meta.named_identity().expect("declared");
     assert_eq!(declared.name().as_str(), "Owner O'Example");
     assert_eq!(declared.email().as_str(), "owner@example.com");
     assert!(identity("Owner", "a.b+c%d_e-f@sub.example-1.com").is_ok());
@@ -339,7 +339,59 @@ fn a_commit_identity_has_exactly_the_keys_name_and_email() {
     assert_eq!(messages(&no_email), ["commit_identity.email is required"]);
 
     let not_a_map = with("commit_identity: Owner").expect_err("text");
-    assert_eq!(messages(&not_a_map), ["commit_identity must be a mapping"]);
+    assert_eq!(
+        messages(&not_a_map),
+        ["commit_identity must be a mapping of name and email, or the text each-person"]
+    );
+}
+
+// ---- each-person (§7.12 "Each person's own identity", test 33) ----
+
+#[test]
+fn each_person_is_the_text_form_of_commit_identity() {
+    let meta = with("commit_identity: each-person").expect("each-person is read");
+    assert!(meta.declares_each_person());
+    assert!(meta.named_identity().is_none());
+    let quoted = with("commit_identity: \"each-person\"").expect("quoted is the same text");
+    assert!(quoted.declares_each_person());
+}
+
+#[test]
+fn a_named_identity_does_not_declare_each_person_and_a_missing_field_declares_nothing() {
+    let named = identity("Owner", "owner@example.com").expect("valid");
+    assert!(!named.declares_each_person());
+    assert!(named.named_identity().is_some());
+    let absent = with("description: x").expect("valid");
+    assert!(!absent.declares_each_person() && absent.named_identity().is_none());
+    let null = with("commit_identity: ~").expect("null is absent");
+    assert!(!null.declares_each_person() && null.named_identity().is_none());
+}
+
+#[test]
+fn a_commit_identity_text_other_than_each_person_is_refused_naming_the_field_and_not_the_value() {
+    for value in [
+        "Each-Person",
+        "each_person",
+        "\"each-person \"",
+        "\" each-person\"",
+        "EACH-PERSON",
+        "zqeach",
+        "true",
+        "1",
+        "1.5",
+        "[each-person]",
+        "[]",
+    ] {
+        let errors = with(&format!("commit_identity: {value}")).expect_err(value);
+        assert_eq!(
+            messages(&errors),
+            ["commit_identity must be a mapping of name and email, or the text each-person"],
+            "{value}"
+        );
+        let text = printed(&errors);
+        assert!(text.contains("commit_identity"), "{value}: {text}");
+        assert!(!text.contains("zqeach"), "{value}: {text}");
+    }
 }
 
 // ---- unknown fields, number in text, all errors at once ----
@@ -487,7 +539,7 @@ fn a_whole_layer_is_read_into_its_fields() {
             .map(ForbidPatternText::as_str),
         Some("(?i)acme")
     );
-    assert!(meta.commit_identity().is_none());
+    assert!(meta.named_identity().is_none());
     assert!(meta.account().is_none());
 }
 
@@ -538,7 +590,7 @@ fn an_optional_field_that_is_null_counts_as_absent() {
     .expect("null optional fields are absent");
     assert!(meta.version().is_none() && meta.description().is_none());
     assert!(meta.provides_slots().is_empty() && meta.requires_slots().is_empty());
-    assert!(meta.forbid_patterns().is_empty() && meta.commit_identity().is_none());
+    assert!(meta.forbid_patterns().is_empty() && meta.named_identity().is_none());
     assert_eq!(meta, read(BASE).expect("the base layer"));
 }
 
