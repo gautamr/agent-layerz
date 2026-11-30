@@ -14,6 +14,7 @@ use crate::lock::Lock;
 use crate::merge::Merged;
 use crate::path::SafeRelPath;
 use crate::render::instructions::{AgentsMd, agents_md_path};
+use crate::render::line_ends;
 use crate::render::lock_of::lock_of;
 use crate::render::passthrough;
 use crate::render::protected::Protected;
@@ -106,7 +107,9 @@ pub fn render(registry: &Registry, merged: &Merged, manifest: &Manifest) -> Rend
     let (tree, dropped) = protected.drop_from(tree);
     Rendered {
         tree,
-        diagnostics: found.merge(dropped),
+        diagnostics: found
+            .merge(dropped)
+            .merge(line_ends::warnings(merged, targets)),
         managed_folders: descriptors
             .iter()
             .flat_map(|descriptor| descriptor.managed_folders.iter())

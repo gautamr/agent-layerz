@@ -42,6 +42,10 @@ until the repository is built again.
   can be deleted. A path in the layer's tree that is not safe is now the error `layer`
   (`the git tree of layer '<source>' lists a path with a backslash, …`), found before
   anything is written (TASK-151.2.2).
+- With the `.gitattributes` block git no longer repairs a script that was saved with CR LF line
+  ends on Windows, so the build now warns (`line-ends`) about a hook script, a skill file or a
+  passthrough file that starts with `#!` and holds a carriage return. The file is still copied
+  as it is (TASK-151.2.3).
 
 ## [0.2.0] - 2026-11-30
 

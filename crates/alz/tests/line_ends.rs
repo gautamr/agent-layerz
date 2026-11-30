@@ -629,4 +629,39 @@ mod tests {
             1
         );
     }
+
+    /// Spec §4.3 "Line ends": a hook script, a skill file and a passthrough file that start with
+    /// `#!` and hold a carriage return each give the warning `line-ends`, and are still copied
+    /// byte for byte.
+    #[test]
+    fn a_script_with_a_carriage_return_is_warned_and_copied_byte_for_byte() {
+        let world = World::new(false);
+        let script = "#!/bin/sh\r\nexit 0\r\n";
+        world.put("layer/hooks/scripts/block-secrets.sh", script);
+        world.put(
+            "repo/.layer/skills/s/SKILL.md",
+            "---\nname: s\ndescription: d\n---\nbody\n",
+        );
+        world.put("repo/.layer/skills/s/scripts/run.sh", script);
+        world.put("repo/.layer/targets/claude/tool.sh", script);
+        let built = world.alz(&["build"]);
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        let message = "starts with '#!' and holds a carriage return; a shell reads it as part of each line, so the script fails to run; save it with LF line ends";
+        for place in [
+            "personal:hooks/scripts/block-secrets.sh",
+            "shop-api:skills/s/scripts/run.sh",
+            "shop-api:targets/claude/tool.sh",
+        ] {
+            let line = format!("warning [line-ends] {place}: {message}\n");
+            assert!(built.stderr.contains(&line), "{place}: {}", built.stderr);
+        }
+        for copied in [
+            ".claude/hooks/personal/scripts/block-secrets.sh",
+            ".claude/skills/s/scripts/run.sh",
+            "tool.sh",
+        ] {
+            assert_eq!(world.text(&format!("repo/{copied}")), script, "{copied}");
+        }
+        assert_eq!(world.alz(&["check"]).code, 0);
+    }
 }
