@@ -68,7 +68,8 @@ when you changed a workflow.
   `${XDG_CACHE_HOME:-~/.cache}/agent-layerz`, which needs network access. Later builds use the
   cache.
 - `alz check` also compares your git identity with the one the personal layer declares. If you
-  are not the owner, run `mise run alz:check -- --skip-identity`, as CI does.
+  are not the owner, run `mise run alz:check -- --skip-identity`, as CI does. A stack that
+  declares `commit_identity: each-person` has no such check.
 
 ## Code map
 
@@ -219,10 +220,12 @@ crate, so it cannot do I/O or reach core internals. To write one:
   commands you ran.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org) and end
   with the task ID, for example `feat(adopt): adopt hand-written hooks (task-12)`.
-- Commit under your own name. The `Commits` section of the generated `AGENTS.md` names the
-  owner's identity, because the owner's personal layer declares it. It applies only in the
-  owner's clone: in yours, tell your coding agent to commit as you. An agent's commit ends with
-  a `Co-Authored-By:` trailer naming the agent.
+- Commit under your own name. While the generated `AGENTS.md` has a `Commits` section that names
+  the owner's identity, because the owner's personal layer declares it, that section applies only
+  in the owner's clone: in yours, tell your coding agent to commit as you. Once the repository
+  declares `commit_identity: each-person`, the section names no one and tells every agent to
+  commit under the git identity of the person at the clone. Either way, an agent's commit ends
+  with a `Co-Authored-By:` trailer naming the agent.
 - Releases are published only by CI. Never publish, tag or yank a release from your machine. See
   [Releases](#releases).
 - This repository is public. Never put client, employer or private project names, secrets or
