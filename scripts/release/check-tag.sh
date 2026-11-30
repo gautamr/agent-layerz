@@ -1,14 +1,23 @@
 #!/bin/sh
-# Usage: check-tag.sh <tag>
+# Usage: check-tag.sh <tag> [--format-only]
 # Succeeds, and prints the version, only if the tag is v<semver> and its version equals the version
 # of crates/alz. Anything else fails with a message, so that no build starts for a tag that cannot
-# be released (TASK-55.8.2).
+# be released (TASK-55.8.2). With --format-only the version of crates/alz is not read: the crates.io
+# job uses it for an existing tag, whose source is another checkout than this script's (TASK-150).
 #
 # The tag name is untrusted input: it is compared as data here and never run or expanded as code,
 # and the messages do not repeat it. The release workflow passes it through an environment
 # variable, never into the script text.
 set -eu
-tag=${1:?usage: check-tag.sh <tag>}
+tag=${1:?usage: check-tag.sh <tag> [--format-only]}
+mode=${2:-}
+case "$mode" in
+  '' | --format-only) ;;
+  *)
+    echo "check-tag: unknown option" >&2
+    exit 1
+    ;;
+esac
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 # grep matches line by line, so a tag with a line break could pass on one good line.
@@ -32,6 +41,10 @@ if ! printf '%s\n' "$tag" | LC_ALL=C grep -Eq "$pattern"; then
 fi
 
 version=${tag#v}
+if [ "$mode" = --format-only ]; then
+  printf '%s\n' "$version"
+  exit 0
+fi
 crate=$("$here/crate-version.sh")
 if [ "$version" != "$crate" ]; then
   printf 'check-tag: the tag names version %s but crates/alz/Cargo.toml has %s\n' "$version" "$crate" >&2

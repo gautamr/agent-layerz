@@ -4,18 +4,36 @@ name: release
 # four decision-25 targets and, after the owner approves the `release` environment, publishes them
 # as a GitHub release with a SHA-256 sum and a build attestation for each archive. Releases are
 # published by this workflow only: no person publishes, tags or yanks from a laptop, and no
-# long-lived token or secret exists. The release job uses the workflow token.
+# long-lived token or secret exists. The release job uses the workflow token. The crates job, after
+# the release, publishes the crates to crates.io through trusted publishing (TASK-150,
+# decision-43): a short-lived token from crates.io in exchange for the job's OIDC identity.
 #
 # Triggers:
 # - push of a tag `v*`: validate, build, then the release job (waits for approval).
-# - pull_request that changes this workflow or what the build reads: validate and build only, so a
-#   change to the release build is proven before any tag exists. Nothing is attested or released.
-#   This workflow is NOT a required check, and the path filter is safe for that reason: a skipped
-#   run leaves no required check "Pending", so it cannot block another pull request. (rust.yml has
-#   no path filter because its jobs are required checks.)
-# - workflow_dispatch: the same as the pull request run, for a branch chosen by hand. It never
-#   reaches the release job, not even when it is started on an existing `v*` tag: only a push of
-#   a tag does.
+# - pull_request that changes this workflow, the release scripts or crates/alz/Cargo.toml: validate
+#   and build, and a dry run of the crates job (`cargo package`, no token), so a change to the
+#   release is proven before any tag exists. Nothing is attested, released or published.
+#   crates/alz/Cargo.toml stands for "a release PR": the tag must equal alz's version
+#   (check-tag.sh), so every release commit changes that line, while a dependency bump changes
+#   only the root Cargo.toml and Cargo.lock and does not build four binaries. A manual run covers
+#   anything else, such as a toolchain bump in mise.toml. This workflow is NOT a required check, and
+#   the path filter is safe for that reason: a skipped run leaves no required check "Pending", so
+#   it cannot block another pull request. (rust.yml has no path filter because its jobs are
+#   required checks.)
+# - workflow_dispatch without a tag: the same as the pull request run, for a branch chosen by hand.
+#   It never reaches the release job, not even when it is started on an existing `v*` tag: only a
+#   push of a tag does.
+# - workflow_dispatch with the input `tag`: publishes that existing tag to crates.io and does
+#   nothing else (no build, no GitHub release), for a tag that never reached crates.io. The
+#   workflow and its scripts are those of the commit the run starts on; the code published is the
+#   tag's. See CONTRIBUTING.md, Releases.
+#
+# crates.io: the crates job runs for a push of a final tag (a pre-release tag such as v0.5.0-rc.1
+# is never published there) once the release job has succeeded, and for the manual run with a tag.
+# It sends each workspace crate whose exact version is not on crates.io yet, so a library that did
+# not change keeps its version and is skipped. It waits for its own approval in the `release`
+# environment. The `release` environment needs a deployment policy for the branch the manual run
+# starts on (an existing tag has no crates job in its own copy of this file).
 #
 # Where the gates really are: the checks in `validate` (tag format and version, default branch,
 # environment reviewer) run from the release.yml of the tagged commit itself, so a person who can
@@ -42,11 +60,14 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/release/**
-      - Cargo.toml
-      - Cargo.lock
-      - mise.toml
-      - mise.lock
+      - crates/alz/Cargo.toml
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag v<semver> to publish to crates.io (empty: a build and dry run of this branch)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -57,7 +78,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.tag }}
   # Supersede earlier runs of a pull request; never cancel a release in progress.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -85,6 +106,8 @@ jobs:
   # `${{ }}` expression inside a script.
   validate:
     name: validate the tag
+    # Not for the manual publish of an existing tag: its crates job validates the tag itself.
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -154,6 +177,7 @@ jobs:
   build:
     name: build ${{ matrix.target }}
     needs: validate
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -393,3 +417,144 @@ jobs:
           fi
           gh release create "$TAG" --repo "$REPOSITORY" "${flags[@]}" dist/*.tar.gz dist/*.tar.gz.sha256 dist/SHA256SUMS
           gh release edit "$TAG" --repo "$REPOSITORY" --draft=false
+
+  # The crates, packaged and built as they would be published, with no token and no environment:
+  # for a pull request and a manual run without a tag, so a change that would break the publish
+  # shows before a tag exists. The crates.io API is asked what the real run would skip.
+  crates-check:
+    name: check that the crates package
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.tag == '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain through mise
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.PINNED_MISE_VERSION }}
+          sha256: ${{ env.PINNED_MISE_SHA256_LINUX_X64 }}
+          install_args: rust
+          cache: false
+          persist_github_token: "false"
+
+      - name: Package every crate that goes to crates.io
+        run: |
+          version=$(scripts/release/crate-version.sh)
+          echo "What a release of $version would publish:"
+          mise exec -- scripts/release/crates-to-publish.sh . "$version" > /dev/null
+          crates=$(mise exec -- scripts/release/crates-to-publish.sh --all . "$version" | tr '\n' ' ')
+          read -ra names <<< "$crates"
+          mise exec -- scripts/release/publish-crates.sh --dry-run . "${names[@]}"
+
+  # Publishes the crates to crates.io through trusted publishing: crates.io has no token of ours.
+  # rust-lang/crates-io-auth-action trades this job's OIDC token (id-token: write) for a token that
+  # expires after 30 minutes and is revoked when the job ends. crates.io accepts the exchange only
+  # for this repository, this workflow file and the `release` environment, which the owner sets for
+  # each crate (CONTRIBUTING.md, Releases). Only this job has id-token: write for crates.io; it
+  # runs for a push of a final tag after the GitHub release, and for a manual run with a tag.
+  # `!cancelled()` lets it run when `validate` and `build` were skipped (the manual run); the
+  # conditions then say what is allowed.
+  crates:
+    name: publish the crates to crates.io
+    needs: [validate, release]
+    if: >-
+      ${{ !cancelled() && (
+      (github.event_name == 'push' && github.ref_type == 'tag' && needs.release.result == 'success'
+      && !contains(needs.validate.outputs.version, '-'))
+      || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # the OIDC token that crates.io trusts
+    env:
+      REPOSITORY: ${{ github.repository }}
+      # A pushed tag, or the tag given to the manual run. Untrusted: only `env:` carries it.
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      # The workflow's own commit: the scripts below come from here, so they exist for an old tag too.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tag must be v<semver> and a final release, name a commit on the default branch, and,
+      # for a pushed tag, be the commit this run was started for.
+      - name: Check the tag and find its commit
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_COMMIT: ${{ github.sha }}
+        run: |
+          version=$(scripts/release/check-tag.sh "$TAG" --format-only)
+          case "$version" in
+            *-*)
+              echo "::error::$version is a pre-release: pre-releases are not published to crates.io"
+              exit 1
+              ;;
+          esac
+          commit=$(scripts/release/resolve-tag-commit.sh "$REPOSITORY" "$TAG" "$DEFAULT_BRANCH")
+          if [ "$EVENT_NAME" = push ] && [ "$commit" != "$RUN_COMMIT" ]; then
+            echo "::error::the tag names $commit now, not the commit of this run"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Publishing $version from $commit"
+
+      # A job that names a missing environment creates it without protection (see `validate`), and
+      # the manual run has no `validate`: stop before any token is requested.
+      - name: Check that the release environment requires a reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/check-environment.sh "$REPOSITORY" release
+
+      # The code to publish: the tagged commit, in its own folder.
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.commit }}
+          path: source
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain through mise
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.PINNED_MISE_VERSION }}
+          sha256: ${{ env.PINNED_MISE_SHA256_LINUX_X64 }}
+          install_args: rust
+          cache: false
+          persist_github_token: "false"
+
+      # Without a token: ask crates.io which exact versions exist and keep the others.
+      - name: Choose the crates whose version is not on crates.io
+        id: plan
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          crates=$(mise exec -- scripts/release/crates-to-publish.sh source "$VERSION" | tr '\n' ' ')
+          echo "crates=${crates% }" >> "$GITHUB_OUTPUT"
+          echo "To publish: ${crates:-nothing}"
+
+      - name: Get a short-lived crates.io token
+        if: steps.plan.outputs.crates != ''
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # cargo publish --locked sends the crates in dependency order and waits for the index after
+      # each one. The token reaches this step only, through the environment.
+      - name: Publish the crates
+        if: steps.plan.outputs.crates != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CRATES: ${{ steps.plan.outputs.crates }}
+        run: |
+          read -ra names <<< "$CRATES"
+          mise exec -- scripts/release/publish-crates.sh source "${names[@]}"
