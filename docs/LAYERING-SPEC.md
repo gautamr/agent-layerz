@@ -1,6 +1,6 @@
 # LAYERING-SPEC.md — Layered agent configuration for any client and project
 
-**Status:** Draft v1 · 2026-11-30 (§7.12 commit identity added; needs agent-layerz 0.2.0.
+**Status:** Draft v1 · 2026-11-30 (§4.6 local output and §7.14 project memory and handoff are planned: TASK-153, decision-47; both change generated output and the layer format, so they need a minor version. §7.12 commit identity added; needs agent-layerz 0.2.0.
 Its `each-person` form, for repositories that several people commit in, is built by
 TASK-151.3 (decision-44) and needs agent-layerz 0.3.0; it changes the layer format and the
 generated `AGENTS.md`, and the CHANGELOG records it.
@@ -510,6 +510,48 @@ compared after the case folding of §4.3 ("Paths that differ only in case": the 
 ASCII lower case), so `Backlog/x.md` is protected like `backlog/x.md`. A file that a layer ships at a protected path is left out of the
 build, with the warning `protected` naming the path; it is not in the lock's `files`, and the
 build never writes, updates or deletes it.
+
+### 4.6 Local output (planned)
+
+*Planned: TASK-153, decision-47. Nothing here is built. TASK-153.2 builds it.*
+
+Everything in §4.3 is committed output: the same bytes on every machine, in CI and for every teammate,
+recorded in `layer.lock`. Some agent configuration must never be committed, because it belongs to one
+person on one machine: a personal note file, an entry that keeps such a file out of `git status`. Local
+output is that second category. It is off by default, so a repository whose owner never turns it on, CI,
+and every teammate who does not run alz see exactly what they see today.
+
+**What is local.** A file of local output is written by `alz build` only on a machine whose user config
+turns local output on for the repository (`${XDG_CONFIG_HOME:-~/.config}/agent-layerz/accounts.yaml`,
+a `local` entry under the folder, §7.13 "User config"; the key name is settled by the building task).
+An adapter marks a file of its output as local; the core never writes a local file in a build that
+has local output off, and never lists one in `layer.lock`. Local output is rendered from the same stack
+and the user config, so the same inputs give the same bytes (§2 goal 6). A local path must lie in the
+adapter's local territory, which its descriptor states (§8.0); for Claude that is `CLAUDE.local.md`
+only. `.claude/settings.local.json` stays protected (§4.5) and is never local output, because Claude
+writes approved permission rules into it, so alz could never own it whole.
+
+**Where alz records it.** Ownership of local files is recorded per clone in
+`.git/agent-layerz/local.lock`, with the shape of `layer.lock`'s `files`, and never in `layer.lock`.
+A file is alz's own local file only when it carries the generated mark, or the local lock lists it with
+its current hash (the rule of §4.3 "Which files are alz's own", with the local lock in place of the
+previous `layer.lock`). Every rule of §4.3 applies: a path alz does not own is a collision, nothing is
+written through a link, and a build that reports an error writes nothing. Local files are kept out of
+git by a managed block in `.git/info/exclude`, written like the `.gitignore` block of §4.3 (its own
+begin and end lines, one `/<path>` per local file in name order, text outside the block kept byte for
+byte). Writes below `.git/` follow §9.4 "Writing": only when the repository root is the top level of
+its work tree and `.git` is a real directory, with `.git` and each file checked without following a link
+right before and after each write. In a linked worktree or a submodule, local output is skipped with a
+note, because its `.git` is a file.
+
+**Checking local output.** `alz check` ignores local output, so it passes in CI and on a teammate's
+clone. `alz check --local` (planned) also compares the local files and the exclude block with what the
+build would write. `alz ls` lists local files under their own heading. Turning local output off and
+building again deletes the local files alz owns and removes its exclude block.
+
+Local output is a new user-facing surface (generated files, a user config key, a file in `.git`), so
+it ships with a minor version and a CHANGELOG entry.
+
 
 ---
 
@@ -2741,6 +2783,77 @@ lists the field from that release on. The new build error for layers that set th
 variables (§7.9) can fail a build that passes today, so it needs a release note too. The
 user config, the allow state and the commands in §10 are new user-facing surface;
 generated output does not change, and the cache index lives in the cache.
+
+### 7.14 Project memory and handoff (planned)
+
+*Planned: TASK-153, decision-47. The tool facts are in `docs/target-facts.md` §19. Nothing
+here is built. TASK-153.3 builds the store and its wiring, TASK-153.4 the handoff, TASK-153.6 the
+Codex wiring and TASK-153.7 the provider contract and its verbs.*
+
+Agent tools keep their own memory per account: Claude's auto memory defaults to a folder inside the
+account folder (target-facts §19.1), and Codex keeps its memories in `CODEX_HOME` (§19.3). Switching
+accounts or tools therefore loses what the agent learned and where the last session stopped. This
+section makes memory and the handoff per project: the same on every account and every tool of one
+machine, and kept apart per client.
+
+```yaml
+memory:                        # repo stack manifest (§5.2); absent: alz wires no memory
+  id: billing-api              # the project's memory id
+```
+
+**The store.** Each project gets one folder on each machine, the project store:
+`~/.local/share/agent-layerz/memory/<client>/<id>/`, where `<client>` is the name of the stack's
+`kind: client` layer that may declare an account (§7.13 "Who may declare it"), or `_` when the stack
+has none, and `<id>` is `memory.id`. `<id>` follows the account name rule (§7.13 "Account names"), so
+no path or secret can enter it. The store lies outside every repository, so nothing in it is
+committed, and outside every account folder, so every account reaches the same one. Two clients never
+share a store, because `<client>` is part of its path and alz never routes a note across that segment
+(TASK-45). The store holds the tool's memory index and notes, `handoff/` (below) and, later,
+`inbox/` for notes waiting for review. alz never reads the store during a build; the build only names it.
+
+**Wiring each target.** With `memory` set:
+- Claude: `.claude/settings.json` gets `autoMemoryDirectory` with the store's path written from `~/`,
+  so it is the same text on every machine and needs no local output (target-facts §19.1: honoured from
+  the committed project file, `~/` expanded). `autoMemoryDirectory` becomes a generated key: a layer
+  that sets it in `settings.yaml` gets the error of §7.9 for generated keys. A layer that sets the floor
+  field `blockReadsOutsideWorkingDirectories` (§7.6) together with `memory` gets a build warning,
+  because Claude then neither loads nor saves memory in a folder that repository settings choose
+  (§19.1); the person then sets `autoMemoryDirectory` in their own user settings instead.
+- Codex (with the Codex adapter, TASK-126): a `SessionStart` hook prints the store's index and the
+  latest handoff, because Codex's own memories cannot be moved (§19.3); `writable_roots` gets the store.
+- Every target: `AGENTS.md` gets one line that names the store and its `handoff/latest.md`, so an agent
+  whose hooks do not run still finds them.
+
+**Handoff.** A handoff record is a Markdown file with a fixed shape: frontmatter with `session`,
+`tool`, `event` (`stop`, `pre-compact`, `post-compact`, `session-end` or `explicit`) and `written`
+(UTC), then four parts with fixed headings: `Done`, `Files touched`, `Open items`, `Next step`
+(TASK-49). It never names an account. Records live in the store's `handoff/` folder, one per session
+(`<session>.md`, so parallel sessions never overwrite each other), and `latest.md` is a copy of the
+newest. They are written three ways:
+- automatically, by command hooks alz generates with `memory` set: on `Stop` (each turn; the record is
+  rewritten, so a session that ends without `SessionEnd` still leaves one), `PreCompact`, `PostCompact`
+  (which saves the compaction's own summary, the one model summary that costs no extra call) and
+  `SessionEnd`. These hooks read only their input and the transcript that the input names for the
+  current session, never another session's transcript and never a file in an account folder;
+- explicitly, by the `/handoff` command, which writes the richer record with `event: explicit`;
+- never by a prompt or agent hook, which can only return a decision (§19.2).
+
+A `SessionStart` hook prints `latest.md`, up to the target's context limit, so the next session on any
+account or tool starts from it. Memory hooks are never `locked` and never `on_fail: deny`: a hook that
+cannot run (on Windows without Git Bash, §7.5 and TASK-151.6) loses only its capture, never the
+session. Hook scripts need no alz binary, because teammates never run alz.
+
+**Secrets.** Every path by which store content leaves the machine's store is scanned with the secret
+scan of §9.2 first, and a finding stops it: committed agent memory (`alz check`, TASK-47), promotion of
+a lesson into a layer (TASK-46), and, when they come, migration, digest and sync. The store itself is
+created with mode `0700`.
+
+**Extension points.** Later features plug in without changing the above: a memory provider (an
+external store that supplies the store path and the restore command, behind a versioned contract like
+§8.0's), migration of existing memory into `inbox/` with a backup first, a digest of transcripts into
+candidate notes, curate and forget with a backup, and per-worktree resources for parallel agents. Each
+of them that reads an account folder needs its own owner decision, because §9.1 forbids it today.
+
 
 ---
 

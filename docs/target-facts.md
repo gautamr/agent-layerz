@@ -1,8 +1,8 @@
 # target-facts.md — verified facts about Claude Code and Codex
 
-**Date:** 2026-11-19; §10–§11 added 2026-11-21; §12 added 2026-11-22 (item 15 policy-pattern row added the same day, TASK-50.2); §13 added 2026-11-23 (security-relevant settings keys, TASK-76); §14 added 2026-11-24 (typed Claude settings keys and subagent frontmatter, TASK-79); §15 added 2026-11-24 (cloud provider switches for the live probe, TASK-55.6.15); three §11 rows added 2026-11-24 (writing `.git/config`, TASK-55.7); §5, §7 and §7b tables added 2026-11-25 (the skill fields, `.mcp.json` server keys and `permissions` keys the Claude adapter writes, TASK-97); §17 added 2026-11-27 (the Claude facts behind the autonomy mapping of doc-7 §12, TASK-114); §18 added 2026-11-30 (git line-end conversion, TASK-151.2, git 2.50.1)
+**Date:** 2026-11-19; §10–§11 added 2026-11-21; §12 added 2026-11-22 (item 15 policy-pattern row added the same day, TASK-50.2); §13 added 2026-11-23 (security-relevant settings keys, TASK-76); §14 added 2026-11-24 (typed Claude settings keys and subagent frontmatter, TASK-79); §15 added 2026-11-24 (cloud provider switches for the live probe, TASK-55.6.15); three §11 rows added 2026-11-24 (writing `.git/config`, TASK-55.7); §5, §7 and §7b tables added 2026-11-25 (the skill fields, `.mcp.json` server keys and `permissions` keys the Claude adapter writes, TASK-97); §17 added 2026-11-27 (the Claude facts behind the autonomy mapping of doc-7 §12, TASK-114); §18 added 2026-11-30 (git line-end conversion, TASK-151.2, git 2.50.1); §19 added 2026-11-30 (project memory and session hooks, TASK-153.1)
 **Spec checked:** `docs/LAYERING-SPEC.md` Draft v1, §12 only (items 8–9 added later the same day: §7c); §7.12/§9.4 commit identity (§10–§11 here); §7.13 account selection, §12 items 10–21 (§12 here)
-**Tools:** Claude Code **2.1.311** (`/opt/homebrew/bin/claude`), Codex CLI **0.169.0** (`/opt/homebrew/bin/codex`). §10–§11: Claude Code **2.1.323**, Codex CLI **0.169.0**, git **2.50.1** (Apple Git-155). §12: Claude Code **2.1.323**, Codex CLI **0.169.0** (source tag `rust-v0.169.0`), mise **2026.9.1**. The TASK-97 tables of §5, §7 and §7b: Claude Code **2.1.323**. §17: Claude Code **2.1.323**, checked 2026-11-27 on macOS (Darwin 27.2.0)
+**Tools:** Claude Code **2.1.311** (`/opt/homebrew/bin/claude`), Codex CLI **0.169.0** (`/opt/homebrew/bin/codex`). §10–§11: Claude Code **2.1.323**, Codex CLI **0.169.0**, git **2.50.1** (Apple Git-155). §12: Claude Code **2.1.323**, Codex CLI **0.169.0** (source tag `rust-v0.169.0`), mise **2026.9.1**. The TASK-97 tables of §5, §7 and §7b: Claude Code **2.1.323**. §17: Claude Code **2.1.323**, checked 2026-11-27 on macOS (Darwin 27.2.0). §19: Claude Code **2.1.326**, Codex CLI **0.172.0** (docs only)
 **Host:** macOS (Darwin 25.6.0), both installed through Homebrew casks; §17: macOS (Darwin 27.2.0)
 
 ## How to read this
@@ -960,3 +960,68 @@ Not an agent target, but the `.gitattributes` block and the `git2-` cache entrie
 | Quoted patterns | C-style quoted patterns work: `"/a b.md"`, `"/x\\*y.md"` (matches only the literal `x*y.md`), `\"`, octal escapes and raw UTF-8. Unquoted, `/s p.md -text` is the pattern `/s` and sets an attribute named `p.md`. A `#` after the attributes is not a comment: git refuses the whole line. A `.gitattributes` with CR LF lines parses. | SMOKE (`git check-attr`) |
 | Pinning config is not enough for a clone | `-c core.autocrlf=false` undoes a global `core.autocrlf=true`, but not `core.eol=crlf` (Windows' `native`) with an in-tree `text=auto`; `-c core.autocrlf=false -c core.eol=lf` still loses to a global `core.attributesFile` with `* text eol=crlf`. Writing from blobs (`cat-file`) avoids all of them. | SMOKE |
 | A `#!` script with CR LF | Run directly: `bad interpreter: /bin/sh^M` (exit 127); run by `bash`: `exit 0\r` fails (exit 255). How Git Bash on native Windows reads one is TASK-151.1's. | SMOKE (macOS); Windows UNVERIFIED |
+
+## 19. Project memory and session hooks (spec §4.6, §7.14, TASK-153.1) — checked 2026-11-30, Claude Code 2.1.326
+
+### 19.0 Sources and method
+
+- DOCS: `code.claude.com/docs/en/{memory,settings-reference,permissions,hooks}.md`, fetched 2026-11-30 with curl.
+  Codex: `learn.chatgpt.com/docs/{hooks,agent-configuration/agents-md,config-file/config-reference,config-file/config-advanced,customization/memories}`, fetched 2026-11-30; codex-cli 0.172.0 is installed but was not run.
+- SMOKE: `env -i HOME=<tmp>/home CLAUDE_CONFIG_DIR=<tmp>/home/.claude-smoke PATH=…`, stdin from `/dev/null`,
+  `claude -p "say hi" --output-format stream-json --verbose --max-turns 1` with no login. The `system`/`init`
+  event's `memory_paths.auto` shows the auto memory folder Claude chose. Command hooks for each session event
+  appended their stdin to files. Every fixture was a folder that is not a git repository (an isolated agent may
+  not run git outside its worktree), so the tracked versus untracked `settings.local.json` case is DOCS only.
+  Nothing was written under a real account folder.
+- A `-p` run counts as trusted for the hooks trust rule (permissions page), so the SMOKE rows show what a
+  trusted session does; an untrusted interactive session is DOCS.
+
+### 19.1 Claude auto memory location
+
+| Item | Spec assumes | Verified now | Status / how |
+|---|---|---|---|
+| Default folder | — | `$CLAUDE_CONFIG_DIR/projects/<key>/memory/`, `<key>` the project path with `/` and `.` as `-`. So the default is per account folder. Docs: keyed on the git repository, so worktrees and subfolders share it; `CLAUDE_CODE_PROJECT_DIR_NAME` renames `<key>`. | SMOKE (path), DOCS (git keying, variable) |
+| `autoMemoryDirectory` in user settings | — | Honoured: `memory_paths.auto` is the value. | SMOKE |
+| In a committed `.claude/settings.json` | TASK-44 assumed it is ignored | **Honoured.** Docs: read from every scope (user, project, local, policy, `--settings`); from project and local files under the same workspace trust rule as hooks. The TASK-44 premise is stale. | SMOKE + DOCS |
+| In `.claude/settings.local.json` | — | Honoured. | SMOKE (non-git folder, where Claude treats the file as repository-supplied) |
+| With `--settings` | — | Honoured. | SMOKE |
+| Precedence | — | local beats project beats user. | SMOKE (two scopes set at once) |
+| Value forms | — | `~/x` expands to `$HOME/x`. A relative value (`memdir`) is ignored without a message and the default folder applies. A folder that does not exist is still chosen. Docs: absolute or `~/` only. | SMOKE |
+| Windows `~/` | — | Not checked on Windows. | UNVERIFIED (add to the TASK-151.8 smoke steps) |
+| `autoMemoryEnabled: false` | — | No auto folder (`memory_paths` is null). `CLAUDE_CODE_DISABLE_AUTO_MEMORY` outranks the key. | SMOKE (key), DOCS (variable) |
+| With `permissions.blockReadsOutsideWorkingDirectories: true` | — | Docs: when a repository-supplied file (project settings, or a tracked or non-git `settings.local.json`) chooses the folder, Claude loads no auto memory from it and saves none, wherever it lies. The `init` event still reports the folder. `blockWritesOutsideWorkingDirectories` refuses writes there too. A folder from user settings is not affected. | SMOKE (path still reported), DOCS (no load or save; needs a model call) |
+| What loads | — | `MEMORY.md`: first 200 lines or 25 KB at session start; topic files on demand. Subagents do not get the main session's auto memory. | DOCS |
+| Subagent memory | — | `memory: project` → `.claude/agent-memory/<agent>/`; `local` → `.claude/agent-memory-local/<agent>/`; `user` → `~/.claude/agent-memory/<agent>/`; off when auto memory is off. | DOCS (§7c) |
+| `CLAUDE.local.md` | — | Loads at session start as `memory_type: Local`. Docs: exists only in the worktree where it was created. | SMOKE (`InstructionsLoaded`), DOCS |
+| `@~/…` import in a project `CLAUDE.md` | — | Not loaded in a `-p` run without an earlier approval. Docs: an interactive session asks once per project to approve external imports; declined imports stay off. | SMOKE (no `include` event), DOCS |
+| `.claude/settings.local.json` ownership | — | Docs: Claude treats a tracked file as repository-supplied; on Windows it is read from the working directory, not the repository root. Claude itself writes approved rules into it (permissions page, not re-read this session). | DOCS |
+
+### 19.2 Claude session hooks
+
+| Item | Spec assumes | Verified now | Status / how |
+|---|---|---|---|
+| Common input | — | `session_id`, `transcript_path`, `cwd`, `hook_event_name` on every event seen. | SMOKE |
+| `SessionStart` | — | Fires with `source: startup`. Plain stdout is captured (`hook_response` in stream-json) and, per docs, added to Claude's context; `additionalContext` over 10,000 characters goes to a file with a 2,000-character preview. Only `command` and `mcp_tool` handlers. Sources: `startup`, `resume`, `clear`, `compact`, `fork`. | SMOKE (fires, stdout captured), DOCS (context, limits) |
+| `UserPromptSubmit` | — | Fires with `prompt`, `prompt_id`, `permission_mode`. | SMOKE |
+| `StopFailure` | — | Fires on an API error, with `error` (`authentication_failed`) and `last_assistant_message`. | SMOKE |
+| `SessionEnd` | — | Fires at the end of a `-p` run with `reason: other`, `prompt_id`; the transcript file exists then, inside the account folder. Docs: reasons `clear`, `resume`, `logout`, `prompt_input_exit`, `other`; default budget 1.5 s, raised by a per-hook `timeout` up to 60 s; no decision control. | SMOKE (fires, transcript exists), DOCS (reasons, budget) |
+| `SessionEnd` on a crash or a killed terminal | — | Not documented. | UNVERIFIED |
+| `Stop` | — | Docs: after each main-agent response, not after a user interrupt; input has `last_assistant_message`, `stop_hook_active`, `background_tasks`, `session_crons`. | DOCS (needs a model turn) |
+| `PreCompact` | — | Docs: matcher `manual` or `auto`; input `trigger`, `custom_instructions`; exit 2 blocks; stdout of a hook that exits 0 becomes instructions for the compaction summary (under 10,000 characters). | DOCS |
+| `PostCompact` | — | Docs: input `compact_summary`, the summary the compaction wrote; no decision control. | DOCS |
+| `transcript_path` content | — | Docs: written asynchronously and may lag the current turn; use `last_assistant_message` on `Stop`. | DOCS |
+| `prompt` and `agent` hooks | can summarise? | **No.** They return only `{ok, reason}` (a decision), and run only on tool, prompt, task and stop events, not on `SessionStart`, `SessionEnd`, `PreCompact` or `PostCompact`. Agent hooks are experimental. A hook can write a handoff without a model call; the only free model summary is `PostCompact`'s `compact_summary`. | DOCS |
+| Windows shell | — | Shell form runs in Git Bash, or in PowerShell when Git Bash is not installed; `shell: "powershell"` chooses it; exec form (`args`) spawns an `.exe` directly. TASK-151.1 records the rest. | DOCS |
+
+### 19.3 Codex (docs only; no Codex adapter yet)
+
+| Item | Verified now | Status |
+|---|---|---|
+| Native memories | Off by default (`features.memories`); stored under `CODEX_HOME` (`memories/` or `memories_v2/`); generated state; no key moves them. Per account. | DOCS |
+| Instruction files | One file per directory: `AGENTS.override.md`, else `AGENTS.md`, else a fallback name; global file in `CODEX_HOME`. A second local file cannot add to the generated `AGENTS.md`; an override replaces it. | DOCS |
+| `SessionStart` | Sources `startup`, `resume`, `clear`, `compact`, `fork`. Plain stdout or `additionalContext` becomes developer context; about 2,500 tokens per hook unless `additionalContextLimit` raises it. | DOCS |
+| `SessionEnd` | `reason` always `other`; 1 s default, at most 3 s; runs on a normal close, archive or 30 minutes idle; synchronous. | DOCS |
+| Other events | `PreCompact`, `PostCompact`, `Stop`, `UserPromptSubmit`; `transcript_path` is given but its format is not a stable interface. | DOCS |
+| Handlers | `command` and `mcp_tool`; `prompt` and `agent` are parsed and skipped. `commandWindows` (TOML `command_windows`) overrides the command on Windows. | DOCS |
+| Trust | Project `.codex/` config and hooks load only in a trusted project; each non-managed hook runs only after it is trusted by hash in `/hooks`. | DOCS |
+| Writes outside the workspace | Need `sandbox_workspace_write.writable_roots`. | DOCS |
