@@ -480,7 +480,7 @@ to write one.
 | Accounts | Starting a tool with the account a repository's layers name | 🔜 |
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
 | Install | Release binaries, mise, crates.io and from source | ✅ |
-| Install | Homebrew tap | ✅ |
+| Install | Homebrew tap | 🔜 |
 | Install | Native Windows (meanwhile, the Linux binary in WSL2) | 🔜 |
 
 ### Limits today
@@ -515,6 +515,8 @@ mise use -g github:gautamr/agent-layerz
 ```
 
 ### Homebrew
+
+🔜 The tap already carries a formula; it is marked ready once a release has been installed from it:
 
 ```sh
 brew install gautamr/tap/alz
