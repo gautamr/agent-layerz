@@ -4,6 +4,7 @@ title: Specify the onboarding workflow
 status: To Do
 assignee: []
 created_date: '2026-11-22T14:00:00Z'
+updated_date: '2026-11-30T09:52:00Z'
 labels:
   - area:spec
   - area:process
@@ -32,3 +33,16 @@ Spec before code, in LAYERING-SPEC (planned, with task IDs), plus a decision wit
 - [ ] #2 A decision records the starter's home and the override semantics, with its body filled
 - [ ] #3 Every new file alz reads or writes is listed in §9.1 with its safety rules
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @architect
+created: 2026-11-30T09:52:00Z
+
+---
+
+Discovered while planning TASK-151.3 (@architect): TASK-57.2 stacks the personal layer on a starter (starter -> personal -> client -> repo). Spec §7.12 lets only the first stack entry or one private kind-client layer declare a named commit_identity, so a personal layer in second place would be refused with a build error. The onboarding spec has to resolve this: let the first layer that declares be the starter's successor, keep the personal layer first, or move the identity elsewhere. See decision-44 (proposed) for the each-person form.
+
+---
+<!-- COMMENTS:END -->
