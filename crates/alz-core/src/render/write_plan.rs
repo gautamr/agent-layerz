@@ -13,7 +13,7 @@ pub use plan::{
     lock_path, plan_writes,
 };
 
-pub(crate) use plan::owns;
+pub(crate) use plan::{covered, is_reserved, owns, refusal, synced_text};
 
 #[cfg(test)]
 mod tests;

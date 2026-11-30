@@ -4,7 +4,7 @@
 //! The pipeline makes no write. `alz-io` reads the repository and resolves the stack, `alz-core`
 //! decides, and the commands that use this module print and, for `build`, apply the plan.
 
-use alz_core::lint::{self, LockFile};
+use alz_core::lint::{self, LockFile, StackFiles};
 use alz_core::lock::Lock;
 use alz_core::merge::{Merged, Placements, merge};
 use alz_core::path::AbsolutePath;
@@ -60,12 +60,17 @@ impl Pipeline {
     }
 }
 
-/// Opens the repository in the working directory for reading and writing.
-pub fn open_repository(surroundings: Surroundings<'_>) -> Result<RepoRoot, Diagnostic> {
-    let directory: &AbsolutePath = surroundings
+/// The working directory the command captured when it started.
+pub fn working_directory(surroundings: Surroundings<'_>) -> Result<&AbsolutePath, Diagnostic> {
+    surroundings
         .directory
         .path()
-        .ok_or_else(|| failure("cannot find the working directory"))?;
+        .ok_or_else(|| failure("cannot find the working directory"))
+}
+
+/// Opens the repository in the working directory for reading and writing.
+pub fn open_repository(surroundings: Surroundings<'_>) -> Result<RepoRoot, Diagnostic> {
+    let directory = working_directory(surroundings)?;
     RepoRoot::at(surroundings.env, directory).map_err(|error| match error {
         WalkError::Refused(_) => failure(
             "the working directory touches an account folder or the home folder; alz never writes there",
@@ -80,34 +85,59 @@ fn failure(message: &'static str) -> Diagnostic {
     Diagnostic::error(Code::Write, None, Message::new(message))
 }
 
-/// Reads, resolves, merges and renders (§6).
-pub fn compute(surroundings: Surroundings<'_>, repository: &RepoRoot) -> Pipeline {
+/// What the first step of a build read: `layer.yaml`, its bytes, and the lock when there is one.
+#[derive(Debug)]
+pub struct StackInputs {
+    /// The bytes of `layer.yaml`.
+    pub manifest_text: Vec<u8>,
+    /// The manifest and the lock, both valid.
+    pub files: StackFiles,
+    /// The bytes the lock was parsed from, when there is a lock.
+    pub lock_bytes: Option<Vec<u8>>,
+}
+
+/// Reads and validates `layer.yaml` and `layer.lock` of the working directory (§6 step 1), the
+/// part every command that reads a repository's stack starts with.
+///
+/// # Errors
+///
+/// Every problem of the two files, or `no layer.yaml here`.
+pub fn read_inputs(surroundings: Surroundings<'_>) -> Result<StackInputs, Diagnostics> {
     let directory = Path::new(WORKING_DIRECTORY);
     let manifest_file = Where::repository_file(Stripped::from_untrusted("layer.yaml"));
     let manifest_text = match read_in(directory, "layer.yaml") {
         Ok(bytes) => bytes,
-        Err(ReadError::Missing) => return Pipeline::failed(no_manifest(surroundings)),
+        Err(ReadError::Missing) => return Err(no_manifest(surroundings)),
         Err(error) => {
-            return Pipeline::failed(Diagnostics::new().with(
+            return Err(Diagnostics::new().with(
                 error.into_layer_yaml_diagnostic(&Stripped::from_untrusted(WORKING_DIRECTORY)),
             ));
         }
     };
-    let document = match lint::parse_document(&manifest_text) {
-        Ok(document) => document,
-        Err(error) => {
-            return Pipeline::failed(Diagnostics::new().with(error.into_diagnostic(manifest_file)));
-        }
-    };
+    let document = lint::parse_document(&manifest_text)
+        .map_err(|error| Diagnostics::new().with(error.into_diagnostic(manifest_file)))?;
     let lock_bytes = read_lock(directory);
     let lock = match &lock_bytes {
         Ok(None) => LockFile::Absent,
         Ok(Some(bytes)) => LockFile::Bytes(bytes),
         Err(unreadable) => LockFile::Unreadable(unreadable.clone()),
     };
-    match lint::read_stack(&document, lock) {
+    lint::read_stack(&document, lock).map(|files| StackInputs {
+        manifest_text,
+        files,
+        lock_bytes: lock_bytes.ok().flatten(),
+    })
+}
+
+/// Reads, resolves, merges and renders (§6).
+pub fn compute(surroundings: Surroundings<'_>, repository: &RepoRoot) -> Pipeline {
+    match read_inputs(surroundings) {
         Err(diagnostics) => Pipeline::failed(diagnostics),
-        Ok(files) => {
+        Ok(StackInputs {
+            manifest_text,
+            files,
+            ..
+        }) => {
             let manifest = files.manifest.clone();
             Pipeline {
                 manifest: Some(manifest),
