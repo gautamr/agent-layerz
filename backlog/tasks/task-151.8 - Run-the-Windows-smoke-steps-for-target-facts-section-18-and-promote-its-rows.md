@@ -4,6 +4,7 @@ title: Run the Windows smoke steps for target-facts section 18 and promote its r
 status: To Do
 assignee: []
 created_date: '2026-11-30T09:50:00Z'
+updated_date: '2026-11-30T12:15:00Z'
 labels:
   - area:windows
   - owner:human
@@ -25,4 +26,5 @@ TASK-151.1 recorded how Claude Code on native Windows runs hooks at DOCS and SOU
 - [ ] #1 Each row W1 to W11 of docs/target-facts.md section 18 is SMOKE, or says why it stays DOCS or SOURCE
 - [ ] #2 Section 18 names the Claude Code, Windows and Git for Windows versions the smoke runs used
 - [ ] #3 A result that contradicts a row updates the row and the affected follow-up tasks of TASK-151
+- [ ] #4 The run records whether ~/ in autoMemoryDirectory expands to the user's home folder on native Windows (target-facts §19.1, decision-47)
 <!-- AC:END -->
