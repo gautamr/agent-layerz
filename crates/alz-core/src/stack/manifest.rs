@@ -7,13 +7,14 @@ use crate::schema::{
 };
 use crate::stack::budgets::Budgets;
 use crate::stack::entry::DeclaredStack;
+use crate::stack::memory::MemorySetting;
 use crate::stack::workspace::Workspace;
 use crate::yaml::Node;
 use crate::yaml::fields::{KeyPath, Section};
 use alz_adapter::TargetId;
 
 /// The fields a stack manifest knows.
-const FIELDS: [&str; 7] = [
+const FIELDS: [&str; 8] = [
     "stack",
     "targets",
     "mcp",
@@ -21,6 +22,7 @@ const FIELDS: [&str; 7] = [
     "protected_paths",
     "budgets",
     "options",
+    "memory",
 ];
 
 macro_rules! free_text {
@@ -134,6 +136,14 @@ fn targets(section: &Section<'_>) -> Checked<OrderedSet<TargetId>> {
     })
 }
 
+/// The `memory` section, `None` when the manifest has none.
+fn memory(section: &Section<'_>) -> Checked<Option<MemorySetting>> {
+    section
+        .node("memory")
+        .map(|node| MemorySetting::from_node(node, section.field_path("memory")))
+        .transpose()
+}
+
 fn protected_paths(section: &Section<'_>) -> Checked<Vec<ProtectedPattern>> {
     text_list::<ProtectedPattern>(section, "protected_paths")
 }
@@ -148,6 +158,7 @@ pub struct Manifest {
     mcp_enable: Vec<McpServerId>,
     budgets: Budgets,
     options: Options,
+    memory: Option<MemorySetting>,
 }
 
 impl Manifest {
@@ -159,15 +170,17 @@ impl Manifest {
     /// an unknown field (as a quoted key), a missing, empty or malformed `stack`, a `ref` that is
     /// not a git ref (and not text, so `ref: 1.10` is refused), a source that is refused (a
     /// `git:` URL with credentials among them), a target that is not `claude` or `codex`, a
-    /// workspace path that is empty or not relative, a budget that is not a whole number, an
+    /// workspace path that is empty or not relative, a budget that is not a whole number, a
+    /// `memory.id` that is missing or not an account name, an
     /// option that is not `true` or `false`. No error holds a value.
     pub fn from_yaml(root: &Node) -> Checked<Self> {
         let section = Section::new(root, KeyPath::root())
             .map_err(|error| SchemaErrors::from(SchemaError::NotAMapping(error.position())))?;
         zip3(
-            zip(
+            zip3(
                 unknown_fields(&section, &FIELDS),
                 DeclaredStack::from_section(&section),
+                memory(&section),
             ),
             zip3(
                 targets(&section),
@@ -187,7 +200,7 @@ impl Manifest {
         )
         .map(
             |(
-                ((), stack),
+                ((), stack, memory),
                 (targets, mcp_enable, protected_paths),
                 (workspace, budgets, options),
             )| Self {
@@ -198,6 +211,7 @@ impl Manifest {
                 mcp_enable,
                 budgets,
                 options,
+                memory,
             },
         )
     }
@@ -243,5 +257,11 @@ impl Manifest {
     #[must_use]
     pub const fn options(&self) -> &Options {
         &self.options
+    }
+
+    /// The `memory` section: present when the manifest opts in to a project memory store (§7.14).
+    #[must_use]
+    pub const fn memory(&self) -> Option<&MemorySetting> {
+        self.memory.as_ref()
     }
 }

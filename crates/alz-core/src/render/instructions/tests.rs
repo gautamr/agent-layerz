@@ -39,7 +39,7 @@ fn model(specs: &[Spec<'_>], inside: &[&str]) -> Merged {
 }
 
 fn agents(merged: &Merged) -> String {
-    AgentsMd::compose(merged)
+    AgentsMd::compose(merged, None)
         .expect("a header without a bad source")
         .into_text()
 }
@@ -440,7 +440,7 @@ fn a_version_that_would_end_the_header_comment_is_the_error_layer_naming_the_fil
         )],
         &[],
     );
-    let found = AgentsMd::compose(&merged).expect_err("the source cannot stand in a comment");
+    let found = AgentsMd::compose(&merged, None).expect_err("the source cannot stand in a comment");
     assert_eq!(
         found.to_string(),
         "error [layer] p:instructions/00-core.md: a source of the generated header holds a control or format character or '-->', which would end its comment; rename the file or change the version or ref\n"
@@ -472,7 +472,7 @@ fn counts(text: &str) -> (u64, u64) {
 
 #[test]
 fn a_text_at_each_budget_is_within_it_and_one_over_is_the_error_budget() {
-    let composed = AgentsMd::compose(&case_26()).expect("composes");
+    let composed = AgentsMd::compose(&case_26(), None).expect("composes");
     let (lines, bytes) = counts(composed.text());
     assert!(
         composed
@@ -507,7 +507,7 @@ fn a_text_at_each_budget_is_within_it_and_one_over_is_the_error_budget() {
 
 #[test]
 fn the_commits_section_counts_toward_both_budgets() {
-    let composed = AgentsMd::compose(&case_26()).expect("composes");
+    let composed = AgentsMd::compose(&case_26(), None).expect("composes");
     let without_section = composed
         .text()
         .split("\n\n## Commits")
@@ -531,7 +531,7 @@ fn the_commits_section_counts_toward_both_budgets() {
 
 #[test]
 fn the_default_is_32768_bytes_and_no_line_limit() {
-    let composed = AgentsMd::compose(&case_01()).expect("composes");
+    let composed = AgentsMd::compose(&case_01(), None).expect("composes");
     assert!(
         composed
             .budget_problems(&Budgets::default())
@@ -551,7 +551,7 @@ fn lines_are_the_line_feeds_and_bytes_the_utf8_length() {
         )],
         &[],
     );
-    let composed = AgentsMd::compose(&merged).expect("composes");
+    let composed = AgentsMd::compose(&merged, None).expect("composes");
     let (lines, bytes) = counts(composed.text());
     assert_eq!(lines, 5);
     assert_eq!(
@@ -615,4 +615,52 @@ proptest! {
         prop_assert!(agents(&first).ends_with('\n') && !agents(&first).ends_with("\n\n"));
         prop_assert!(claude(&first).contains("\n\n@AGENTS.md"));
     }
+}
+
+// ---- the Project memory section (§7.14 "Wiring each target") ----
+
+fn store_of(clients: &[&str]) -> crate::memory::MemoryStore {
+    let layers: Vec<crate::layer::LayerName> = clients
+        .iter()
+        .map(|name| crate::layer::LayerName::try_from(*name).expect("a layer name"))
+        .collect();
+    crate::memory::MemoryStore::decide(
+        crate::memory::MemoryId::try_from("billing-api").expect("a memory id"),
+        &layers,
+    )
+    .expect("at most one client")
+}
+
+#[test]
+fn with_a_store_agents_md_names_it_and_its_latest_handoff_in_one_line_before_the_commits_section() {
+    let store = store_of(&["acme"]);
+    let with = AgentsMd::compose(&case_26(), Some(&store))
+        .expect("composes")
+        .into_text();
+    let line = "Project memory is kept outside this repository, in `~/.local/share/agent-layerz/memory/acme/billing-api/`; the latest handoff is `~/.local/share/agent-layerz/memory/acme/billing-api/handoff/latest.md`.";
+    assert_eq!(with.matches(line).count(), 1, "{with}");
+    let section = format!("\n\n## Project memory\n\n{line}\n\n## Commits\n");
+    assert!(with.contains(&section), "{with}");
+}
+
+#[test]
+fn without_a_store_agents_md_is_what_it_was_byte_for_byte() {
+    let merged = case_26();
+    let without = AgentsMd::compose(&merged, None).expect("composes");
+    assert!(!without.text().contains("Project memory"));
+    let store = store_of(&[]);
+    let with = AgentsMd::compose(&merged, Some(&store))
+        .expect("composes")
+        .into_text();
+    assert!(
+        with.contains("memory/_/billing-api/handoff/latest.md"),
+        "{with}"
+    );
+    let start = with.find("## Project memory").expect("the section");
+    let end = with.find("## Commits").expect("the commits section");
+    let removed = [with.get(..start), with.get(end..)]
+        .into_iter()
+        .flatten()
+        .collect::<String>();
+    assert_eq!(removed, without.text());
 }

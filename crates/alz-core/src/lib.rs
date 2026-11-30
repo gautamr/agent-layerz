@@ -23,6 +23,7 @@ pub mod listing;
 pub mod live;
 pub mod lock;
 pub mod markdown;
+pub mod memory;
 pub mod merge;
 pub mod path;
 pub mod probe;

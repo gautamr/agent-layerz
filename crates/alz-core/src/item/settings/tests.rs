@@ -173,6 +173,8 @@ fn a_key_that_duplicates_a_first_class_item_is_refused_per_target_naming_the_fil
             "enableAllProjectMcpServers",
             "mcp.enable in the repo manifest",
         ),
+        // §7.14 "Wiring each target": `autoMemoryDirectory` is a generated key.
+        ("autoMemoryDirectory", "memory.id in the repo manifest"),
         (
             "disableAllHooks",
             "hooks.yaml `disabled` (locked hooks cannot be switched off)",

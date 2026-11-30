@@ -21,6 +21,7 @@ mod hooks;
 mod instructions;
 mod key_rules;
 mod mcp;
+mod memory;
 mod permissions;
 mod rules;
 mod settings;

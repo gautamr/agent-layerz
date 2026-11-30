@@ -100,7 +100,7 @@ fn every_key_of_the_tables_is_recorded_with_its_path_in_the_target_facts() {
 
 #[test]
 fn the_tables_have_the_recorded_number_of_rows() {
-    assert_eq!(paths("", claude_settings()).len(), 147);
+    assert_eq!(paths("", claude_settings()).len(), 146);
     assert_eq!(paths("", claude_agent_fields()).len(), 10);
 }
 

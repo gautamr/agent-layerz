@@ -107,6 +107,11 @@ const FIRST_CLASS: &[Row] = &[
         "disableAllHooks",
         Rule::FirstClass("hooks.yaml `disabled` (locked hooks cannot be switched off)"),
     ),
+    (
+        CLAUDE,
+        "autoMemoryDirectory",
+        Rule::FirstClass("memory.id in the repo manifest"),
+    ),
     (CODEX, "model", Rule::FirstClass("models.yaml")),
     (CODEX, "mcp_servers", Rule::FirstClass("mcp.yaml")),
     (CODEX, "hooks", HOOKS),

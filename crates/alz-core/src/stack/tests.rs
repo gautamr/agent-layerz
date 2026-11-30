@@ -504,3 +504,54 @@ fn a_required_field_that_is_null_is_reported_as_missing() {
         ["stack[0].source is required"]
     );
 }
+
+// ---- memory (spec 5.2, 7.14) ----
+
+#[test]
+fn a_manifest_without_memory_has_no_store_and_one_with_an_id_has_it() {
+    assert!(read(STACK).expect("valid").memory().is_none());
+    let manifest = with("memory:\n  id: billing-api").expect("valid");
+    assert_eq!(
+        manifest.memory().map(|memory| memory.id().as_str()),
+        Some("billing-api")
+    );
+    // A null `memory` counts as absent, like every optional section (§5.2).
+    assert!(with("memory:").expect("valid").memory().is_none());
+}
+
+#[test]
+fn a_memory_id_that_breaks_the_account_name_rule_is_refused_by_field_without_the_value() {
+    for id in [
+        "Billing",
+        "../x",
+        "a/b",
+        "~",
+        "-lead",
+        "AKIAIOSFODNN7EXAMPLE",
+    ] {
+        let errors = with(&format!("memory:\n  id: \"{id}\"")).expect_err("refused");
+        assert_eq!(
+            messages(&errors),
+            [
+                "memory.id must be an account name: lower-case letters, digits and '-', starting with a letter or digit, at most 64 characters"
+            ],
+            "{id}"
+        );
+        assert!(!printed(&errors).contains(id), "{}", printed(&errors));
+    }
+}
+
+#[test]
+fn memory_needs_its_id_takes_nothing_else_and_names_each_problem() {
+    let unknown = messages(&with("memory:\n  other: x").expect_err("refused"));
+    assert_eq!(unknown.len(), 2, "{unknown:?}");
+    assert!(unknown.contains(&"memory.id is required".to_owned()));
+    assert_eq!(
+        messages(&with("memory:\n  id: [x]").expect_err("refused")),
+        ["memory.id must be text"]
+    );
+    assert_eq!(
+        messages(&with("memory: yes").expect_err("refused")),
+        ["memory must be a mapping"]
+    );
+}

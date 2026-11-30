@@ -192,7 +192,7 @@ const SHARED_CODES: [Code; 3] = [Code::Models, Code::ToolScope, Code::HookOnFail
 
 /// The own codes of the adapters built into alz, which the tables list (§10.1): each is the id of
 /// its adapter, `-` and a word.
-const OWN_CODES: [Code; 1] = [Code::ClaudeAgent];
+const OWN_CODES: [Code; 2] = [Code::ClaudeAgent, Code::ClaudeMemory];
 
 /// The code of the tables for `code`, when it is one of the adapter's codes: a shared adapter code,
 /// or an own code that starts with the adapter's id and `-`. A code that the tables give to the

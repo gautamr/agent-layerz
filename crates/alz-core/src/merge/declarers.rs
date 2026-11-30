@@ -157,6 +157,15 @@ pub fn refusal_reasons(
     .collect()
 }
 
+/// Whether the layer is a client layer that may declare an account (§7.13 "Who may declare it"):
+/// a layer after the first, of `kind: client`, private or confidential, outside the repository. Such
+/// a layer names the client segment of the project memory store (§7.14 "The store").
+pub(super) fn may_declare_as_client(context: &LayerContext<'_>) -> bool {
+    let meta = context.layer().meta();
+    !context.is_first()
+        && refusal_reasons(false, meta.kind(), meta.visibility(), context.placement()).is_empty()
+}
+
 /// The layers that declare a field, as the fold meets them, most general first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DeclarerState<T>(Vec<Candidate<T>>);
