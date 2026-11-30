@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-11-19T17:14:00Z'
-updated_date: '2026-11-30T10:22:00Z'
+updated_date: '2026-11-30T12:43:00Z'
 labels:
   - area:spec
 milestone: m-9
@@ -24,7 +24,7 @@ Paths, symlinks and hook commands differ on Windows, and nothing is tested there
 <!-- AC:BEGIN -->
 - [ ] #1 Either CI runs the suite on Windows and it passes, or the README states Windows is unsupported and why
 - [x] #2 The decision is recorded with backlog decision create
-- [ ] #3 The decision names the Windows install channel (for example a Scoop bucket updated by the release workflow, winget, or Chocolatey) and why
+- [x] #3 The decision names the Windows install channel (for example a Scoop bucket updated by the release workflow, winget, or Chocolatey) and why
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -157,6 +157,8 @@ Recommendation: Scoop bucket first, the mise github backend second. winget is de
 - AC #2 evidence: `backlog decision create` printed "Created decision decision-46"; the file is in backlog/decisions/ as decision-46.
 - The x86_64-pc-windows-msvc rust-std is now installed in the pinned 1.100.0 toolchain (rustup target add, outside the repository). Remove it with `rustup target remove --toolchain 1.100.0-aarch64-apple-darwin x86_64-pc-windows-msvc` if unwanted.
 - Not committed, as the coordinator asked.
+
+2026-11-30: AC #3 is met by decision-46 (accepted, merged in #66): Scoop first, mise second, winget later, no Chocolatey. AC #1 (the README paragraph) is still open, for the docs-writer.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

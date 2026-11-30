@@ -3,11 +3,11 @@ id: TASK-151.3
 title: >-
   Let teammates commit under their own identity in a repository whose stack
   declares a commit identity
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-11-30T09:37:00Z'
-updated_date: '2026-11-30T10:38:00Z'
+updated_date: '2026-11-30T12:43:00Z'
 labels:
   - area:spec
   - area:identity
@@ -30,9 +30,9 @@ commit_identity was designed for one owner. The rendered Commits section of AGEN
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The spec says what AGENTS.md tells an agent about commit identity in a repository several people work in, and a test proves that a teammate's session is not told to refuse to commit
-- [ ] #2 In a repository whose stack declares each-person, alz init and alz build --adopt write no git identity into the clone, and a test proves it
-- [ ] #3 The decision is recorded with backlog decision create and linked from this task
+- [x] #1 The spec says what AGENTS.md tells an agent about commit identity in a repository several people work in, and a test proves that a teammate's session is not told to refuse to commit
+- [x] #2 In a repository whose stack declares each-person, alz init and alz build --adopt write no git identity into the clone, and a test proves it
+- [x] #3 The decision is recorded with backlog decision create and linked from this task
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -143,3 +143,9 @@ Owner accepted the proposed decision on 2026-11-30 ("yes to all"), including eve
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+commit_identity: each-person (decision-44): any layer may declare it, it wins over a named identity, AGENTS.md states a rule instead of naming a person, and init, build --adopt and check run no git command for the identity. Merged in #67, with 10 command tests in crates/alz/tests/identity_each_person.rs, proptests for the laws and fixture 40. Ships in 0.3.0. Follow-up: declare each-person in this repository's own .layer (owner agreed).
+<!-- SECTION:FINAL_SUMMARY:END -->
