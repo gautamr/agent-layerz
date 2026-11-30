@@ -1,11 +1,11 @@
 ---
 id: TASK-55.8.4
 title: Release the Rust alz as 0.2.0
-status: To Do
+status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-11-24T17:45:00Z'
-updated_date: '2026-11-28T17:17:00Z'
+updated_date: '2026-11-30T05:14:00Z'
 labels:
   - area:release
   - area:docs
@@ -44,4 +44,6 @@ Owner (2026-11-26): the adapter contract (TASK-104 to TASK-112) ships before 0.2
 README (TASK-131) already lists Homebrew, mise (github backend, mise use -g github:gautamr/agent-layerz) and from source, with Homebrew and mise marked 🔜 and the status table's Install row 🔜. At release: remove those markers, set the rows to ✅, and check that both commands install the release (release asset names must let mise's github backend pick one per OS and architecture). AC #4 should then also name mise.
 
 Owner (2026-11-28): the version is 0.2.0. Readiness audit the same day found release blockers, tracked privately (TASK-95, TASK-142) and as missing neutral command tests in TASK-67, 75, 81, 90; the release waits for them and for the owner's approval of the Security section.
+
+Release PR for 0.2.0 (2026-11-30): crates/alz at 0.2.0 and Cargo.lock; CHANGELOG [Unreleased] becomes [0.2.0] - 2026-11-30 with compare and tag links (re-date it if the tag is pushed on a later day); README: release binaries and mise rows ✅, Homebrew stays 🔜 until the tap workflow (TASK-55.8.3) has installed a release. Checks: mise run rust:check exit 0 (2433 passed, 0 failed); mise run alz:check passed (67 files); scripts/release/check-tag.sh v0.2.0 printed 0.2.0; scripts/release/release-notes.sh 0.2.0 prints the 0.2.0 section, mise without a version and the Homebrew line. Order: owner approves the v0.2.0-rc.1 run and it is verified, the tap PR is merged, this PR merges, then the tag v0.2.0.
 <!-- SECTION:NOTES:END -->

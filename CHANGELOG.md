@@ -6,6 +6,8 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 The first release of the Rust `alz`: one static binary for macOS and Linux, with no runtime,
 installed from GitHub releases. Every requirement of `docs/LAYERING-SPEC.md` is proven by Rust
 tests. Layer checks are stricter than in 0.1.0, so a layer that 0.1.0 accepted can now fail with
@@ -202,3 +204,6 @@ input is the content of the repository being built, as the spec's threat model s
     reason `.git/config is not a regular file`.
 
   The lock format does not change. These are part of the minor version bump at the cutover.
+
+[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.2.0
