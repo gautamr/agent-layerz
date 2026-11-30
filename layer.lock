@@ -26,7 +26,7 @@
     ".claude/rules/docs.md": "sha256:444e92ea2c4394addd7f1fe0e2e77ba0777953bc8581a9b4b2d391ddfd23de03",
     ".claude/rules/rust.md": "sha256:af1b42d3784c16001bd6da9dfdb01d0a733521c002d5a4c5ebfda3d416a65bfc",
     ".claude/rules/tests.md": "sha256:b5df48063527502ab4edecae10b1aef003cdf1eec2f7b65432d021d82e1ec208",
-    ".claude/settings.json": "sha256:9368d10347b1ac55edb0961480a5326be3e28118be86384bcba8c610214ed95d",
+    ".claude/settings.json": "sha256:993e884076f76b3634f1dd697deea7782aed4ed6218663508466a48a0cec69e9",
     ".claude/skills/board-conventions/SKILL.md": "sha256:06b4d0935b60285ac36154f33abdcc460b9aa650feca777269aa8e4e9d060aff",
     ".claude/skills/bug-triage/SKILL.md": "sha256:15e9d98d9a1d0715f7e34ef26a034173fd7a1a01d7a76d475403ecbfd061a6ed",
     ".claude/skills/bug/SKILL.md": "sha256:91508151f16cceeccc93df7ffaf4ecfbf08685b2b51a75f9c51feb45a5a46150",
