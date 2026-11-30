@@ -13,7 +13,7 @@ pub mod instructions;
 pub mod json;
 pub(crate) mod line_ends;
 pub mod lock_of;
-pub(crate) mod managed_block;
+pub mod managed_block;
 pub(crate) mod passthrough;
 pub mod protected;
 pub mod rendered;

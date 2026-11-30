@@ -1,5 +1,11 @@
-use super::{BLOCK_END, BLOCK_START, Generated, synced};
+use super::synced as try_synced;
+use super::{BLOCK_END, BLOCK_START, BrokenBlock, Generated};
 use crate::render::tree::{FileTree, GeneratedFile, OutputPath};
+
+/// [`try_synced`] of text whose markers are sound.
+fn synced(current: &str, tree: &FileTree, generated: Generated) -> String {
+    try_synced(current, tree, generated).expect("the markers make one block")
+}
 
 fn tree(paths: &[&str]) -> FileTree {
     FileTree::from_files(paths.iter().map(|path| {
@@ -71,10 +77,32 @@ fn committing_the_files_removes_the_block_and_nothing_else() {
 }
 
 #[test]
-fn a_block_without_its_end_line_is_not_a_block() {
-    let before = format!("{BLOCK_START}\n/old\n");
-    let text = synced(&before, &tree(&["a.md"]), Generated::Ignored);
-    assert_eq!(text, format!("{before}{BLOCK_START}\n/a.md\n{BLOCK_END}\n"));
+fn markers_that_do_not_make_one_block_are_refused_and_nothing_is_changed() {
+    let files = tree(&["a.md"]);
+    let orphan_start = format!("mine\n{BLOCK_START}\n/old\nmore of mine\n");
+    let orphan_end = format!("mine\n{BLOCK_END}\nmore of mine\n");
+    let two_starts = format!("{BLOCK_START}\n{BLOCK_START}\n/x\n{BLOCK_END}\n");
+    let two_blocks = format!("{BLOCK_START}\n{BLOCK_END}\nmine\n{BLOCK_START}\n{BLOCK_END}\n");
+    let end_first = format!("{BLOCK_END}\n{BLOCK_START}\n");
+    for text in [orphan_start, orphan_end, two_starts, two_blocks, end_first] {
+        for generated in [Generated::Ignored, Generated::Committed] {
+            assert_eq!(
+                try_synced(&text, &files, generated),
+                Err(BrokenBlock),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_comment_that_holds_the_marker_text_is_not_a_marker() {
+    let files = tree(&["a.md"]);
+    let text = format!("# see {BLOCK_START} and {BLOCK_END}\n{BLOCK_START} extra\n  {BLOCK_END}\n");
+    assert_eq!(
+        synced(&text, &files, Generated::Ignored),
+        format!("{text}{BLOCK_START}\n/a.md\n{BLOCK_END}\n")
+    );
 }
 
 #[test]

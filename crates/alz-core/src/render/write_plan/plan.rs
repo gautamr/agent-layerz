@@ -9,6 +9,7 @@ use crate::path::SafeRelPath;
 use crate::render::gitattributes;
 use crate::render::gitignore::{self, Generated};
 use crate::render::header::has_generated_mark;
+use crate::render::managed_block::BrokenBlock;
 use crate::render::protected::Protected;
 use crate::render::tree::{FileMode, FileTree, GeneratedFile, OutputPath, fold};
 use crate::render::write_plan::disk::{Disk, MAX_COMPARED_BYTES, Observed};
@@ -102,6 +103,9 @@ pub enum CollisionReason {
     DiffersOnlyInCase(SafeRelPath),
     /// It must be read as text and is not valid UTF-8.
     NotText,
+    /// Its marker lines of the agent-layerz block do not make one block: a start without an end,
+    /// an end without a start, a start before an end, or two blocks.
+    BrokenBlock,
     /// It is one of alz's own inputs, `layer.yaml` or a file under `.layer/`, which a build never
     /// writes whatever a layer ships or a lock lists.
     Input,
@@ -128,6 +132,9 @@ impl fmt::Display for CollisionReason {
                 Stripped::from_untrusted(other.as_str())
             ),
             Self::NotText => formatter.write_str("is not valid UTF-8 text"),
+            Self::BrokenBlock => formatter.write_str(
+                "holds an agent-layerz block whose start and end lines do not match (one is missing, repeated or out of order); fix or remove the block by hand, and alz changes nothing in this file",
+            ),
             Self::Input => formatter.write_str(
                 "is an input of agent-layerz (layer.yaml or a file under .layer/), which a build never writes",
             ),
@@ -533,7 +540,7 @@ fn gitattributes_of(
 fn synced_text(
     path: &SafeRelPath,
     disk: &Disk,
-    next: impl FnOnce(&str) -> String,
+    next: impl FnOnce(&str) -> Result<String, BrokenBlock>,
 ) -> (Option<Vec<u8>>, Option<Collision>) {
     let observed = disk.get(path);
     if let Some(refused) = refusal(path, observed) {
@@ -546,9 +553,13 @@ fn synced_text(
         },
         Observed::Absent | Observed::Link | Observed::NotRegular | Observed::TooLarge => "",
     };
-    let next = next(current);
-    let changed = next != current;
-    (changed.then(|| next.into_bytes()), None)
+    match next(current) {
+        Ok(next) => {
+            let changed = next != current;
+            (changed.then(|| next.into_bytes()), None)
+        }
+        Err(BrokenBlock) => (None, Some(collision(path, CollisionReason::BrokenBlock))),
+    }
 }
 
 fn output(path: &SafeRelPath) -> Option<OutputPath> {
