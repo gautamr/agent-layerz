@@ -6,10 +6,12 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
-The next release is 0.3.0, a minor bump: it adds a value and a field to the layer format and a
-section to the generated `AGENTS.md`, writes a new key into `.claude/settings.json` for a
-repository that opts in, writes a new block into `.gitattributes`, and adds a check that fails
-until the repository is built again.
+## [0.3.0] - 2026-11-30
+
+A minor release: it adds a value and a field to the layer format and a section to the
+generated `AGENTS.md`, writes a new key into `.claude/settings.json` for a repository that opts
+in, writes a new block into `.gitattributes`, and adds a check that fails until the repository
+is built again. The four library crates move to 0.2.0 with it.
 
 ### Added
 
@@ -262,5 +264,6 @@ input is the content of the repository being built, as the spec's threat model s
 
   The lock format does not change. These are part of the minor version bump at the cutover.
 
-[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.2.0

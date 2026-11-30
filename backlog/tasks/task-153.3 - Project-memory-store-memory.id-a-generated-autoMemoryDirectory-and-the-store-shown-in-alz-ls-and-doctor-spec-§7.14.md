@@ -3,11 +3,11 @@ id: TASK-153.3
 title: >-
   Project memory store: memory.id, a generated autoMemoryDirectory, and the
   store shown in alz ls and doctor (spec §7.14)
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2026-11-30T12:14:00Z'
-updated_date: '2026-11-30T13:30:00Z'
+updated_date: '2026-11-30T13:41:00Z'
 labels:
   - area:spec
   - area:memory
@@ -26,9 +26,9 @@ decision-47 (b), (d), (e) and (f). A new opt-in memory.id in the repository mani
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A repository with memory.id builds the key and the AGENTS.md line, and two account folders resolve to the same store, proved by a command test
-- [ ] #2 Without memory.id every golden tree is byte-identical
-- [ ] #3 The floor warning and the settings.yaml refusal have tests
+- [x] #1 A repository with memory.id builds the key and the AGENTS.md line, and two account folders resolve to the same store, proved by a command test
+- [x] #2 Without memory.id every golden tree is byte-identical
+- [x] #3 The floor warning and the settings.yaml refusal have tests
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -40,3 +40,22 @@ SPEC-SILENT CHOICES for the owner to confirm or change (each is written into the
 
 LEFT OPEN: the Codex wiring (TASK-153.6), the handoff (TASK-153.4), local output (TASK-153.2), store creation with mode 0700 and the secret scans stay planned. Windows '~/' expansion of autoMemoryDirectory is still UNVERIFIED (TASK-151.8). The build never creates the store; Claude creates it on first use.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @owner
+created: 2026-11-30T13:41:00Z
+
+---
+
+Owner confirmed all six spec-silent choices on 2026-11-30 and approved the merge of #74.
+
+---
+<!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+memory.id in the repository manifest makes alz write autoMemoryDirectory = ~/.local/share/agent-layerz/memory/<client>/<id>/ into the committed .claude/settings.json, so Claude memory follows the project, not the account. AGENTS.md names the store and the latest handoff, and alz ls and doctor show it. Without memory.id the output is byte-identical. Merged in #74 (2530 tests passed; a test proves two account folders resolve to the same store). Open: Windows ~/ expansion (TASK-151.8), handoff hooks (153.4), Codex (153.6).
+<!-- SECTION:FINAL_SUMMARY:END -->

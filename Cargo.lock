@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "alz"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "alz-adapter",
  "alz-core",
@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "alz-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "thiserror",
@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "alz-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alz-adapter",
  "alz-target-claude",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "alz-io"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alz-core",
  "alz-test-support",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "alz-target-claude"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alz-adapter",
  "proptest",
