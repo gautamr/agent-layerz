@@ -1,2 +1,3 @@
 - [CI gotchas](ci-gotchas.md) — pinning annotated tags, mise auto-install, cargo-audit arch, path-filter choice
+- [Homebrew tap facts](homebrew-tap.md) — TASK-55.8.3: clone identity trap, zizmor persist-credentials, brew limits, unproven ACs
 - [Release workflow facts](release-workflow.md) — mise targets vs lock, missing-environment hazard, mise arm64 hash, local lint quirks

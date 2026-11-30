@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-11-24T17:45:00Z'
-updated_date: '2026-11-30T05:14:00Z'
+updated_date: '2026-11-30T05:26:00Z'
 labels:
   - area:release
   - area:docs
@@ -47,3 +47,16 @@ Owner (2026-11-28): the version is 0.2.0. Readiness audit the same day found rel
 
 Release PR for 0.2.0 (2026-11-30): crates/alz at 0.2.0 and Cargo.lock; CHANGELOG [Unreleased] becomes [0.2.0] - 2026-11-30 with compare and tag links (re-date it if the tag is pushed on a later day); README: release binaries and mise rows ✅, Homebrew stays 🔜 until the tap workflow (TASK-55.8.3) has installed a release. Checks: mise run rust:check exit 0 (2433 passed, 0 failed); mise run alz:check passed (67 files); scripts/release/check-tag.sh v0.2.0 printed 0.2.0; scripts/release/release-notes.sh 0.2.0 prints the 0.2.0 section, mise without a version and the Homebrew line. Order: owner approves the v0.2.0-rc.1 run and it is verified, the tap PR is merged, this PR merges, then the tag v0.2.0.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @gautamr
+created: 2026-11-30T05:26:00Z
+
+---
+
+Owner (2026-11-30): approved the wording of the Security section in CHANGELOG.md and its disclosure with the 0.2.0 release ("approve"), after approving the v0.2.0-rc.1 release run.
+
+---
+<!-- COMMENTS:END -->
