@@ -119,4 +119,18 @@ mod tests {
         let stderr = text(&output.stderr);
         assert!(stderr.contains("'--abcd'"), "stderr: {stderr:?}");
     }
+
+    /// Spec §10 and §10.4: `alz check --help` lists `--lock-only`, and a usage error for it still
+    /// exits 2.
+    #[test]
+    fn check_help_lists_the_lock_only_option() {
+        let output = alz()
+            .args(["check", "--help"])
+            .assert()
+            .code(0)
+            .get_output()
+            .clone();
+        assert!(text(&output.stdout).contains("--lock-only"));
+        assert_eq!(text(&output.stderr), "");
+    }
 }

@@ -193,6 +193,10 @@ pub struct CheckArgs {
     /// Skip the comparison of the git identity with the declared commit identity (§9.4).
     #[arg(long)]
     pub skip_identity: bool,
+    /// Compare the repository with layer.lock alone, reading no layer, cache or network (§10.4).
+    /// A drift check, not a security check.
+    #[arg(long)]
+    pub lock_only: bool,
 }
 
 /// The arguments of `alz lint` (§10).

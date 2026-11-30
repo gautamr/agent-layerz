@@ -1,8 +1,12 @@
-//! `alz check [--skip-identity]` (spec §10.3): the same steps as `alz build` without a write. It
-//! fails when a generated file, the `.gitattributes` block or the lock differs from a fresh build.
+//! `alz check [--skip-identity] [--lock-only]` (spec §10.3, §10.4): the same steps as `alz build`
+//! without a write. It fails when a generated file, the `.gitattributes` block or the lock differs
+//! from a fresh build.
 //!
 //! With a declared commit identity it also compares the identity git would use for a commit
-//! (§9.4), as an error, unless `--skip-identity` is passed.
+//! (§9.4), as an error, unless `--skip-identity` is passed. With `--lock-only` it compares the
+//! repository with `layer.lock` alone and reads no layer outside the repository ([`lock_only`]).
+
+mod lock_only;
 
 use std::io::{self, Write};
 
@@ -18,10 +22,47 @@ use crate::command::identity::{self, Step};
 use crate::command::pipeline;
 use crate::report::emit_diagnostics;
 
+/// What `alz check` compares the repository with. `LockOnly` holds no identity choice, so it
+/// cannot reach the identity step or the account note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckMode {
+    /// A fresh build of the stack from the layers (§10.3).
+    Rebuild { skip_identity: bool },
+    /// `layer.lock` alone (§10.4).
+    LockOnly,
+}
+
+impl From<&CheckArgs> for CheckMode {
+    fn from(args: &CheckArgs) -> Self {
+        if args.lock_only {
+            Self::LockOnly
+        } else {
+            Self::Rebuild {
+                skip_identity: args.skip_identity,
+            }
+        }
+    }
+}
+
 /// Runs `alz check`, writes the problems to `stderr` and the verdict to `stdout` when it passes,
 /// and returns the exit code.
 pub fn run(
     args: &CheckArgs,
+    surroundings: Surroundings<'_>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> u8 {
+    match CheckMode::from(args) {
+        CheckMode::Rebuild { skip_identity } => {
+            rebuild(skip_identity, surroundings, stdout, stderr)
+        }
+        CheckMode::LockOnly => lock_only::run(surroundings, stdout, stderr),
+    }
+}
+
+/// `alz check` against a fresh build (§10.3).
+fn rebuild(
+    skip_identity: bool,
     surroundings: Surroundings<'_>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
@@ -57,7 +98,7 @@ pub fn run(
         },
         stderr,
     );
-    let identity = identity_problems(args, surroundings, &repository, &computed);
+    let identity = identity_problems(skip_identity, surroundings, &repository, &computed);
     let identity_code = emit_diagnostics(&identity, stderr);
     if comparison_failed || identity.has_errors() {
         let last = if comparison_failed {
@@ -79,12 +120,12 @@ pub fn run(
 /// The identity step as errors (§9.4), none with `--skip-identity` or without a declaration. With
 /// either, no git command runs.
 fn identity_problems(
-    args: &CheckArgs,
+    skip_identity: bool,
     surroundings: Surroundings<'_>,
     repository: &alz_io::RepoRoot,
     computed: &pipeline::Computed,
 ) -> Diagnostics {
-    if args.skip_identity {
+    if skip_identity {
         return Diagnostics::new();
     }
     match (

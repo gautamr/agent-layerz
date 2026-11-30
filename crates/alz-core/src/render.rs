@@ -12,6 +12,7 @@ pub mod header;
 pub mod instructions;
 pub mod json;
 pub(crate) mod line_ends;
+pub mod lock_check;
 pub mod lock_of;
 pub mod managed_block;
 pub(crate) mod passthrough;
