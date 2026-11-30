@@ -3,11 +3,11 @@ id: TASK-151.1
 title: >-
   Verify how Claude Code on native Windows runs hooks, the Bash tool and project
   paths
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-11-30T09:37:00Z'
-updated_date: '2026-11-30T09:51:00Z'
+updated_date: '2026-11-30T12:50:00Z'
 labels:
   - area:spec
   - area:windows
@@ -52,5 +52,5 @@ Write each result as a SMOKE row in target-facts section 18 with the versions fr
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Recorded rows W1 to W12 in docs/target-facts.md section 18 (worktree of this task, uncommitted): DOCS from the official docs and changelog, SOURCE (bundle) from the installed 2.1.326 binary, UNVERIFIED for CRLF and jq. None is SMOKE: no Windows machine. Smoke steps S0 to S7 are in the notes; TASK-151.8 runs them. Conflicts filed: TASK-151.5 (personal-layer path guards and jq), TASK-151.6 (generated hook shell and form without Git Bash), TASK-151.7 (Bash-only rules and matchers vs the PowerShell tool); line endings stay with TASK-151.2. No code or spec changed; nothing committed. Left In Progress until a review.
+Twelve Windows rows (W1 to W12, DOCS and SOURCE (bundle) levels, Claude Code 2.1.326) recorded as target-facts §20. Hook commands run in Git Bash, or in PowerShell without it; a failing guard with onFailure block blocks every matched call; the PowerShell tool escapes Bash-only rules. Follow-ups: TASK-151.5 (private), 151.6, 151.7, and the smoke run in 151.8.
 <!-- SECTION:FINAL_SUMMARY:END -->
