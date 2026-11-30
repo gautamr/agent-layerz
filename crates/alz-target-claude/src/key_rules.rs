@@ -20,6 +20,7 @@ const STEERS_SIGN_IN: &str =
 const ROUTES_TRAFFIC_NO_ORDER: &str = "it routes traffic, and has no order";
 
 const MCP_ENABLE: &str = "mcp.enable in the repo manifest";
+const MEMORY_ID: &str = "memory.id in the repo manifest";
 
 fn floors(rule: &FloorRule, paths: &[&str]) -> Vec<FloorKey> {
     paths
@@ -48,6 +49,7 @@ pub(super) fn first_class_keys() -> Vec<FirstClassKey> {
             "disableAllHooks",
             "hooks.yaml `disabled` (locked hooks cannot be switched off)",
         ),
+        FirstClassKey::new("autoMemoryDirectory", MEMORY_ID),
     ]
 }
 

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use alz_adapter::{Context, JsonValue, Model};
 
 use super::document::{deep_merge, file, map, object, text};
-use super::{Made, hooks, permissions};
+use super::{Made, hooks, memory, permissions};
 
 /// The settings path.
 const SETTINGS_FILE: &str = ".claude/settings.json";
@@ -28,6 +28,7 @@ pub(super) fn render(model: &Model, context: &Context) -> Made {
         permissions::render(model, context).map(|value| ("permissions", value)),
         hook_groups.map(|value| ("hooks", value)),
         default_model.map(|value| ("model", value)),
+        memory::directory(context).map(|value| (memory::KEY, value)),
     ]
     .into_iter()
     .flatten());
@@ -46,5 +47,8 @@ pub(super) fn render(model: &Model, context: &Context) -> Made {
     } else {
         Made::file(SETTINGS_FILE, file(settings))
     };
-    hooks.output.then(settings_file)
+    hooks
+        .output
+        .then(settings_file)
+        .after(memory::floor_warnings(model, context))
 }

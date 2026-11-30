@@ -156,7 +156,6 @@ pub(super) const SETTINGS_KEYS: &[Field] = &[
     // Memory and context.
     flag("autoCompactEnabled"),
     Field::new("autoCompactWindow", Shape::WholeIn(AUTO_COMPACT_WINDOW)),
-    text("autoMemoryDirectory"),
     flag("autoMemoryEnabled"),
     whole_from("bashOutputMaxChars", 1),
     list_of_text("claudeMdExcludes"),

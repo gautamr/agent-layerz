@@ -33,7 +33,7 @@ use crate::layer::{LayerMeta, LayerName};
 use crate::merge::agents::{AgentState, MergedAgent};
 use crate::merge::algebra::Replace;
 use crate::merge::commit_rule::CommitRule;
-use crate::merge::declarers::{Declarations, DeclaredField, DeclarerState};
+use crate::merge::declarers::{Declarations, DeclaredField, DeclarerState, may_declare_as_client};
 use crate::merge::hooks::HookState;
 use crate::merge::instructions::{
     InstructionBlock, InstructionState, MergedClaudeExtra, MergedInstructions,
@@ -127,6 +127,7 @@ pub struct Merged {
     commit_identity: Declarations<CommitIdentity>,
     each_person: Option<Origin>,
     account: Declarations<AccountDeclaration>,
+    memory_clients: Vec<LayerName>,
 }
 
 impl Merged {
@@ -236,6 +237,13 @@ impl Merged {
         &self.account
     }
 
+    /// The client layers that may declare an account (§7.13 "Who may declare it"), in stack order:
+    /// the layers that can name the client segment of the project memory store (§7.14).
+    #[must_use]
+    pub fn memory_clients(&self) -> &[LayerName] {
+        &self.memory_clients
+    }
+
     /// The slots that no layer filled, when `strict_slots` is false: each needs a stub skill
     /// that says "not defined for this repo", and who asked for it first (§7.3).
     #[must_use]
@@ -297,6 +305,7 @@ struct Accumulator {
     commit_identity: DeclarerState<CommitIdentity>,
     each_person: Option<Origin>,
     account: DeclarerState<AccountDeclaration>,
+    memory_clients: Vec<LayerName>,
     diagnostics: Diagnostics,
 }
 
@@ -328,6 +337,11 @@ impl Accumulator {
             .then(|| Origin::layer_yaml(context.layer()))
             .or(self.each_person);
         let account = self.account.absorb(context, LayerMeta::account);
+        let memory_clients = self
+            .memory_clients
+            .into_iter()
+            .chain(may_declare_as_client(context).then(|| context.layer().meta().name().clone()))
+            .collect();
         Self {
             layers: self
                 .layers
@@ -347,6 +361,7 @@ impl Accumulator {
             commit_identity,
             each_person,
             account,
+            memory_clients,
             diagnostics: self
                 .diagnostics
                 .merge(found_instructions)
@@ -398,6 +413,7 @@ impl Accumulator {
                 commit_identity,
                 each_person: self.each_person,
                 account,
+                memory_clients: self.memory_clients,
             },
             self.diagnostics
                 .merge(found_slots)

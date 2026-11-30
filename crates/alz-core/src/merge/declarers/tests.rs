@@ -502,6 +502,78 @@ proptest! {
     }
 }
 
+// ---- the client of the memory store (§7.14 "The store") ----
+
+fn clients(layers: Vec<ResolvedLayer>, inside: &[&str]) -> Vec<String> {
+    merged_placed(layers, inside)
+        .merged()
+        .expect("merged")
+        .memory_clients()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// §7.14: `<client>` is the stack's `kind: client` layer that may declare an account.
+#[test]
+fn the_memory_client_is_the_client_layer_that_may_declare_an_account() {
+    assert_eq!(
+        clients(
+            vec![personal(""), client("acme", ""), repo("repo", "")],
+            &["repo"]
+        ),
+        ["acme"]
+    );
+    assert_eq!(
+        clients(vec![personal(""), repo("repo", "")], &["repo"]),
+        Vec::<String>::new()
+    );
+}
+
+/// §7.13 "Who may declare it": a public layer, a layer of another kind and a layer inside the
+/// repository may not declare, so none of them names the store's client.
+#[test]
+fn a_layer_that_may_not_declare_an_account_is_not_the_memory_client() {
+    let public = declaring("pub-client", "client", "public", "");
+    let group = declaring("group", "group", "private", "");
+    assert_eq!(
+        clients(vec![personal(""), public, repo("repo", "")], &["repo"]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        clients(vec![personal(""), group, repo("repo", "")], &["repo"]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        clients(
+            vec![personal(""), client("acme", ""), repo("repo", "")],
+            &["repo", "acme"]
+        ),
+        Vec::<String>::new()
+    );
+    // The first layer names no client, whatever its kind.
+    assert_eq!(
+        clients(vec![client("first", ""), repo("repo", "")], &["repo"]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn several_memory_clients_are_listed_in_stack_order() {
+    assert_eq!(
+        clients(
+            vec![
+                personal(""),
+                client("acme", ""),
+                client("beta", ""),
+                repo("repo", "")
+            ],
+            &["repo"]
+        ),
+        ["acme", "beta"]
+    );
+}
+
 #[test]
 fn a_refused_kind_is_kept_as_the_reason() {
     let group = LayerName::try_from("group").expect("a layer name");

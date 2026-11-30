@@ -9,8 +9,9 @@
 //! only when no error was found.
 
 use crate::adapter_model::model_for;
-use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
+use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message, MessagePart, Where};
 use crate::lock::Lock;
+use crate::memory::{MemoryStore, SeveralClients};
 use crate::merge::Merged;
 use crate::path::SafeRelPath;
 use crate::render::instructions::{AgentsMd, agents_md_path};
@@ -32,6 +33,7 @@ pub struct Rendered {
     diagnostics: Diagnostics,
     managed_folders: Vec<SafeRelPath>,
     protected: Protected,
+    memory: Option<MemoryStore>,
 }
 
 impl Rendered {
@@ -68,6 +70,13 @@ impl Rendered {
         &self.protected
     }
 
+    /// The project memory store the build names (§7.14), when the manifest sets `memory` and the
+    /// stack has at most one client layer.
+    #[must_use]
+    pub const fn memory(&self) -> Option<&MemoryStore> {
+        self.memory.as_ref()
+    }
+
     /// The lock of the build for `stack` (§5.3), which lists exactly the tree's files.
     #[must_use]
     pub fn lock(&self, stack: &ResolvedStack) -> Lock {
@@ -80,12 +89,13 @@ impl Rendered {
 #[must_use]
 pub fn render(registry: &Registry, merged: &Merged, manifest: &Manifest) -> Rendered {
     let targets = manifest.targets();
-    let (agents, agents_found) = agents_md(merged, manifest);
+    let (store, store_found) = memory_store(merged, manifest);
+    let (agents, agents_found) = agents_md(merged, manifest, store.as_ref());
     let made = targets
         .iter()
-        .map(|target| adapter(registry, target, merged, manifest))
+        .map(|target| adapter(registry, target, merged, manifest, store.as_ref()))
         .fold(
-            (agents, agents_found),
+            (agents, store_found.merge(agents_found)),
             |(tree, found), (more, more_found)| {
                 let (tree, collisions) = join(tree, &more);
                 (tree, found.merge(more_found).merge(collisions))
@@ -116,12 +126,49 @@ pub fn render(registry: &Registry, merged: &Merged, manifest: &Manifest) -> Rend
             .filter_map(|folder| SafeRelPath::try_from(folder.as_str()).ok())
             .collect(),
         protected,
+        memory: store,
     }
 }
 
+/// The project memory store of the manifest's `memory.id` (§7.14), or the error `memory` when the
+/// stack has several client layers that may declare an account, so the store has no one client.
+fn memory_store(merged: &Merged, manifest: &Manifest) -> (Option<MemoryStore>, Diagnostics) {
+    manifest.memory().map_or_else(
+        || (None, Diagnostics::new()),
+        |setting| match MemoryStore::decide(setting.id().clone(), merged.memory_clients()) {
+            Ok(store) => (Some(store), Diagnostics::new()),
+            Err(several) => (None, Diagnostics::new().with(several_clients(&several))),
+        },
+    )
+}
+
+/// The error `memory` for several client layers, at `layer.yaml`, naming each.
+fn several_clients(several: &SeveralClients) -> Diagnostic {
+    let layers = several.layers().iter().enumerate().fold(
+        Message::new("layers "),
+        |message, (index, layer)| {
+            message
+                .then(if index == 0 { "'" } else { ", '" })
+                .then(MessagePart::printable(layer))
+                .then("'")
+        },
+    );
+    Diagnostic::error(
+        Code::Memory,
+        Some(Where::repository_file(Stripped::from_untrusted("layer.yaml"))),
+        layers.then(
+            " are all client layers that may declare an account, so memory.id has no one client for its store; the stack may have only one",
+        ),
+    )
+}
+
 /// `AGENTS.md` and its budget problems; no file when the header cannot be made.
-fn agents_md(merged: &Merged, manifest: &Manifest) -> (FileTree, Diagnostics) {
-    match AgentsMd::compose(merged) {
+fn agents_md(
+    merged: &Merged,
+    manifest: &Manifest,
+    store: Option<&MemoryStore>,
+) -> (FileTree, Diagnostics) {
+    match AgentsMd::compose(merged, store) {
         Ok(agents) => {
             let over = agents.budget_problems(manifest.budgets());
             (single(agents_md_path(), agents.text()), over)
@@ -137,6 +184,7 @@ fn adapter(
     target: &TargetId,
     merged: &Merged,
     manifest: &Manifest,
+    store: Option<&MemoryStore>,
 ) -> (FileTree, Diagnostics) {
     let context = Context::new(
         manifest
@@ -146,6 +194,10 @@ fn adapter(
             .map(|dir| dir.as_str().to_owned())
             .collect(),
     );
+    let context = match store {
+        Some(store) => context.with_memory_directory(store.path()),
+        None => context,
+    };
     registry
         .render(target, &model_for(merged, target), &context)
         .unwrap_or_else(|| {

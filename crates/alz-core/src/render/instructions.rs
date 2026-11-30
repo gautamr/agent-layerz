@@ -2,13 +2,15 @@
 //! header (§4.3). `CLAUDE.md` is the Claude adapter's file (§8.1), not the core's.
 //!
 //! `AGENTS.md` is the header, then one `## <Kind>: <name>` heading for each run of blocks of one
-//! layer with the blocks under it, then the Commits section of the commit identity rule (§7.12):
-//! the named identity that won, or the rule that each person commits under their own. The text is composed from the merged model alone, and the same model gives the same
-//! bytes. Both budgets count the whole text, the Commits section included.
+//! layer with the blocks under it, then the Project memory section when the manifest sets `memory`
+//! (§7.14), then the Commits section of the commit identity rule (§7.12): the named identity that
+//! won, or the rule that each person commits under their own. The text is composed from the merged
+//! model and the project store alone, and the same inputs give the same bytes. Both budgets count the whole text, the Commits section included.
 
 use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
 use crate::identity::CommitIdentity;
 use crate::layer::LayerName;
+use crate::memory::MemoryStore;
 use crate::merge::{CommitRule, InstructionBlock, Merged, Traced};
 use crate::render::header::{SourceRef, Sources, html_header};
 use crate::render::sources::refs_of;
@@ -35,13 +37,14 @@ pub fn agents_md_path() -> OutputPath {
 pub struct AgentsMd(String);
 
 impl AgentsMd {
-    /// Composes `AGENTS.md` from the blocks and the commit identity of `merged`.
+    /// Composes `AGENTS.md` from the blocks and the commit identity of `merged`, and the project
+    /// memory section when `store` is set.
     ///
     /// # Errors
     ///
     /// An error `layer` for each source of the header that holds a control or format character
     /// or `-->`, which would end the header's comment (§4.3).
-    pub fn compose(merged: &Merged) -> Result<Self, Diagnostics> {
+    pub fn compose(merged: &Merged, store: Option<&MemoryStore>) -> Result<Self, Diagnostics> {
         let rule = merged.commit_rule();
         let origins = merged
             .instructions()
@@ -56,8 +59,14 @@ impl AgentsMd {
             );
             let header = html_header(&sources);
             let blocks = blocks_text(merged.instructions());
+            let memory = store.map(memory_section);
             let section = commits_section(&rule);
-            Self(finish(std::iter::once(header).chain(blocks).chain(section)))
+            Self(finish(
+                std::iter::once(header)
+                    .chain(blocks)
+                    .chain(memory)
+                    .chain(section),
+            ))
         })
     }
 
@@ -134,6 +143,21 @@ fn blocks_text(blocks: &[Traced<InstructionBlock>]) -> Vec<String> {
             (parts, Some(heading))
         })
         .0
+}
+
+/// The Project memory section (§7.14 "Wiring each target"): one line that names the store and its
+/// `handoff/latest.md`, so an agent whose hooks do not run still finds them.
+fn memory_section(store: &MemoryStore) -> String {
+    [
+        "## Project memory".to_owned(),
+        String::new(),
+        format!(
+            "Project memory is kept outside this repository, in `{}`; the latest handoff is `{}`.",
+            store.path(),
+            store.latest_handoff()
+        ),
+    ]
+    .join("\n")
 }
 
 /// The Commits section of `rule` (§7.12), `None` when no layer declares a commit identity.

@@ -198,9 +198,13 @@ pub enum Code {
     Identity,
     /// A layer that declares `account` and may not, or several client layers that do (§7.13).
     Account,
+    /// Several client layers, so a `memory.id` has no client segment for its store (§7.14).
+    Memory,
     /// An agent Claude cannot be given: an empty tools list, or a model that is not a Claude model
     /// value (§8.1).
     ClaudeAgent,
+    /// A `block_reads_outside` floor together with `memory`, a warning (§7.14, §8.1).
+    ClaudeMemory,
     /// An agent tool with a scope, which Claude cannot keep, a warning (§8.1).
     ToolScope,
     /// A hook with `on_fail: deny` on an event where Claude cannot block, or cannot block on a
@@ -292,7 +296,9 @@ impl Code {
             Self::Budget => "budget",
             Self::Identity => "identity",
             Self::Account => "account",
+            Self::Memory => "memory",
             Self::ClaudeAgent => "claude-agent",
+            Self::ClaudeMemory => "claude-memory",
             Self::ToolScope => "tool-scope",
             Self::HookOnFail => "hook-on-fail",
             Self::Target => "target",
