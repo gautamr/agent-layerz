@@ -436,7 +436,11 @@ mod tests {
             let first = place.alz(&["build", "--adopt"]);
             prop_assert_eq!(first.code, 0, "{}", first.stderr);
             let rendered = place.text(".claude/settings.json").unwrap_or_default();
-            prop_assert_eq!(meaning(&rendered), meaning(&settings));
+            // An adopted `Bash` deny rule makes the build add the bare `PowerShell` deny (spec
+            // §8.1 **Shell commands on Windows.**), which the adopted file did not hold.
+            let mut written = meaning(&rendered);
+            written.remove("deny: PowerShell");
+            prop_assert_eq!(written, meaning(&settings));
             prop_assert_eq!(place.alz(&["check"]).code, 0);
         }
     }

@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "./guard.sh",
+            "onFailure": "block",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash"
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(mise run *)"
+    ],
+    "deny": [
+      "Bash(git push*)",
+      "PowerShell"
+    ]
+  }
+}

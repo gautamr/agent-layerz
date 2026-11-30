@@ -180,6 +180,234 @@ fn memory_with_the_other_floor_fields_gets_no_warning() {
     assert_eq!(output.diagnostics, Vec::new());
 }
 
+// ---- shell commands on Windows (spec §7.6 "Shell-command rules." and §8.1, decision-50) ----
+
+fn text_of(value: &alz_adapter::JsonValue) -> Option<String> {
+    if let alz_adapter::JsonValue::Text(text) = value {
+        Some(text.clone())
+    } else {
+        None
+    }
+}
+
+fn texts_of(value: Option<&alz_adapter::JsonValue>) -> Vec<String> {
+    if let Some(alz_adapter::JsonValue::Array(items)) = value {
+        items.iter().filter_map(text_of).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn permission_list(model: &Model, list: &str) -> Vec<String> {
+    let output = ClaudeAdapter::new().render(model, &Context::default());
+    let Some(alz_adapter::JsonValue::Object(settings)) = settings_of(&output) else {
+        return Vec::new();
+    };
+    if let Some(alz_adapter::JsonValue::Object(permissions)) = settings.get("permissions") {
+        texts_of(permissions.get(list))
+    } else {
+        Vec::new()
+    }
+}
+
+fn with_rules(allow: &[&str], ask: &[&str], deny: &[&str]) -> Model {
+    let own = |list: &[&str]| list.iter().map(|rule| (*rule).to_owned()).collect();
+    let mut model = Model::new(claude());
+    model.permissions.allow = own(allow);
+    model.permissions.ask = own(ask);
+    model.permissions.deny = own(deny);
+    model
+}
+
+#[test]
+fn a_bash_deny_rule_adds_one_bare_powershell_deny_after_the_rules() {
+    let model = with_rules(
+        &[],
+        &[],
+        &["bash:git push*", "read:.env*", "bash:cargo publish*"],
+    );
+    assert_eq!(
+        permission_list(&model, "deny"),
+        [
+            "Bash(git push*)",
+            "Read(.env*)",
+            "Bash(cargo publish*)",
+            "PowerShell"
+        ]
+    );
+}
+
+#[test]
+fn a_bare_bash_deny_also_adds_the_powershell_deny() {
+    let model = with_rules(&[], &[], &["bash"]);
+    assert_eq!(permission_list(&model, "deny"), ["Bash", "PowerShell"]);
+}
+
+#[test]
+fn bash_allow_and_ask_rules_are_never_written_for_powershell() {
+    let model = with_rules(
+        &["bash:mise run *", "bash"],
+        &["bash:git commit*"],
+        &["bash:git push*"],
+    );
+    assert_eq!(
+        permission_list(&model, "allow"),
+        ["Bash(mise run *)", "Bash"]
+    );
+    assert_eq!(permission_list(&model, "ask"), ["Bash(git commit*)"]);
+    assert_eq!(
+        permission_list(&model, "deny"),
+        ["Bash(git push*)", "PowerShell"]
+    );
+}
+
+#[test]
+fn without_a_bash_deny_there_is_no_powershell_entry() {
+    let model = with_rules(&["bash:mise run *"], &["bash:git push*"], &["read:.env*"]);
+    assert_eq!(permission_list(&model, "allow"), ["Bash(mise run *)"]);
+    assert_eq!(permission_list(&model, "ask"), ["Bash(git push*)"]);
+    assert_eq!(permission_list(&model, "deny"), ["Read(.env*)"]);
+    assert_eq!(
+        permission_list(&with_rules(&[], &[], &[]), "deny"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_rule_of_another_tool_is_written_once() {
+    let model = with_rules(&[], &[], &["read:.env*", "mcp__x", "web_fetch"]);
+    assert_eq!(
+        permission_list(&model, "deny"),
+        ["Read(.env*)", "mcp__x", "WebFetch"]
+    );
+}
+
+fn hook_on(tools: &[&str], paths: &[&str]) -> Model {
+    let mut hook = alz_adapter::Hook::new(
+        "guard",
+        alz_adapter::HookEvent::Neutral(alz_adapter::NeutralEvent::PreTool),
+        alz_adapter::HookRun::Command("guard".to_owned()),
+        layer("acme"),
+    );
+    hook.matcher = alz_adapter::HookMatch::Neutral {
+        tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+    };
+    hook_model(hook)
+}
+
+fn hook_model(hook: alz_adapter::Hook) -> Model {
+    let mut model = Model::new(claude());
+    model.hooks = vec![hook];
+    model
+}
+
+/// The matcher and the `if` of each handler of the one `PreToolUse` group.
+fn pre_tool_group(model: &Model) -> (Option<String>, Vec<Option<String>>) {
+    let output = ClaudeAdapter::new().render(model, &Context::default());
+    let Some(alz_adapter::JsonValue::Object(settings)) = settings_of(&output) else {
+        panic!("settings.json is written for a hook");
+    };
+    let Some(alz_adapter::JsonValue::Object(hooks)) = settings.get("hooks") else {
+        panic!("hooks");
+    };
+    let Some(alz_adapter::JsonValue::Array(groups)) = hooks.get("PreToolUse") else {
+        panic!("PreToolUse");
+    };
+    let [alz_adapter::JsonValue::Object(group)] = groups.as_slice() else {
+        panic!("one group");
+    };
+    let matcher = group.get("matcher").and_then(text_of);
+    let Some(alz_adapter::JsonValue::Array(handlers)) = group.get("hooks") else {
+        panic!("handlers");
+    };
+    let conditions = handlers
+        .iter()
+        .map(|handler| {
+            if let alz_adapter::JsonValue::Object(handler) = handler {
+                handler.get("if").and_then(text_of)
+            } else {
+                None
+            }
+        })
+        .collect();
+    (matcher, conditions)
+}
+
+#[test]
+fn a_hook_on_bash_keeps_the_bash_matcher() {
+    let (matcher, conditions) = pre_tool_group(&hook_on(&["bash"], &[]));
+    assert_eq!(matcher.as_deref(), Some("Bash"));
+    assert_eq!(conditions, [None]);
+}
+
+#[test]
+fn a_hook_on_read_and_bash_with_paths_has_a_handler_per_tool_and_path() {
+    let (matcher, conditions) = pre_tool_group(&hook_on(&["read", "bash"], &["a/*", "b/*"]));
+    assert_eq!(matcher.as_deref(), Some("Read|Bash"));
+    assert_eq!(
+        conditions,
+        ["Read(a/*)", "Read(b/*)", "Bash(a/*)", "Bash(b/*)"].map(|rule| Some(rule.to_owned()))
+    );
+}
+
+#[test]
+fn a_hook_on_another_tool_keeps_its_matcher() {
+    let (matcher, _) = pre_tool_group(&hook_on(&["read", "mcp__x"], &[]));
+    assert_eq!(matcher.as_deref(), Some("Read|mcp__x"));
+}
+
+#[test]
+fn a_native_matcher_is_written_as_the_layer_wrote_it() {
+    let mut hook = alz_adapter::Hook::new(
+        "guard",
+        alz_adapter::HookEvent::Native {
+            target: claude(),
+            event: "PreToolUse".to_owned(),
+        },
+        alz_adapter::HookRun::Command("guard".to_owned()),
+        layer("acme"),
+    );
+    hook.matcher = alz_adapter::HookMatch::Native("Bash".to_owned());
+    let (matcher, conditions) = pre_tool_group(&hook_model(hook));
+    assert_eq!(matcher.as_deref(), Some("Bash"));
+    assert_eq!(conditions, [None]);
+}
+
+#[test]
+fn an_agent_with_bash_keeps_bash_alone() {
+    assert_eq!(super::tools::tool("bash"), "Bash");
+}
+
+fn borrowed(list: &[String]) -> Vec<&str> {
+    list.iter().map(String::as_str).collect()
+}
+
+proptest! {
+    /// Spec §8.1 **Shell commands on Windows.**: the deny list is the rules written one for one,
+    /// followed by exactly one bare `PowerShell` when some rule is a `bash` rule, and nothing else
+    /// is written for `PowerShell`, in any list.
+    #[test]
+    fn the_powershell_deny_is_there_exactly_when_a_bash_deny_is(
+        deny in proptest::collection::vec("(bash|read|mcp__x|bash:[a-z* ]{1,8}|read:[a-z.*]{1,6})", 0..8),
+        allow in proptest::collection::vec("(bash|bash:[a-z* ]{1,8}|read)", 0..4),
+    ) {
+        let model = with_rules(&borrowed(&allow), &borrowed(&allow), &borrowed(&deny));
+        let written = permission_list(&model, "deny");
+        let has_bash = deny.iter().any(|rule| rule == "bash" || rule.starts_with("bash:"));
+        let powershell = written.iter().filter(|rule| rule.starts_with("PowerShell")).count();
+        prop_assert_eq!(powershell, usize::from(has_bash));
+        prop_assert_eq!(written.len(), deny.len() + usize::from(has_bash));
+        prop_assert_eq!(written.last().is_some_and(|rule| rule == "PowerShell"), has_bash);
+        for list in ["allow", "ask"] {
+            prop_assert_eq!(
+                permission_list(&model, list).iter().filter(|rule| rule.starts_with("PowerShell")).count(),
+                0
+            );
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn rendering_is_deterministic(name in "[a-z]{1,8}") {

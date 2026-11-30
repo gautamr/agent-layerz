@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::{prop_assert_eq, proptest};
 
-use crate::adapter_model::testing::{Emitted, layer_executable, merged_with, settings_files_of};
+use crate::adapter_model::testing::{
+    Emitted, layer_executable, merged_with, output_of_whole, settings_files_of,
+};
 use crate::json::{JsonValue, parse};
 use crate::lint::parse_document;
 use crate::render::tree::{FileMode, OutputPath};
@@ -371,6 +373,41 @@ fn deny_on_stop_subagent_stop_and_post_tool_gives_the_hook_on_fail_warnings() {
             "warning [hook-on-fail] personal:hooks/hooks.yaml: hook 'finish': on_fail: deny has no effect on stop in Claude; the script must exit 2 itself",
             "warning [hook-on-fail] personal:hooks/hooks.yaml: hook 'sub-finish': on_fail: deny has no effect on subagent_stop in Claude; the script must exit 2 itself",
         ]
+    );
+}
+
+/// Spec §7.6 **Shell-command rules.** and §8.1 **Shell commands on Windows.** (decision-50): a
+/// `bash` deny rule adds the bare `PowerShell` deny, a `bash` allow rule and a hook on `bash` are
+/// written for `Bash` only, and the coverage report keeps the deny rule and the locked hook as
+/// expressed.
+#[test]
+fn a_shell_deny_rule_denies_the_powershell_tool_and_nothing_else_is_mirrored() {
+    let files = [
+        (
+            "permissions.yaml",
+            "allow: [\"bash:mise run *\"]\ndeny: [\"bash:git push*\"]\n",
+        ),
+        (
+            "hooks/hooks.yaml",
+            "- id: guard\n  event: pre_tool\n  match: { tools: [bash] }\n  command: ./guard.sh\n  on_fail: deny\n  locked: true\n",
+        ),
+    ];
+    matches_expected(
+        &render(&[Part::new(REPO, files.to_vec())], ""),
+        &[(
+            ".claude/settings.json",
+            golden!("shell-commands/.claude/settings.json"),
+            FileMode::Regular,
+        )],
+    );
+    let found = merged_with(vec![layer_executable(REPO, &files, None, &[])], "");
+    let output = output_of_whole(found.merged().expect("no error was found"), &workspace(""));
+    let report = output.coverage.entries();
+    assert_eq!(report.len(), 2, "the deny rule and the locked hook");
+    assert!(
+        report
+            .iter()
+            .all(|entry| entry.enforcement == alz_adapter::Enforcement::Expressed)
     );
 }
 
