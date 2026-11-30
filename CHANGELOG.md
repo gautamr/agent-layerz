@@ -6,6 +6,22 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+The next release is 0.3.0: it adds a value to the layer format and a section to the generated
+`AGENTS.md`.
+
+### Added
+
+- `commit_identity: each-person`, the second form of the field, for a repository or a client's
+  layer that several people commit in (spec §7.12, decision-44, TASK-151.3). Any layer may declare
+  it; it wins over every named identity; and the generated `AGENTS.md` ends with a `Commits`
+  section that states a rule (each person commits under their own git identity, an agent's commit
+  ends with a `Co-Authored-By:` trailer, nobody commits under a CI or shared identity) instead of
+  naming a person and telling every other person's agent not to commit. With it `alz init`,
+  `alz build`, `alz build --adopt` and `alz check` start no git command and write no `user.name` or
+  `user.email`, so a teammate's clone keeps its own identity. A layer that declares it fails on
+  0.2.0 with a schema error on `commit_identity`. A stack that declares only named identities, or
+  none, builds the same bytes as before.
+
 ## [0.2.0] - 2026-11-30
 
 The first release of the Rust `alz`: one static binary for macOS and Linux, with no runtime,

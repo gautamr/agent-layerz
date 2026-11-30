@@ -45,6 +45,7 @@ to write one.
 | Build | Adoption of hand-written `.claude/`, `CLAUDE.md`, `AGENTS.md` and `.mcp.json` (`build --adopt`) | ✅ |
 | Insight | `alz ls`, `alz explain`, `alz doctor`, `alz lint`; `alz ls --live` asks Claude Code what it loaded | ✅ |
 | Identity | Commit identity declared by a layer and checked by `alz check` | ✅ |
+| Identity | `commit_identity: each-person` for repositories that several people commit in | 🔜 |
 | Accounts | `alz account which` and `alz account allow` | ✅ |
 | Accounts | Starting a tool with the account a repository's layers name | 🔜 |
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
@@ -226,13 +227,39 @@ commit_identity:
 - `alz check` fails on a mismatch. CI runners and people other than the owner run
   `alz check --skip-identity`.
 
+### A repository that several people commit in
+
+A named identity belongs to one person: in a teammate's clone it would make their agent refuse to
+commit, and `alz init` would write it into their `.git/config`. A repository, or a client's layer,
+that several people commit in declares the other form instead:
+
+```yaml
+commit_identity: each-person
+```
+
+- Any layer may declare it, public or private, inside the repository or outside it. It names
+  nobody and writes nothing. When any layer declares it, it wins over every named identity, and
+  the most specific declaring layer is the one the `Commits` section names. A named identity that
+  a layer may not declare is still a build error next to it.
+- `AGENTS.md` ends with a `Commits` section that states a rule instead of naming a person: each
+  person commits under their own git identity, as that person's git config sets it; agent-made
+  commits end with a `Co-Authored-By:` trailer; nobody commits under a CI or shared identity.
+  Bots that commit on the hosting service are exempt. Nothing tells an agent to refuse to commit.
+- `alz init`, `alz build` (with or without `--adopt`) and `alz check` start no git command for it
+  and write no `user.name` or `user.email`, so a teammate's clone keeps the identity its person
+  set. `alz check` passes without `--skip-identity`, which stays accepted and changes nothing.
+  To commit under a particular identity there, such as a client-issued email, set it in your own
+  git configuration.
+- Needs agent-layerz 0.3.0 or later: earlier versions refuse the layer with a schema error.
+  A stack that declares only named identities, or none, builds the same bytes as before.
+
 ## Commands
 
 | Command | Does |
 |---|---|
-| `alz init [--stack <source>]… [--hub <dir>]` | Scaffold `layer.yaml` and `.layer/`. `--hub` adds the hub's client layer at its newest `layer-v*` tag. `--kind layer` scaffolds a new layer. With a declared commit identity it also sets the repo-local git identity. |
-| `alz build [--adopt]` | Resolve, merge and write the generated files and `layer.lock`. `--adopt` first turns hand-written native config into repo-layer sources; if any part cannot be adopted safely, nothing changes. `--adopt` also sets the repo-local git identity; plain `build` warns when it differs from the declared one. |
-| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo or the lock differs, or the effective git identity differs from the declared commit identity. `--skip-identity` skips that last check. |
+| `alz init [--stack <source>]… [--hub <dir>]` | Scaffold `layer.yaml` and `.layer/`. `--hub` adds the hub's client layer at its newest `layer-v*` tag. `--kind layer` scaffolds a new layer. With a named commit identity it also sets the repo-local git identity. |
+| `alz build [--adopt]` | Resolve, merge and write the generated files and `layer.lock`. `--adopt` first turns hand-written native config into repo-layer sources; if any part cannot be adopted safely, nothing changes. `--adopt` also sets the repo-local git identity; plain `build` warns when it differs from the named one. |
+| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
 | `alz diff` | Show what the next build would change. |
 | `alz ls [--live]` | List built items and the layer that decides each. `--live` asks Claude Code what it loaded (one short model call) and fails on anything missing. |
 | `alz explain <type> <name>` | Every layer that contributed to an item, in order, and the merged result. |
