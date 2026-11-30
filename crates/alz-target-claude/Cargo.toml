@@ -1,6 +1,6 @@
 [package]
 name = "alz-target-claude"
-version = "0.2.0"
+version = "0.3.0"
 description = "The Claude adapter of agent-layerz: the neutral model in, Claude Code's files out. Internal to alz: not a stable API"
 categories = ["development-tools"]
 edition.workspace = true

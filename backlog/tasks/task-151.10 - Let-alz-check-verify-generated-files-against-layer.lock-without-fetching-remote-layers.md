@@ -3,11 +3,11 @@ id: TASK-151.10
 title: >-
   Let alz check verify generated files against layer.lock without fetching
   remote layers
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-11-30T10:17:00Z'
-updated_date: '2026-11-30T14:58:00Z'
+updated_date: '2026-11-30T16:47:00Z'
 labels:
   - area:spec
   - area:ci
@@ -26,8 +26,8 @@ alz check rebuilds from the layers, so CI must be able to fetch every remote lay
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The spec defines the check, what it proves and what it does not, and its exit codes
-- [ ] #2 A command test runs it with no network and no layer cache and it passes on an unedited build and fails on an edited generated file
+- [x] #1 The spec defines the check, what it proves and what it does not, and its exit codes
+- [x] #2 A command test runs it with no network and no layer cache and it passes on an unedited build and fails on an edited generated file
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -129,6 +129,8 @@ Checks: `mise run rust:check`, `cargo test -p alz-test-support --test spec_cover
 2026-11-30 architect: spec draft written, uncommitted, in worktree agent-a9114697242ac803e: docs/LAYERING-SPEC.md (§10 table row for alz check gains a planned sentence; new §10.4 'Checking against the lock alone (planned)') and docs/spec-coverage.md (7 rows for §10.4: 6 planned with TASK-151.10, 1 n/a; summary updated). cargo test -p alz-test-support --test spec_coverage: ok, 9 passed.
 
 2026-11-30 architect: plan written; label needs:owner-approval with the owner questions in a comment (name, scope beyond files and block, commit_generated false, later lock v2, CI guidance). Nothing committed: decision-48's body is in the main checkout's backlog/decisions (board), the spec and coverage draft are in worktree agent-a9114697242ac803e. No Rust written. AC #1 waits for the implementation PR (spec text turns from planned to built), and AC #2 for its command tests. Neither is checked.
+
+2026-11-30 implementer: built in worktree agent-a9114697242ac803e, branch worktree-agent-a9114697242ac803e: 4f1dd08 spec draft, 8e681c3 byte-identical refactor (Territory, block_of_paths, observe_paths, working_tree_layer), 5ed8aad --lock-only with tests, 9b1ab9b docs. rust:check and rust:ci exit 0, alz:check --skip-identity passes. Spec-silent choices: an unlisted file in a managed folder is always 'is not listed' (even a link or a file with the generated mark, which alz check would not flag); the 'check failed: run alz build' line follows comparison findings and a missing lock only, not invalid manifest/lock, an unwalkable in-repo layer or commit_generated false (spec 10.4 reworded). No test yet for the identity case with a declared commit identity and wrong git identity (plan item 9); the no-git run is covered by a fake git on PATH. Not pushed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -158,3 +160,9 @@ Owner accepted decision-48 on 2026-11-30 with every recommendation: the flag nam
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+alz check --lock-only (decision-48) compares the repository with layer.lock alone: no layer outside the repo, no cache, no git, no network. It is a drift check, not a security check, and a test pins that limit. Spec §10.4. Merged in #78, with 13 command tests including one with no network and no cache. Left open: a test with a layer-declared identity and a wrong git identity. Ships in 0.4.0.
+<!-- SECTION:FINAL_SUMMARY:END -->

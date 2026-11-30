@@ -449,7 +449,7 @@ refuse to commit, and `alz init` would write it into their `.git/config`.
 
 ✅ works today · 🔜 planned · 🙋 help wanted
 
-The latest release is 0.3.0. The version is 0.x: formats can still change between minor
+The latest release is 0.4.0. The version is 0.x: formats can still change between minor
 versions. The full design, merge rules and acceptance tests are in
 [docs/LAYERING-SPEC.md](docs/LAYERING-SPEC.md).
 
