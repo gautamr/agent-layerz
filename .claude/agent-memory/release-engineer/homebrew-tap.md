@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-- The tap clone inherits the GLOBAL git identity (a different email than the declared `gautamr <70894+...>`), so by the task rule nothing could be committed there until the owner decides; work was left uncommitted in the scratchpad clone (2026-11-30).
+- A fresh clone of the tap inherits the GLOBAL git identity, not the declared `gautamr <70894+...>`: set user.name and user.email in the clone's local config before committing (done 2026-11-30). Tap PR #1 merged; its workflow committed the 0.2.0 formula as github-actions[bot] the same day.
 - zizmor --pedantic reports "1 suppressed" with `persist-credentials: true` on checkout; with `false` it is clean. Push with `GIT_CONFIG_COUNT/KEY_0/VALUE_0` env carrying an extraheader instead.
 - In bash, `fail` inside `$(...)` ends only the substitution (no errexit inheritance): validate in the main shell before substituting.
 - `brew style` is clean only for a path under a `Formula/` folder; `brew audit` needs Xcode CLT (missing locally) and a tap; `brew install ./file.rb` is not tried because it would touch the owner's Homebrew.
