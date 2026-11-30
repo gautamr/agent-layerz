@@ -12,16 +12,12 @@
 //! not valid UTF-8 is the §5.3 `layer` error, a changed entry is the `cache` error that says to
 //! delete it, and an index that cannot be written is the warning `cache-index`.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use alz_core::account::AccountFolders;
 use alz_core::cache::{CacheLocation, DirKey, EntryName};
-use alz_core::git::{
-    BlobId, EntryDifference, FetchFailureLine, ObjectCheck, ObjectContent, ObjectFormat,
-    ObjectKind, TreeEntry, TreeListing, verify_entry,
-};
-use alz_core::layer::{LayerContents, Purpose, ReadLayer, scan_verdict};
+use alz_core::git::{ObjectFormat, TreeEntry, TreeListing};
+use alz_core::layer::LayerContents;
 use alz_core::lock::{Integrity, LockedLayer, ObjectId, verify};
 use alz_core::path::{AbsolutePath, SafeRelPath};
 use alz_core::stack::resolution_failure::{
@@ -31,12 +27,12 @@ use alz_core::stack::resolution_failure::{
 use alz_core::stack::{GitRef, Source};
 use alz_core::{Diagnostic, Level, Stripped};
 
-use crate::fs::{CacheDir, CacheError, Dir, Published, ReadError, TempEntry, WalkError};
+use crate::fs::{CacheDir, CacheError, Dir, Published, TempEntry, WalkError};
 use crate::git::{GitFailure, GitRunner, ReadScope};
 use crate::resolve::clone::{FetchedLayer, ReadHow};
-
-/// The most bytes read from one file of an entry that the walk of a layer cannot see.
-const SKIPPED_FILE_CAP: usize = 64 * 1024 * 1024;
+use crate::resolve::tree_entry::{
+    Refusal, TreeFailure, Verified, WriteFailure, git_detail, require_blobs, verified, write_tree,
+};
 
 /// The pinned `path:` entry of the stack to resolve.
 #[derive(Debug, Clone, Copy)]
@@ -77,17 +73,6 @@ pub struct PinnedTreeReader<'a> {
 
 /// The outcome of one step, with the diagnostic of its failure.
 type Step<T> = Result<T, Diagnostic>;
-
-/// Why an entry was not accepted.
-enum Refusal {
-    /// A diagnostic that does not depend on where the entry came from.
-    Named(Diagnostic),
-    /// The entry differs from its tree.
-    Differs,
-}
-
-/// What reading one entry gives.
-type Verified = (LayerContents, Vec<SafeRelPath>);
 
 impl<'a> PinnedTreeReader<'a> {
     /// A reader that uses `cache`, found at `location`, and `git`.
@@ -137,7 +122,8 @@ impl<'a> PinnedTreeReader<'a> {
             .map_err(|failure| Self::read_failure(layer, &failure))?;
         let listing = TreeListing::from_entries(&entries)
             .map_err(|refusal| pinned_tree_refused(refusal, Self::source_text(layer)))?;
-        self.require_blobs(layer, &top, &listing)?;
+        require_blobs(self.git, &top, &listing)
+            .map_err(|failure| Self::tree_failure(layer, &failure))?;
         let (found, mut warnings) = self.entry(layer, &top, &tree, &listing, commit)?;
         warnings.extend(self.write_index(layer, commit, tree)?);
         let name = EntryName::Tree(tree);
@@ -205,28 +191,9 @@ impl<'a> PinnedTreeReader<'a> {
         ))
     }
 
-    /// The line git's failure gives, or the failure's own words: a deadline, for one.
-    fn detail(failure: &GitFailure) -> Option<Stripped> {
-        match failure {
-            GitFailure::Exited { stderr, .. } => FetchFailureLine::from_stderr(stderr),
-            GitFailure::Spawn(_)
-            | GitFailure::Io(_)
-            | GitFailure::TimedOut { .. }
-            | GitFailure::OutputTooLarge
-            | GitFailure::Unreadable(_) => {
-                FetchFailureLine::from_stderr(failure.to_string().as_bytes())
-            }
-        }
-        .map(FetchFailureLine::into_stripped)
-    }
-
     /// A failed git step as `cannot read '<source>' at <ref>: <line>`.
     fn read_failure(layer: &PinnedLayer<'_>, failure: &GitFailure) -> Diagnostic {
-        cannot_read_pinned(
-            Self::source_text(layer),
-            layer.git_ref,
-            Self::detail(failure),
-        )
+        cannot_read_pinned(Self::source_text(layer), layer.git_ref, git_detail(failure))
     }
 
     /// A step before the tree is read that git itself refused (not a repository, unknown ref) is
@@ -242,14 +209,27 @@ impl<'a> PinnedTreeReader<'a> {
         }
     }
 
-    fn missing_file(layer: &PinnedLayer<'_>, path: &SafeRelPath) -> Diagnostic {
-        cannot_read_pinned(
-            Self::source_text(layer),
-            layer.git_ref,
-            Some(Stripped::from_untrusted(&format!(
-                "the repository does not hold the file '{path}'"
-            ))),
-        )
+    /// A failure to read the tree as `cannot read '<source>' at <ref>: <line>`.
+    fn tree_failure(layer: &PinnedLayer<'_>, failure: &TreeFailure) -> Diagnostic {
+        cannot_read_pinned(Self::source_text(layer), layer.git_ref, failure.detail())
+    }
+
+    /// An entry read and compared with the tree.
+    fn verified(
+        layer: &PinnedLayer<'_>,
+        dir: &Dir,
+        listing: &TreeListing,
+        format: ObjectFormat,
+    ) -> Result<Verified, Refusal> {
+        verified(dir, listing, format, &Self::source_text(layer), || {
+            cannot_read_pinned(
+                Self::source_text(layer),
+                layer.git_ref,
+                Some(Stripped::from_untrusted(
+                    "a file of the entry cannot be read",
+                )),
+            )
+        })
     }
 
     fn cache_failure(&self, layer: &PinnedLayer<'_>, error: CacheError) -> Diagnostic {
@@ -300,31 +280,6 @@ impl<'a> PinnedTreeReader<'a> {
         }
     }
 
-    /// Step 3: the repository holds every blob the tree lists, as a blob, so another repository's
-    /// tree id never selects an entry whose content this repository lacks.
-    fn require_blobs(
-        &self,
-        layer: &PinnedLayer<'_>,
-        top: &Path,
-        listing: &TreeListing,
-    ) -> Step<()> {
-        let checks = self
-            .git
-            .cat_file_batch_check(top, &listing.blob_ids())
-            .map_err(|failure| Self::read_failure(layer, &failure))?;
-        let held: BTreeMap<ObjectId, bool> = checks
-            .iter()
-            .map(|check| match check {
-                ObjectCheck::Present { id, kind, .. } => (*id, *kind == ObjectKind::Blob),
-                ObjectCheck::Missing { id } => (*id, false),
-            })
-            .collect();
-        listing
-            .files()
-            .find(|(_, file)| !held.get(&file.blob).copied().unwrap_or(false))
-            .map_or(Ok(()), |(path, _)| Err(Self::missing_file(layer, path)))
-    }
-
     /// Step 4: the entry for `tree`, read or written.
     fn entry(
         &self,
@@ -360,7 +315,10 @@ impl<'a> PinnedTreeReader<'a> {
         }
         let temp =
             TempEntry::create(self.cache).map_err(|error| self.cache_failure(layer, error))?;
-        self.write_tree(layer, top, &temp, listing, format)?;
+        write_tree(self.git, top, &temp, listing, format).map_err(|failure| match failure {
+            WriteFailure::Tree(failure) => Self::tree_failure(layer, &failure),
+            WriteFailure::Cache(error) => self.cache_failure(layer, error),
+        })?;
         let (contents, env_files) = Self::verified(layer, temp.dir(), listing, format).map_err(
             |refusal| match refusal {
                 Refusal::Named(diagnostic) => diagnostic,
@@ -389,110 +347,6 @@ impl<'a> PinnedTreeReader<'a> {
             // Another process published it first: it is checked like any entry in the cache.
             Published::Existing(dir) => existing(dir).map(|found| (found, vec![])),
         }
-    }
-
-    /// Writes every file of `listing` into `temp` from the tree's own blobs, each checked against
-    /// its id.
-    fn write_tree(
-        &self,
-        layer: &PinnedLayer<'_>,
-        top: &Path,
-        temp: &TempEntry<'_>,
-        listing: &TreeListing,
-        format: ObjectFormat,
-    ) -> Step<()> {
-        let ids = listing.blob_ids();
-        let contents = self
-            .git
-            .cat_file_batch(top, &ids)
-            .map_err(|failure| Self::read_failure(layer, &failure))?;
-        let blobs = Self::blobs(layer, listing, format, ids.len(), contents)?;
-        for (path, file) in listing.files() {
-            let bytes = blobs
-                .get(&file.blob)
-                .ok_or_else(|| Self::missing_file(layer, path))?;
-            temp.write_file(path, bytes, file.executable)
-                .map_err(|error| self.cache_failure(layer, error))?;
-        }
-        Ok(())
-    }
-
-    /// The content of each blob by id, once each has been checked to hash to its id.
-    fn blobs(
-        layer: &PinnedLayer<'_>,
-        listing: &TreeListing,
-        format: ObjectFormat,
-        asked: usize,
-        contents: Vec<ObjectContent>,
-    ) -> Step<BTreeMap<ObjectId, Vec<u8>>> {
-        let wrong = |what: &str| {
-            cannot_read_pinned(
-                Self::source_text(layer),
-                layer.git_ref,
-                Some(Stripped::from_untrusted(what)),
-            )
-        };
-        if contents.len() != asked {
-            return Err(wrong("git answered for another number of blobs"));
-        }
-        contents
-            .into_iter()
-            .map(|content| match content {
-                ObjectContent::Present {
-                    id,
-                    kind: ObjectKind::Blob,
-                    bytes,
-                } if BlobId::of(format, &bytes).id() == id => Ok((id, bytes)),
-                ObjectContent::Present { .. } => Err(wrong("a blob does not match its id")),
-                ObjectContent::Missing { id } => Err(listing
-                    .files()
-                    .find(|(_, file)| file.blob == id)
-                    .map_or_else(
-                        || wrong("a blob is missing"),
-                        |(path, _)| Self::missing_file(layer, path),
-                    )),
-            })
-            .collect()
-    }
-
-    /// Reads an entry and compares it with the tree (spec §6): the walk with each file's blob id,
-    /// the files the walk cannot see read by their path, then the check of `alz-core`. The names
-    /// are judged first, as in every layer (§5.3 "File names").
-    fn verified(
-        layer: &PinnedLayer<'_>,
-        dir: &Dir,
-        listing: &TreeListing,
-        format: ObjectFormat,
-    ) -> Result<Verified, Refusal> {
-        let scan = dir.scan_against_tree(Purpose::Build, format);
-        let read: ReadLayer = scan_verdict(Purpose::Build, scan.clone()).map_err(|refusal| {
-            refusal
-                .file_name_diagnostic(Self::source_text(layer))
-                .map_or(Refusal::Differs, Refusal::Named)
-        })?;
-        // A skipped name that cannot be read as a regular file is absent from the entry, which
-        // `verify_entry` reports as a difference; a read that failed for any other reason says
-        // nothing about the entry and is a failed read, never a difference.
-        let skipped: BTreeMap<SafeRelPath, ObjectId> = listing
-            .skipped()
-            .map(|(path, _)| match dir.read_file(path, SKIPPED_FILE_CAP) {
-                Ok(bytes) => Ok(Some((path.clone(), BlobId::of(format, &bytes).id()))),
-                Err(ReadError::Missing | ReadError::NotRegular | ReadError::TooLarge) => Ok(None),
-                Err(ReadError::Io(_)) => Err(Refusal::Named(cannot_read_pinned(
-                    Self::source_text(layer),
-                    layer.git_ref,
-                    Some(Stripped::from_untrusted(
-                        "a file of the entry cannot be read",
-                    )),
-                ))),
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-        verify_entry(listing, &scan, &skipped)
-            .map_err(|_difference: EntryDifference| Refusal::Differs)?;
-        Ok(read.into_parts())
     }
 
     /// Step 5: the index entry. A folder at its name is the cache error; any other failure is

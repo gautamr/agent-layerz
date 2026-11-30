@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(run.stdout, "lint ok: team\n");
         let names = world.cache_names();
         assert_eq!(names.len(), 1, "{names:?}");
-        assert!(names[0].starts_with("git-"), "{names:?}");
+        assert!(names[0].starts_with("git2-"), "{names:?}");
     }
 
     #[test]
@@ -454,13 +454,12 @@ mod tests {
         );
     }
 
-    /// Spec §6 "Validating the stack": the refusals of a layer's files are the same for a `git:`
-    /// clone as for a working tree, with the cache's error for the second. A name that is not valid
-    /// UTF-8 is the error `layer` (the clone case with such a name is in `git_sources`, on Linux); a
-    /// name that is not a safe path is the error `cache` `cannot store '<source>' in the layer
-    /// cache at <dir>`, the name is never printed, and nothing is published to the cache.
+    /// Spec §6 "Validating the stack" and "Pinned `path:` layers": a `git:` layer is written from
+    /// its commit's tree, so a path that is not safe is refused as in a pinned layer: the error
+    /// `layer` `the git tree of layer '<source>' lists a path with a backslash, …`, the name is
+    /// never printed, and nothing is published to the cache.
     #[test]
-    fn a_clone_with_a_name_that_is_not_a_safe_path_is_the_cache_error_cannot_store() {
+    fn a_git_tree_with_a_path_that_is_not_safe_is_the_error_layer_and_nothing_is_published() {
         let world = World::new();
         world.commit("work", &[("layer.yaml", LAYER), ("a\\b.md", "text\n")]);
         let source = format!("git:file://{}@main", world.path("work").display());
@@ -470,8 +469,7 @@ mod tests {
         assert_eq!(
             run.stderr,
             format!(
-                "error [cache] cannot store '{source}' in the layer cache at {}\n",
-                world.path("xdg/agent-layerz").display()
+                "error [layer] the git tree of layer '{source}' lists a path with a backslash, a '.', '..' or '.git' segment; rename it\n"
             )
         );
         assert!(!run.stderr.contains("a\\b"), "{}", run.stderr);
@@ -479,7 +477,7 @@ mod tests {
             world
                 .cache_names()
                 .iter()
-                .all(|name| !name.starts_with("git-")),
+                .all(|name| !name.starts_with("git2-")),
             "{:?}",
             world.cache_names()
         );
@@ -567,7 +565,7 @@ mod tests {
             .collect();
         assert_eq!(split.len(), 2, "{names:?}");
         assert!(
-            split.iter().all(|(key, _)| key.starts_with("git-")),
+            split.iter().all(|(key, _)| key.starts_with("git2-")),
             "{names:?}"
         );
         assert_ne!(

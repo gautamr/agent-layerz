@@ -253,6 +253,9 @@ commit_identity:
   writes, so git never converts their line ends: a Windows checkout with `core.autocrlf=true`
   then gives the same bytes, and `alz check` passes. `alz check` fails when the block is missing
   or out of date; list `.gitattributes` in `protected_paths` to opt out.
+- A `git:` or `github:` layer is never checked out by git into the cache: `alz` writes it from
+  git's stored files, so no git setting of the machine (such as `core.autocrlf`) changes a byte
+  of it, and the same commit gives the same `layer.lock` everywhere.
 - The only git config it writes is the missing `user.name` and `user.email` in the repository's
   own `.git/config`, by `init` and `build --adopt`; never a global or system file.
 - It never reads credentials or `.env` files, and never stores secret values: MCP servers name

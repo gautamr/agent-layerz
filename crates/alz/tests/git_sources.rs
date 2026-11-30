@@ -35,15 +35,16 @@ mod tests {
     /// A fake `ssh` that never answers.
     const SSH_THAT_SLEEPS: &str = "#!/bin/sh\nexec sleep 300\n";
 
-    /// A `git` in front of the real one: it can fail a checkout, and it runs a command after one.
+    /// A `git` in front of the real one: it can fail the listing of the tree, and it runs a
+    /// command after the blobs were read.
     const WRAPPED_GIT: &str = r#"#!/bin/sh
-if [ "$3" = checkout ] && [ -n "$ALZ_FAIL_CHECKOUT" ]; then
-  echo "fatal: checkout exploded" >&2
+if [ "$1" = ls-tree ] && [ -n "$ALZ_FAIL_TREE" ]; then
+  echo "fatal: ls-tree exploded" >&2
   exit 1
 fi
 PATH="$ALZ_REAL_PATH" git "$@"
 status=$?
-if [ "$3" = checkout ] && [ -n "$ALZ_AFTER_CHECKOUT" ]; then eval "$ALZ_AFTER_CHECKOUT"; fi
+if [ "$1" = cat-file ] && [ "$2" = --batch ] && [ -n "$ALZ_AFTER_BLOBS" ]; then eval "$ALZ_AFTER_BLOBS"; fi
 exit $status
 "#;
 
@@ -709,13 +710,13 @@ exit $status
     }
 
     #[test]
-    fn a_checkout_that_fails_is_cannot_fetch_with_its_first_line() {
+    fn a_tree_read_that_fails_is_cannot_fetch_with_its_first_line() {
         let world = World::new();
         world.commit(LAYER);
         world.executable("bin/git", WRAPPED_GIT);
         let source = world.source_of_work("main");
         let setup = Setup {
-            extra_env: vec![("ALZ_FAIL_CHECKOUT", "1".into())],
+            extra_env: vec![("ALZ_FAIL_TREE", "1".into())],
             ..Setup::default()
         };
 
@@ -723,7 +724,7 @@ exit $status
 
         assert_eq!(
             message,
-            format!("error [source] cannot fetch '{source}': fatal: checkout exploded")
+            format!("error [source] cannot fetch '{source}': fatal: ls-tree exploded")
         );
         assert!(
             world
@@ -793,7 +794,7 @@ exit $status
         let source = world.source_of_work("main");
         let setup = Setup {
             extra_env: vec![(
-                "ALZ_AFTER_CHECKOUT",
+                "ALZ_AFTER_BLOBS",
                 format!("chmod 500 '{}'", world.cache_root().display()).into(),
             )],
             ..Setup::default()
@@ -806,7 +807,7 @@ exit $status
     }
 
     #[test]
-    fn a_clone_that_cannot_be_read_is_cannot_store_and_not_cannot_fetch() {
+    fn an_entry_that_cannot_be_written_is_cannot_store_and_not_cannot_fetch() {
         // The superuser ignores modes, so the failure this test makes cannot happen.
         if alz_test_support::running_as_root() {
             return;
@@ -816,7 +817,15 @@ exit $status
         world.executable("bin/git", WRAPPED_GIT);
         let source = world.source_of_work("main");
         let setup = Setup {
-            extra_env: vec![("ALZ_AFTER_CHECKOUT", "chmod 000 layer.yaml".into())],
+            // The entry's folder, which is every temporary folder but the clone's, takes no file.
+            extra_env: vec![(
+                "ALZ_AFTER_BLOBS",
+                format!(
+                    "for d in '{}'/.tmp-*; do [ -d \"$d/.git\" ] || chmod 500 \"$d\"; done",
+                    world.cache_root().display()
+                )
+                .into(),
+            )],
             ..Setup::default()
         };
 
@@ -910,7 +919,7 @@ exit $status
             world
                 .cache_names()
                 .iter()
-                .all(|name| !name.starts_with(".tmp-") && !name.starts_with("git-")),
+                .all(|name| !name.starts_with(".tmp-") && !name.starts_with("git2-")),
             "{:?}",
             world.cache_names()
         );

@@ -20,6 +20,14 @@ is built again).
   is missing or out of date` until you run `alz build` and commit the result, and `alz diff`
   shows the change. To opt out, list `.gitattributes` in `protected_paths`. A layer file that
   would be written to `.gitattributes` is the error `passthrough` (TASK-151.2.1).
+- A `git:` or `github:` layer is now written into the layer cache from git's stored files
+  instead of a checkout, so `core.autocrlf`, `core.eol`, an attributes file of the machine or
+  the layer's own `.gitattributes` can no longer change a byte of it, and the same commit gives
+  the same `layer.lock` on every machine. The cache entry is named `git2-<hash>@<commit>`:
+  every such layer is fetched once again, and the old `git-` entries are left in place and
+  can be deleted. A path in the layer's tree that is not safe is now the error `layer`
+  (`the git tree of layer '<source>' lists a path with a backslash, …`), found before
+  anything is written (TASK-151.2.2).
 
 ## [0.2.0] - 2026-11-30
 

@@ -183,8 +183,8 @@ impl GitRunner {
         }
     }
 
-    /// Clones `source` into `destination` without checking anything out of the ordinary: a
-    /// remote source is given `-c protocol.file.allow=never`.
+    /// Clones `source` into `destination` without a checkout (`--no-checkout`): the files are
+    /// read from the objects. A remote source is limited to `https` and `ssh`.
     ///
     /// # Errors
     ///
@@ -252,16 +252,6 @@ impl GitRunner {
             | Outcome::Contents(_)
             | Outcome::Lines(_) => Err(mismatch()),
         }
-    }
-
-    /// Checks `commit` out in `repository`, detached.
-    ///
-    /// # Errors
-    ///
-    /// The [`GitFailure`] of the call.
-    pub fn checkout(&self, repository: &Path, commit: &ObjectId) -> Result<(), GitFailure> {
-        self.run(&GitCall::Checkout { repository, commit })
-            .map(|_| ())
     }
 
     /// The top level of the work tree that holds `directory`.
