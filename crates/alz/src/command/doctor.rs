@@ -16,7 +16,7 @@ use alz_core::live::Built;
 use alz_core::{Diagnostics, Stripped};
 use alz_io::{
     Purpose, ToolRunner, blocked_folders, claude_account_folders, client_root_of,
-    observe_ancestors, observe_client_root, observe_workspace,
+    observe_ancestors, observe_client_root, observe_memory_store, observe_workspace,
 };
 
 use crate::command::Surroundings;
@@ -48,6 +48,10 @@ fn facts_of(surroundings: Surroundings<'_>, root: &Path, pipeline: Pipeline) -> 
         .as_ref()
         .map(|computed| Built::of(&computed.merged));
     let manifest = pipeline.manifest.as_ref();
+    let memory = pipeline
+        .computed
+        .as_ref()
+        .and_then(|computed| computed.rendered.memory());
     let builds_for_claude =
         manifest.is_none_or(|manifest| manifest.targets().contains(alz_core::target::claude()));
     let client_root = manifest
@@ -71,6 +75,7 @@ fn facts_of(surroundings: Surroundings<'_>, root: &Path, pipeline: Pipeline) -> 
         }),
         ancestors: observe_ancestors(root, client_root.as_deref()),
         blocked: blocked_folders(surroundings.env),
+        memory: memory.map(|store| observe_memory_store(surroundings.env, store)),
         build: pipeline.diagnostics,
     }
 }

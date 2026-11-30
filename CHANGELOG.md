@@ -6,11 +6,24 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
-The next release is 0.3.0, a minor bump: it adds a value to the layer format and a section to
-the generated `AGENTS.md`, writes a new block into `.gitattributes`, and adds a check that fails
+The next release is 0.3.0, a minor bump: it adds a value and a field to the layer format and a
+section to the generated `AGENTS.md`, writes a new key into `.claude/settings.json` for a
+repository that opts in, writes a new block into `.gitattributes`, and adds a check that fails
 until the repository is built again.
 
 ### Added
+
+- A project memory store, opt-in with `memory: {id: <id>}` in the repository's `layer.yaml` (spec
+  §7.14, decision-47, TASK-153.3). The build writes `autoMemoryDirectory`, written from `~/`, into
+  the committed `.claude/settings.json`: `~/.local/share/agent-layerz/memory/<client>/<id>/`, where
+  `<client>` is the stack's private `kind: client` layer outside the repository, or `_` when there
+  is none, so every Claude account on a machine reaches the same memory. The id follows the account
+  name rule and an error never prints it. `AGENTS.md` gains a `Project memory` section of one line
+  that names the store and its `handoff/latest.md`; `alz ls` lists the store and `alz doctor` says
+  whether its folder exists. A stack with several such client layers fails with the error `memory`;
+  a layer that sets `block_reads_outside` together with `memory` gets the warning `claude-memory`.
+  A repository without `memory` builds the same bytes as before. A layer that declares `memory`
+  fails on 0.2.0 with a schema error.
 
 - `commit_identity: each-person`, the second form of the field, for a repository or a client's
   layer that several people commit in (spec §7.12, decision-44, TASK-151.3). Any layer may declare
@@ -25,6 +38,9 @@ until the repository is built again.
 
 ### Changed
 
+- `autoMemoryDirectory` is now a generated key: a layer that sets it in `settings.yaml` fails the
+  build with `'claude.autoMemoryDirectory' is set through memory.id in the repo manifest`, with or
+  without `memory`. Set the folder through `memory.id`, or in your own user settings.
 - A checkout on Windows (Git for Windows sets `core.autocrlf=true`) turned every line feed of the
   generated files into CR LF, so `alz check` failed and `alz build` refused to overwrite them.
   `alz build` now keeps a block of `-text` lines at the end of `.gitattributes` for

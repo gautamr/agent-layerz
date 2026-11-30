@@ -1,6 +1,6 @@
 # LAYERING-SPEC.md — Layered agent configuration for any client and project
 
-**Status:** Draft v1 · 2026-11-30 (§4.6 local output and §7.14 project memory and handoff are planned: TASK-153, decision-47; both change generated output and the layer format, so they need a minor version. §7.12 commit identity added; needs agent-layerz 0.2.0.
+**Status:** Draft v1 · 2026-11-30 (§4.6 local output and the handoff of §7.14 are planned: TASK-153, decision-47; the project memory store of §7.14 and its Claude wiring are built by TASK-153.3; all change generated output and the layer format, so they need a minor version. §7.12 commit identity added; needs agent-layerz 0.2.0.
 Its `each-person` form, for repositories that several people commit in, is built by
 TASK-151.3 (decision-44) and needs agent-layerz 0.3.0; it changes the layer format and the
 generated `AGENTS.md`, and the CHANGELOG records it.
@@ -627,6 +627,8 @@ budgets:
 options:
   commit_generated: true                       # default true (§8.3)
   strict_slots: true                           # missing slot = error (else warning)
+memory:                                        # optional; absent: alz wires no memory (§7.14)
+  id: billing-api                              # the project's memory id
 ```
 
 Supported `source` schemes: `path:`, `github:owner/repo@ref`, `git:<url>@ref`.
@@ -657,7 +659,11 @@ repository without `layer.yaml` is the error `no-manifest`.
   float without a fractional part, such as `2.0` or `1e3`, counts as a whole number (decision-28).
 - `options.commit_generated` and `options.strict_slots` are `true` or `false`, and `true` when
   absent.
-- `mcp`, `workspace`, `budgets` and `options` are mappings with only the fields above.
+- `memory.id` (built, TASK-153.3) is required when `memory` is there and follows the account name
+  rule (§7.13 "Account names"): a missing, non-text or malformed `id` is an error that names
+  `memory.id` and never prints the value. `memory` opts in to the project memory store (§7.14).
+  A `memory` that is null counts as absent.
+- `mcp`, `workspace`, `budgets`, `options` and `memory` are mappings with only the fields above.
 - An optional field or section whose value is null, written as nothing, `~` or `null`, counts as
   absent (an empty `mcp:` is no `mcp`). A required field that is null, such as `stack:` with
   nothing after it, is reported as missing.
@@ -1651,7 +1657,9 @@ layer.
 **First-class keys** are refused with the file that sets them instead
 (`'<path>' is set through <file>`):
 - Claude: `permissions`, `hooks`, `model`, `enabledMcpjsonServers`, `disabledMcpjsonServers`,
-  `enableAllProjectMcpServers` and `disableAllHooks`.
+  `enableAllProjectMcpServers`, `disableAllHooks` and `autoMemoryDirectory` (a generated key,
+  set through `memory.id` in the repo manifest, §7.14; built, TASK-153.3). The build refuses it
+  with or without `memory`, so no layer chooses the folder Claude keeps memory in.
 - Codex: `model`, `mcp_servers`, `hooks`, `approval_policy` and `sandbox_mode`; `features.hooks`,
   `features.codex_hooks`, `**.features.hooks` and `**.features.codex_hooks`.
 
@@ -2784,11 +2792,13 @@ variables (§7.9) can fail a build that passes today, so it needs a release note
 user config, the allow state and the commands in §10 are new user-facing surface;
 generated output does not change, and the cache index lives in the cache.
 
-### 7.14 Project memory and handoff (planned)
+### 7.14 Project memory and handoff
 
-*Planned: TASK-153, decision-47. The tool facts are in `docs/target-facts.md` §19. Nothing
-here is built. TASK-153.3 builds the store and its wiring, TASK-153.4 the handoff, TASK-153.6 the
-Codex wiring and TASK-153.7 the provider contract and its verbs.*
+*TASK-153, decision-47. The tool facts are in `docs/target-facts.md` §19. Built by TASK-153.3: the
+store, `memory.id`, the Claude wiring (`autoMemoryDirectory`, the floor warning), the `AGENTS.md`
+line, and the store in `alz ls` and `alz doctor`. Planned: the handoff (TASK-153.4), the Codex
+wiring (TASK-153.6) and the provider contract and its verbs (TASK-153.7); each is marked where it
+stands below.*
 
 Agent tools keep their own memory per account: Claude's auto memory defaults to a folder inside the
 account folder (target-facts §19.1), and Codex keeps its memories in `CODEX_HOME` (§19.3). Switching
@@ -2811,20 +2821,42 @@ share a store, because `<client>` is part of its path and alz never routes a not
 (TASK-45). The store holds the tool's memory index and notes, `handoff/` (below) and, later,
 `inbox/` for notes waiting for review. alz never reads the store during a build; the build only names it.
 
+Built (TASK-153.3). The path is written with a trailing `/`. The client layer is each layer after
+the first that is `kind: client`, private or confidential, and outside the repository (the rule of
+§7.13 "Who may declare it", whether or not the layer declares an account). When several layers
+qualify, no client segment can be chosen without routing across clients, so the build fails with
+the error `memory` at `layer.yaml`, naming the layers and writing nothing; the stack keeps one
+client layer. `alz ls` and `alz doctor` show the store (§10.3). The store is not created by the
+build, so a build writes nothing outside the repository.
+
 **Wiring each target.** With `memory` set:
 - Claude: `.claude/settings.json` gets `autoMemoryDirectory` with the store's path written from `~/`,
   so it is the same text on every machine and needs no local output (target-facts §19.1: honoured from
   the committed project file, `~/` expanded). `autoMemoryDirectory` becomes a generated key: a layer
-  that sets it in `settings.yaml` gets the error of §7.9 for generated keys. A layer that sets the floor
+  that sets it in `settings.yaml` gets the error of §7.9 for first-class keys, naming the layer
+  (`'claude.autoMemoryDirectory' is set through memory.id in the repo manifest`). A layer that sets the floor
   field `blockReadsOutsideWorkingDirectories` (§7.6) together with `memory` gets a build warning,
   because Claude then neither loads nor saves memory in a folder that repository settings choose
   (§19.1); the person then sets `autoMemoryDirectory` in their own user settings instead.
-- Codex (with the Codex adapter, TASK-126): a `SessionStart` hook prints the store's index and the
-  latest handoff, because Codex's own memories cannot be moved (§19.3); `writable_roots` gets the store.
+  Built (TASK-153.3): the warning is `claude-memory` (§10.1), one for each layer that sets
+  `block_reads_outside`, placed at that layer's `permissions.yaml`; the key is still written and
+  the build succeeds.
+- Codex (with the Codex adapter, TASK-126; planned, TASK-153.6): a `SessionStart` hook prints the
+  store's index and the latest handoff, because Codex's own memories cannot be moved (§19.3);
+  `writable_roots` gets the store.
 - Every target: `AGENTS.md` gets one line that names the store and its `handoff/latest.md`, so an agent
-  whose hooks do not run still finds them.
+  whose hooks do not run still finds them. Built (TASK-153.3): the line is the only text of a section
+  `## Project memory`, placed after the layers' sections and before the Commits section (§7.12),
+  which stays the last. It counts towards the instruction budgets and reads, with the store's path
+  written from `~/` as in `autoMemoryDirectory`:
 
-**Handoff.** A handoff record is a Markdown file with a fixed shape: frontmatter with `session`,
+  ```markdown
+  ## Project memory
+
+  Project memory is kept outside this repository, in `<store>`; the latest handoff is `<store>handoff/latest.md`.
+  ```
+
+**Handoff.** *(Planned, TASK-153.4; nothing here is built.)* A handoff record is a Markdown file with a fixed shape: frontmatter with `session`,
 `tool`, `event` (`stop`, `pre-compact`, `post-compact`, `session-end` or `explicit`) and `written`
 (UTC), then four parts with fixed headings: `Done`, `Files touched`, `Open items`, `Next step`
 (TASK-49). It never names an account. Records live in the store's `handoff/` folder, one per session
@@ -2843,12 +2875,12 @@ account or tool starts from it. Memory hooks are never `locked` and never `on_fa
 cannot run (on Windows without Git Bash, §7.5 and TASK-151.6) loses only its capture, never the
 session. Hook scripts need no alz binary, because teammates never run alz.
 
-**Secrets.** Every path by which store content leaves the machine's store is scanned with the secret
+**Secrets.** *(Planned, TASK-47 and later tasks; nothing here is built.)* Every path by which store content leaves the machine's store is scanned with the secret
 scan of §9.2 first, and a finding stops it: committed agent memory (`alz check`, TASK-47), promotion of
 a lesson into a layer (TASK-46), and, when they come, migration, digest and sync. The store itself is
 created with mode `0700`.
 
-**Extension points.** Later features plug in without changing the above: a memory provider (an
+**Extension points.** *(Planned, TASK-153.7.)* Later features plug in without changing the above: a memory provider (an
 external store that supplies the store path and the restore command, behind a versioned contract like
 §8.0's), migration of existing memory into `inbox/` with a backup first, a digest of transcripts into
 candidate notes, curate and forget with a backup, and per-worktree resources for parallel agents. Each
@@ -2929,7 +2961,9 @@ layer that defines it.
 it returns its output, and does nothing else. It never reads or writes a file, starts a process,
 or reads the environment or the clock, so the same model and context give the same output. The
 context holds what the stack manifest says that is not a layer item: the additional directories,
-`workspace.hub` first and then `workspace.add_dirs` (§5.2). In Rust:
+`workspace.hub` first and then `workspace.add_dirs` (§5.2), and, when the manifest sets `memory`,
+the project store's path written from `~/` with a trailing `/` (§7.14; TASK-153.3). The core
+decides the store, because its client segment needs the layers' kinds, visibilities and places. In Rust:
 
 ```rust
 pub trait Adapter {
@@ -3098,7 +3132,9 @@ target-facts section each item relies on is given in brackets.
     `.claude/hooks/<layer>/<path inside hooks/>` with its executable bit, and the command is
     `"${CLAUDE_PROJECT_DIR}/<that path>"`. A `command:` is written with each `${PROJECT_DIR}`
     (§7.5) replaced by `${CLAUDE_PROJECT_DIR}`;
-  - `model`: the Claude model of the default alias (§7.8).
+  - `model`: the Claude model of the default alias (§7.8);
+  - `autoMemoryDirectory`: the project store's path, written from `~/`, when the manifest sets
+    `memory` (§7.14; built, TASK-153.3).
 
   `settings.yaml` cannot set any of these keys (§7.9).
 - **`.mcp.json`** [§7]: written when a server is enabled.
@@ -3528,7 +3564,9 @@ How values print in these messages:
 | `layer` | error | a file or folder name with a control or format character (§5.3), a source of a generated header that holds a control or format character or `-->` (§4.3) |
 | `passthrough` | error | a passthrough path that is the path of a generated file after case folding (§4.3, §7.11) |
 | `target` | error | a target that has no adapter (§8); from TASK-109, adapter output that fails an output check of §8.0; from TASK-127, a security item a target cannot enforce that its layers did not opt out of (§8.0) |
+| `memory` | error | several client layers that may declare an account, so a `memory.id` has no one client for its store (§7.14) |
 | `claude-agent` | error | an agent with an empty tools list, whose model is not a Claude model value, or with a native whole number beyond 64 bits, which alz cannot write (§8.1) |
+| `claude-memory` | warning | a layer that sets `block_reads_outside` while the manifest sets `memory`: Claude then neither loads nor saves memory in the project store (§7.14) |
 | `tool-scope` | warning | an agent tool with a scope, which Claude cannot keep (§8.1) |
 | `hook-on-fail` | warning | `on_fail: deny` on an event where Claude cannot block, or cannot block on a crash (§8.1); from TASK-127 for unlocked hooks only, and a locked one is the error `target` (§8.0) |
 | `adopt` | error, or note | `--adopt` without a repo layer inside the repository, each problem of the adoption plan; the note says how a native file was adopted (§4.3) |
@@ -3543,7 +3581,7 @@ two kinds of code:
   meaning the tables above give it;
 - an adapter's own code, `<id>-<word>`: the adapter's target id (§5.2), `-`, and groups of
   lower-case ASCII letters and digits joined by single `-`, at most 64 characters in all. The
-  Claude adapter's own code is `claude-agent`. A code that the tables give to the core is never an
+  Claude adapter's own codes are `claude-agent` and `claude-memory`. A code that the tables give to the core is never an
   adapter's own code, even when it starts with an adapter's id and `-`, so an adapter with the id
   `account` cannot raise `account-allow`. The tables list the codes of the adapters built into alz.
 
@@ -3809,6 +3847,9 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
   specific layer that contributed to the item.
 - Items are in name order, hooks in stack and file order, and servers in `mcp.enable` order. The
   slot stubs are listed with the skills, with `slot stub` for their layer (TASK-55.6).
+- When the manifest sets `memory` (§7.14; built, TASK-153.3) a seventh section follows, `memory
+  (1)`, with one line in the same shape: `  store` padded to 28 characters, then the project
+  store's path written from `~/`. Without `memory` the output is the six sections only.
 - `--live` needs the `claude` target, else `error [ls] --live needs the claude target`. It prints
   a blank line and `asking <bin> what it loads here (one short model call)…`, then runs `<bin>`
   (`ALZ_CLAUDE_BIN`, else `claude`) once in the repository. The arguments are `-p "Reply with
@@ -3906,6 +3947,11 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
   repo; it should not be (its .claude/ and AGENTS.md would load in every repo)`.
 - For each `workspace.add_dirs` entry, `warning: workspace dir <dir> does not exist (<path>)`, or
   `note: <dir>/.claude has <kinds>; they load only if you pass --add-dir <dir> yourself`.
+- When the manifest sets `memory` (§7.14; built, TASK-153.3), after the workspace lines:
+  `memory store: <store> (exists)` or `memory store: <store> (not created yet)`, with `<store>`
+  the path written from `~/`; `warning: memory store <store> exists and is not a folder`; or
+  `memory store: <store> (HOME is not an absolute path, so it was not looked at)`. Doctor looks at
+  the store's folder with `lstat` and opens nothing in it. None of these lines is a problem.
 - For each folder above the repository except the client root, `warning: <folder>/CLAUDE.md is
   loaded too (ancestor directory)`, and `warning: <folder> is a git repo with .claude/; its skills
   or agents may load in this repo`.

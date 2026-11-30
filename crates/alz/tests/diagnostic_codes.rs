@@ -471,6 +471,42 @@ mod tests {
                     "- id: x\n  event: stop\n  command: echo\n  on_fail: deny\n",
                 )],
             ),
+            build(
+                "memory",
+                "error",
+                &[
+                    (
+                        "repo/layer.yaml",
+                        "stack:\n  - source: path:../personal\n  - source: path:../client-a\n  - source: path:../client-b\n  - source: path:./.layer\ntargets: [claude]\nmemory:\n  id: shop-api\n",
+                    ),
+                    (
+                        "personal/layer.yaml",
+                        "name: personal\nkind: personal\nvisibility: private\n",
+                    ),
+                    (
+                        "client-a/layer.yaml",
+                        "name: client-a\nkind: client\nvisibility: private\n",
+                    ),
+                    (
+                        "client-b/layer.yaml",
+                        "name: client-b\nkind: client\nvisibility: private\n",
+                    ),
+                ],
+            ),
+            build(
+                "claude-memory",
+                "warning",
+                &[
+                    (
+                        "repo/layer.yaml",
+                        "stack:\n  - source: path:./.layer\ntargets: [claude]\nmemory:\n  id: shop-api\n",
+                    ),
+                    (
+                        "repo/.layer/permissions.yaml",
+                        "block_reads_outside: true\n",
+                    ),
+                ],
+            ),
             running(
                 "adopt",
                 "error",

@@ -8,6 +8,7 @@ use std::fmt;
 
 use crate::item::Skill;
 use crate::layer::LayerName;
+use crate::memory::MemoryStore;
 use crate::merge::{Merged, Traced};
 use crate::untrusted_text::Stripped;
 
@@ -185,6 +186,18 @@ impl Listing {
             (Section::Mcp, &self.mcp),
         ]
     }
+}
+
+/// The `memory` section that follows the six when the manifest sets `memory` (§7.14, §10.3): its
+/// count and one line, `store` and the store's path from `~/` in the place of the layer.
+#[must_use]
+pub fn memory_section(store: &MemoryStore) -> String {
+    format!(
+        "memory (1)\n  {:<width$} {}\n",
+        "store",
+        store.path(),
+        width = NAME_WIDTH
+    )
 }
 
 impl fmt::Display for Listing {
