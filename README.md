@@ -49,7 +49,8 @@ to write one.
 | Accounts | Starting a tool with the account a repository's layers name | 🔜 |
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
 | Install | From source | ✅ |
-| Install | Release binaries, Homebrew and mise | 🔜 |
+| Install | Release binaries and mise | ✅ |
+| Install | Homebrew | 🔜 |
 
 The version is 0.x: formats can still change between minor versions. The full design, merge
 rules and acceptance tests are in [docs/LAYERING-SPEC.md](docs/LAYERING-SPEC.md).
@@ -83,8 +84,7 @@ brew install gautamr/tap/alz
 
 ### mise
 
-🔜 Available from the first binary release. [mise](https://mise.jdx.dev) installs the binary
-from the GitHub release:
+✅ [mise](https://mise.jdx.dev) installs the binary from the GitHub release:
 
 ```sh
 mise use -g github:gautamr/agent-layerz
