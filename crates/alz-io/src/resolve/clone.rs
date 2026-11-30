@@ -1,6 +1,6 @@
 //! A `git:` or `github:` layer in the cache (spec §5.3 "Cache integrity", §6): read from the
-//! entry the lock pins, or cloned once into a temporary entry, checked out at the commit and
-//! published as `git-<key>@<commit>`.
+//! entry the lock pins, or cloned once without a checkout into a temporary folder, written into a
+//! temporary entry from the commit's blobs, and published as `git2-<key>@<commit>`.
 //!
 //! Every failure is a diagnostic of the spec's own kinds: a failed git step is `source`
 //! ("A failed fetch"), a name that is not valid UTF-8 is the §5.3 `layer` error, and a failure to
@@ -11,18 +11,22 @@ use std::fmt;
 use std::path::PathBuf;
 
 use alz_core::cache::{CacheLocation, EntryName};
-use alz_core::git::FetchFailureLine;
+use alz_core::git::{FetchFailureLine, ObjectFormat, TreeListing};
 use alz_core::layer::{LayerContents, Purpose, ReadLayer, scan_verdict};
 use alz_core::lock::{ContentHash, Integrity, LockedLayer, ObjectId, verify};
 use alz_core::path::SafeRelPath;
 use alz_core::stack::resolution_failure::{
     cache_differs_from_clone, cache_differs_from_lock, cannot_fetch, cannot_store,
+    pinned_tree_refused,
 };
 use alz_core::stack::{CloneOrigin, GitRef, Source};
 use alz_core::{Diagnostic, Diagnostics, Stripped};
 
 use crate::fs::{CacheDir, CacheError, Dir, Published, TempEntry};
 use crate::git::{GitFailure, GitRunner, ReadScope};
+use crate::resolve::tree_entry::{
+    Refusal, TreeFailure, WriteFailure, require_blobs, verified, write_tree,
+};
 
 /// The `github:` or `git:` entry of the stack to resolve.
 #[derive(Debug, Clone, Copy)]
@@ -286,23 +290,41 @@ impl<'a> Fetcher<'a> {
         layer: &GitLayer<'_>,
         locked_sha: Option<ObjectId>,
     ) -> Step<FetchedLayer> {
-        let temp =
-            TempEntry::create(self.cache).map_err(|error| self.cache_failure(layer, error))?;
-        let clone = PathBuf::from(self.cache.real_path().as_str()).join(temp.name());
         let fail = |failure: GitFailure| Self::fetch_failure(layer, &failure);
+        // The clone has no checkout: its objects are read through git, and the folder is removed
+        // as soon as the entry is written, or when a step fails.
+        let clone =
+            TempEntry::create(self.cache).map_err(|error| self.cache_failure(layer, error))?;
+        let path = PathBuf::from(self.cache.real_path().as_str()).join(clone.name());
         git.clone_source(
             layer.origin.transport(),
             OsStr::new(layer.origin.argument()),
-            &clone,
+            &path,
         )
         .map_err(fail)?;
         let rev = locked_sha.map_or_else(|| layer.git_ref.clone(), |sha| GitRef::of_commit(&sha));
         let commit = git
-            .rev_parse_commit(&clone, ReadScope::CacheEntry, &rev)
+            .rev_parse_commit(&path, ReadScope::CacheEntry, &rev)
             .map_err(fail)?
             .ok_or_else(|| cannot_fetch(Self::source_text(layer), None))?;
-        git.checkout(&clone, &commit).map_err(fail)?;
-        let (contents, env_files) = self.read(layer, temp.dir())?;
+        let tree = git
+            .rev_parse_tree(&path, &commit)
+            .map_err(fail)?
+            .ok_or_else(|| cannot_fetch(Self::source_text(layer), None))?;
+        let entries = git.ls_tree_recursive(&path, &tree).map_err(fail)?;
+        let listing = TreeListing::from_entries(&entries)
+            .map_err(|refusal| pinned_tree_refused(refusal, Self::source_text(layer)))?;
+        require_blobs(git, &path, &listing)
+            .map_err(|failure| Self::tree_failure(layer, &failure))?;
+        let temp =
+            TempEntry::create(self.cache).map_err(|error| self.cache_failure(layer, error))?;
+        let format = ObjectFormat::of(&commit);
+        write_tree(git, &path, &temp, &listing, format).map_err(|failure| match failure {
+            WriteFailure::Tree(failure) => Self::tree_failure(layer, &failure),
+            WriteFailure::Cache(error) => self.cache_failure(layer, error),
+        })?;
+        drop(clone);
+        let (contents, env_files) = self.verified(layer, temp.dir(), &listing, format)?;
         let name = EntryName::Git {
             key: layer.origin.key(),
             commit,
@@ -338,6 +360,36 @@ impl<'a> Fetcher<'a> {
                 }
             }
         }
+    }
+
+    /// A failure to read the tree as `cannot fetch '<source>': <line>`.
+    fn tree_failure(layer: &GitLayer<'_>, failure: &TreeFailure) -> Diagnostic {
+        cannot_fetch(
+            Self::source_text(layer),
+            failure
+                .detail()
+                .and_then(|line| FetchFailureLine::from_stderr(line.as_str().as_bytes())),
+        )
+    }
+
+    /// The entry just written, compared with the tree it was written from.
+    fn verified(
+        &self,
+        layer: &GitLayer<'_>,
+        dir: &Dir,
+        listing: &TreeListing,
+        format: ObjectFormat,
+    ) -> Step<(LayerContents, Vec<SafeRelPath>)> {
+        verified(dir, listing, format, &Self::source_text(layer), || {
+            cannot_store(Self::source_text(layer), self.cache_root())
+        })
+        .map_err(|refusal| match refusal {
+            Refusal::Named(diagnostic) => diagnostic,
+            Refusal::Differs => cannot_fetch(
+                Self::source_text(layer),
+                FetchFailureLine::from_stderr(b"the entry written for the tree does not match it"),
+            ),
+        })
     }
 }
 

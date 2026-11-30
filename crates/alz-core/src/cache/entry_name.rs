@@ -67,7 +67,7 @@ pub struct EntryNameError;
 impl fmt::Display for EntryName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Git { key, commit } => write!(formatter, "git-{}@{commit}", hex::encode(&key.0)),
+            Self::Git { key, commit } => write!(formatter, "git2-{}@{commit}", hex::encode(&key.0)),
             Self::Tree(tree) => write!(formatter, "tree2@{tree}"),
             Self::PathIndex { dir, commit } => {
                 write!(formatter, "pathref@{}-{commit}", hex::encode(&dir.0))
@@ -83,7 +83,7 @@ impl TryFrom<&str> for EntryName {
         let object = |text: &str| ObjectId::try_from(text).map_err(|_not_an_id| EntryNameError);
         let digest = |text: &str| hex::decode::<32>(text).ok_or(EntryNameError);
         match (
-            text.strip_prefix("git-"),
+            text.strip_prefix("git2-"),
             text.strip_prefix("tree2@"),
             text.strip_prefix("pathref@"),
         ) {
@@ -134,7 +134,7 @@ mod tests {
                 commit: commit()
             }
             .to_string(),
-            format!("git-bc40893b43beea6303cb93d2e61df787840b4e09dcf293506e68491b9a082686@{SHA1}")
+            format!("git2-bc40893b43beea6303cb93d2e61df787840b4e09dcf293506e68491b9a082686@{SHA1}")
         );
         // The standard SHA-256 vector: the key is the hash of the text and nothing else.
         assert_eq!(
@@ -143,7 +143,7 @@ mod tests {
                 commit: commit()
             }
             .to_string(),
-            format!("git-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad@{SHA1}")
+            format!("git2-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad@{SHA1}")
         );
     }
 
@@ -170,15 +170,15 @@ mod tests {
         let key = "ab".repeat(32);
         for bad in [
             "",
-            "git-",
+            "git2-",
             "tree@0123456789abcdef0123456789abcdef01234567",
             "tree2@",
             "tree2@xyz",
             "tree2@0123456789ABCDEF0123456789abcdef01234567",
-            &format!("git-{key}"),
-            &format!("git-{key}@"),
-            &format!("git-{key}@nothex"),
-            &format!("git-{}@{SHA1}", "ab".repeat(31)),
+            &format!("git2-{key}"),
+            &format!("git2-{key}@"),
+            &format!("git2-{key}@nothex"),
+            &format!("git2-{}@{SHA1}", "ab".repeat(31)),
             &format!("pathref@{key}@{SHA1}"),
             &format!("pathref@{key}-{SHA1}x"),
             &format!(".tmp-{SHA1}"),
