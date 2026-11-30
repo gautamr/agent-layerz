@@ -261,7 +261,10 @@ mod tests {
             .keys()
             .filter(|path| !before.contains_key(*path) && !path.starts_with(".git/"))
             .collect();
-        assert_eq!(created, ["AGENTS.md", "CLAUDE.md", "layer.lock"]);
+        assert_eq!(
+            created,
+            [".gitattributes", "AGENTS.md", "CLAUDE.md", "layer.lock"]
+        );
         let config = |tree: &std::collections::BTreeMap<String, alz_test_support::TreeFile>| {
             tree.get(".git/config").map(|file| file.bytes.clone())
         };
