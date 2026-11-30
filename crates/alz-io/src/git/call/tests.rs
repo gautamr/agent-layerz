@@ -39,6 +39,7 @@ fn a_remote_clone_allows_only_https_and_ssh_and_a_local_one_is_never_a_hard_link
             "protocol.ssh.allow=always",
             "clone",
             "--quiet",
+            "--no-checkout",
             "--",
             "-oProxyCommand=x",
             "/tmp/c"
@@ -54,6 +55,7 @@ fn a_remote_clone_allows_only_https_and_ssh_and_a_local_one_is_never_a_hard_link
         [
             "clone",
             "--quiet",
+            "--no-checkout",
             "--no-local",
             "--",
             "-oProxyCommand=x",
@@ -73,10 +75,6 @@ fn a_revision_follows_end_of_options() {
             repository,
             scope: ReadScope::CacheEntry,
             rev: &rev,
-        },
-        GitCall::Checkout {
-            repository,
-            commit: &commit,
         },
         GitCall::LsTreeAt {
             repository,
@@ -124,20 +122,6 @@ fn each_call_has_the_arguments_of_the_spec() {
             "--quiet",
             "--end-of-options",
             "main^{commit}"
-        ]
-    );
-    assert_eq!(
-        args(&GitCall::Checkout {
-            repository,
-            commit: &commit
-        }),
-        [
-            "-c",
-            "advice.detachedHead=false",
-            "checkout",
-            "--quiet",
-            "--end-of-options",
-            SHA
         ]
     );
     assert_eq!(

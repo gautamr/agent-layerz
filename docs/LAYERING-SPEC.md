@@ -1128,9 +1128,13 @@ is fetched once again.
    unpinned `path:` layer that holds a name that is not valid UTF-8 is the error `layer` of §5.3
    "File names"; one that holds a name that is not a safe path or a file that cannot be read is
    the error `layer` with the message `layer '<source>' holds a file that cannot be read or a name
-   that is not allowed`. The same two refusals for a `git:` or `github:` clone are the first the
-   error `layer` of §5.3 and then the error `cache` `cannot store '<source>' in the layer cache
-   at <dir>` (above); for an existing `tree2@` entry the first is that error `layer`, and the
+   that is not allowed`. For a `git:` or `github:` layer, which is written from its commit's tree (§6), a
+   name that is not valid UTF-8 is that error `layer`, and a name that is not a safe path, or two
+   paths that one file system would merge, is the error `layer` of "Pinned `path:` layers" (`the
+   git tree of layer '<source>' lists a path with a backslash, …`), found before anything is
+   written; a file of the written entry that cannot be read is the error `cache` `cannot store
+   '<source>' in the layer cache at <dir>` (above). For an existing `tree2@` entry the first is
+   that error `layer`, and the
    second is the "no longer matches git tree" error (`cached layer '<source>' no longer matches
    git tree <id>: its files in <dir> changed after they were cached; delete that directory and
    rebuild`, the error `cache`, no location).

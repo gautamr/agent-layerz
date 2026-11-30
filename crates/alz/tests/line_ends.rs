@@ -1,5 +1,5 @@
 //! Line ends on a Windows checkout (spec §4.3 "Line ends" and "The `.gitattributes` block",
-//! §13 item 33, TASK-151.2): the block of `-text` lines that keeps git from converting a byte of
+//! §13 item 34, TASK-151.2): the block of `-text` lines that keeps git from converting a byte of
 //! the files alz reads and writes, tested through the binary and real git. Git for Windows sets
 //! `core.autocrlf=true`; the tests set it the same way, in a clone or in a global configuration
 //! file of their own. Every run has its own home, cache and git configuration, and the layers are
@@ -50,6 +50,8 @@ mod tests {
             copy_tree(&fixture.join("personal"), &root.join("layer")).expect("copied");
             let world = Self { scratch, root };
             let source = if from_git {
+                // An attribute of the layer's own repository, which a checkout would apply.
+                world.put("layer/.gitattributes", "* text=auto\n");
                 world.git(&world.path("layer"), &["init", "-q"]);
                 world.git(&world.path("layer"), &["add", "-A"]);
                 world.git(&world.path("layer"), &["commit", "-q", "-m", "layer"]);
@@ -127,16 +129,22 @@ mod tests {
         }
 
         fn alz_in(&self, directory: &Path, arguments: &[&str]) -> Run {
+            self.alz_with(directory, arguments, "cache", "/dev/null")
+        }
+
+        /// `alz` with the cache folder `cache` below the root and `global` as the global git
+        /// configuration file, which a machine's own settings stand for.
+        fn alz_with(&self, directory: &Path, arguments: &[&str], cache: &str, global: &str) -> Run {
             let mut command: Command = cargo_bin_cmd!("alz");
             let output = command
                 .current_dir(directory)
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
                 .env("HOME", self.path("home"))
-                .env("XDG_CACHE_HOME", self.path("cache"))
+                .env("XDG_CACHE_HOME", self.path(cache))
                 .env("XDG_STATE_HOME", self.path("state"))
                 .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_GLOBAL", global)
                 .timeout(Duration::from_secs(60))
                 .args(arguments)
                 .output()
@@ -178,7 +186,7 @@ mod tests {
         }
     }
 
-    /// Spec §4.3 "Line ends", §13 item 33, TASK-151.2 AC 2: a `core.autocrlf=true` clone of a
+    /// Spec §4.3 "Line ends", §13 item 34, TASK-151.2 AC 2: a `core.autocrlf=true` clone of a
     /// built repository, with a hook script and a `git:` layer, holds no carriage return, and
     /// `alz check --skip-identity` passes on it.
     #[test]
@@ -500,5 +508,125 @@ mod tests {
             built.stderr
         );
         assert_eq!(read_tree(&world.path("repo")).expect("read"), before);
+    }
+
+    /// Spec §6 "A cached git entry": a `git:` layer is written to `git2-<hash>@<sha>` from its
+    /// blobs, with the modes of the tree, no `.git` and no temporary clone left.
+    #[test]
+    fn a_git_layer_is_written_from_its_blobs_with_the_tree_s_modes_and_no_clone_left() {
+        let world = World::new(true);
+        let built = world.alz(&["build"]);
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        let names = world.scratch.list("cache/agent-layerz");
+        assert_eq!(names.len(), 1, "{names:?}");
+        let entry = names.first().expect("an entry");
+        assert!(entry.starts_with("git2-"), "{names:?}");
+        let files = read_tree(&world.path("cache/agent-layerz").join(entry)).expect("read");
+        assert_eq!(
+            files.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                ".gitattributes",
+                "hooks/hooks.yaml",
+                "hooks/scripts/block-secrets.sh",
+                "hooks/scripts/format.sh",
+                "layer.yaml"
+            ]
+        );
+        assert!(files["hooks/scripts/block-secrets.sh"].executable);
+        assert!(!files["layer.yaml"].executable);
+        assert!(
+            !world
+                .scratch
+                .exists(format!("cache/agent-layerz/{entry}/.git"))
+        );
+    }
+
+    /// Spec §6, TASK-151.2 AC 3: whatever the machine's git configuration says (`core.autocrlf`,
+    /// `core.eol` with an in-tree `* text=auto`, a global attributes file with `* text eol=crlf`),
+    /// a fresh fetch gives the same entry bytes and the same `layer.lock`.
+    #[test]
+    fn a_git_layer_fetched_under_any_line_end_setting_gives_the_same_entry_and_the_same_lock() {
+        let world = World::new(true);
+        world.put("layer/hooks/scripts/format.sh", "#!/bin/sh\necho x\n");
+        world.git(&world.path("layer"), &["add", "-A"]);
+        world.git(&world.path("layer"), &["commit", "-q", "-m", "more"]);
+        let attributes = world.path("crlf-attributes");
+        world.put("crlf-attributes", "* text eol=crlf\n");
+        let settings = [
+            ("none", "[user]\n\tname = x\n".to_owned()),
+            ("autocrlf", "[core]\n\tautocrlf = true\n".to_owned()),
+            ("eol", "[core]\n\teol = crlf\n".to_owned()),
+            (
+                "attributes",
+                format!("[core]\n\tattributesFile = {}\n", attributes.display()),
+            ),
+        ];
+        copy_tree(&world.path("repo"), &world.path("pristine")).expect("copied");
+        let outcomes: Vec<_> = settings
+            .iter()
+            .map(|(name, config)| {
+                let repo = world.path(&format!("run-{name}"));
+                copy_tree(&world.path("pristine"), &repo).expect("copied");
+                world.put(&format!("global-{name}"), config);
+                let cache = format!("cache-{name}");
+                let built = world.alz_with(
+                    &repo,
+                    &["build"],
+                    &cache,
+                    world
+                        .path(&format!("global-{name}"))
+                        .to_str()
+                        .expect("text"),
+                );
+                assert_eq!(built.code, 0, "{name}: {}", built.stderr);
+                let names = world.scratch.list(format!("{cache}/agent-layerz"));
+                let entry = names.first().expect("an entry").clone();
+                (
+                    name,
+                    entry.clone(),
+                    read_tree(&world.path(&format!("{cache}/agent-layerz/{entry}"))).expect("read"),
+                    world.text(&format!("run-{name}/layer.lock")),
+                )
+            })
+            .collect();
+        let (_, first_entry, first_files, first_lock) = outcomes.first().expect("a run");
+        assert!(
+            first_files
+                .values()
+                .all(|file| !file.bytes.contains(&b'\r'))
+        );
+        for (name, entry, files, lock) in &outcomes {
+            assert_eq!(entry, first_entry, "{name}");
+            assert_eq!(files, first_files, "{name}");
+            assert_eq!(lock, first_lock, "{name}");
+        }
+    }
+
+    /// Spec §6: an entry of the earlier name `git-` is ignored and never removed; the layer is
+    /// fetched again under `git2-`.
+    #[test]
+    fn an_older_git_entry_is_ignored_and_stays_and_the_layer_is_fetched_again() {
+        let world = World::new(true);
+        let old = format!(
+            "cache/agent-layerz/git-{}@{}",
+            "0".repeat(64),
+            "0".repeat(40)
+        );
+        world.put(&format!("{old}/layer.yaml"), "name: stale\n");
+        let built = world.alz(&["build"]);
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        assert_eq!(world.text(&format!("{old}/layer.yaml")), "name: stale\n");
+        let names = world.scratch.list("cache/agent-layerz");
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.starts_with("git2-"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            names.iter().filter(|name| name.starts_with("git-")).count(),
+            1
+        );
     }
 }

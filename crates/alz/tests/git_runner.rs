@@ -164,6 +164,7 @@ printf '%b' "$ALZ_TEST_REPLY"
                 "protocol.ssh.allow=always",
                 "clone",
                 "--quiet",
+                "--no-checkout",
                 "--",
                 "-oProxyCommand=evil",
                 "/tmp/destination"
@@ -177,7 +178,15 @@ printf '%b' "$ALZ_TEST_REPLY"
         result.unwrap();
         assert_eq!(
             call.argv,
-            ["clone", "--quiet", "--no-local", "--", "/src", "/dst"]
+            [
+                "clone",
+                "--quiet",
+                "--no-checkout",
+                "--no-local",
+                "--",
+                "/src",
+                "/dst"
+            ]
         );
 
         let (result, call) = recorded(&format!("{SHA}\\n"), no_vars, |git| {
@@ -198,20 +207,6 @@ printf '%b' "$ALZ_TEST_REPLY"
         assert!(
             call.pwd
                 .ends_with(repo.file_name().unwrap().to_str().unwrap())
-        );
-
-        let (result, call) = recorded("", no_vars, |git| git.checkout(repo, &commit));
-        result.unwrap();
-        assert_eq!(
-            call.argv,
-            [
-                "-c",
-                "advice.detachedHead=false",
-                "checkout",
-                "--quiet",
-                "--end-of-options",
-                SHA
-            ]
         );
     }
 
@@ -487,8 +482,8 @@ exit 0
         let home = dir.path().as_os_str().to_owned();
         let env = snapshot(&[("PATH", &path), ("HOME", &home), ("ALZ_TEST_LOG", &log)]);
         let git = GitRunner::with_launcher(launcher(), &env, Deadlines::STANDARD).expect("a git");
-        git.checkout(dir.path(), &ObjectId::try_from(SHA).unwrap())
-            .expect("the stand-in succeeds");
+        git.rev_parse_tree(dir.path(), &ObjectId::try_from(SHA).unwrap())
+            .expect_err("the stand-in prints no id");
         assert_eq!(lines(&dir.read("log").unwrap()), ["first", "first"]);
     }
 
@@ -875,7 +870,10 @@ exit 1
                 .unwrap(),
             None
         );
-        git.checkout(&clone, &commit).expect("a detached checkout");
+        assert!(
+            !dir.exists("clone/layer"),
+            "the clone is made without a checkout"
+        );
 
         let layer = SafeRelPath::try_from("layer").unwrap();
         let at = git.ls_tree_at(&clone, &commit, &layer).unwrap();

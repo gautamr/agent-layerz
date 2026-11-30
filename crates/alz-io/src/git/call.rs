@@ -66,11 +66,6 @@ pub(super) enum GitCall<'a> {
         repository: &'a Path,
         commit: &'a ObjectId,
     },
-    /// Check out `commit`, detached.
-    Checkout {
-        repository: &'a Path,
-        commit: &'a ObjectId,
-    },
     /// The top level of the work tree that holds `directory`.
     ShowToplevel { directory: &'a Path },
     /// The path of `directory` below that top level.
@@ -158,7 +153,6 @@ impl GitCall<'_> {
                 scope: ReadScope::CacheEntry,
                 ..
             }
-            | Self::Checkout { .. }
             | Self::Version => GitOperation::CacheRead,
             Self::RevParseCommit {
                 scope: ReadScope::PinnedTree,
@@ -200,7 +194,8 @@ impl GitCall<'_> {
                 };
                 [
                     guard,
-                    vec![os("clone"), os("--quiet")],
+                    // Nothing is checked out: the files come from the blobs (spec §6).
+                    vec![os("clone"), os("--quiet"), os("--no-checkout")],
                     local,
                     vec![os("--"), (*source).to_owned()],
                     vec![destination.as_os_str().to_owned()],
@@ -220,14 +215,6 @@ impl GitCall<'_> {
                 os("--quiet"),
                 os("--end-of-options"),
                 OsString::from(format!("{commit}^{{tree}}")),
-            ],
-            Self::Checkout { commit, .. } => vec![
-                os("-c"),
-                os("advice.detachedHead=false"),
-                os("checkout"),
-                os("--quiet"),
-                os("--end-of-options"),
-                OsString::from(commit.to_string()),
             ],
             Self::ShowToplevel { .. } => vec![os("rev-parse"), os("--show-toplevel")],
             Self::ShowPrefix { .. } => vec![os("rev-parse"), os("--show-prefix")],
@@ -262,7 +249,6 @@ impl GitCall<'_> {
             Self::Version | Self::Clone { .. } => None,
             Self::RevParseCommit { repository, .. }
             | Self::RevParseTree { repository, .. }
-            | Self::Checkout { repository, .. }
             | Self::LsTreeAt { repository, .. }
             | Self::LsTreeRecursive { repository, .. }
             | Self::CatFileBatchCheck { repository, .. }
@@ -283,7 +269,6 @@ impl GitCall<'_> {
             | Self::Clone { .. }
             | Self::RevParseCommit { .. }
             | Self::RevParseTree { .. }
-            | Self::Checkout { .. }
             | Self::ShowToplevel { .. }
             | Self::ShowPrefix { .. }
             | Self::LsTreeAt { .. }
@@ -309,7 +294,6 @@ impl GitCall<'_> {
             | Self::Clone { .. }
             | Self::RevParseCommit { .. }
             | Self::RevParseTree { .. }
-            | Self::Checkout { .. }
             | Self::ShowToplevel { .. }
             | Self::ShowPrefix { .. } => OutputLimit::Line,
         }
@@ -328,7 +312,7 @@ impl GitCall<'_> {
     pub(super) fn read(&self, output: &[u8]) -> Result<Outcome, UnreadableOutput> {
         match self {
             Self::Version => Ok(Outcome::Version(output.to_vec())),
-            Self::Clone { .. } | Self::Checkout { .. } => Ok(Outcome::Nothing),
+            Self::Clone { .. } => Ok(Outcome::Nothing),
             Self::RevParseCommit { .. } | Self::RevParseTree { .. } => {
                 std::str::from_utf8(single_line(output))
                     .ok()

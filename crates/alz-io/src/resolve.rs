@@ -7,6 +7,7 @@ mod locate;
 mod pinned_tree;
 mod placement;
 mod stack;
+mod tree_entry;
 
 pub use clone::{FetchedLayer, Fetcher, GitLayer, ReadHow};
 pub use locate::locate_git_source;
