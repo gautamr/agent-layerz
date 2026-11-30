@@ -110,6 +110,38 @@ mod tests {
     }
 
     #[test]
+    fn a_public_layer_that_declares_each_person_lints_ok() {
+        // §7.12: any layer may declare `each-person`; a named identity would be refused here.
+        let directory = with_layer(
+            "name: team\nkind: group\nvisibility: public\ncommit_identity: each-person\n",
+        );
+        let run = lint_layer(&directory, "layer");
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+        assert_eq!(run.stdout, "lint ok: team\n");
+    }
+
+    #[test]
+    fn a_commit_identity_text_other_than_each_person_names_the_field_and_not_the_value() {
+        for value in ["Each-Person", "zq-secret", "true", "7", "[zq-secret]"] {
+            let directory = with_layer(format!("{LAYER}commit_identity: {value}\n"));
+            let run = lint_layer(&directory, "layer");
+            assert_eq!(run.code, 1, "{value}");
+            assert!(
+                run.stderr.contains("error [layer] layer:layer.yaml:4:")
+                    && run.stderr.contains("commit_identity must be a mapping of name and email, or the text each-person"),
+                "{value}: {}",
+                run.stderr
+            );
+            for text in [&run.stdout, &run.stderr] {
+                assert!(
+                    !text.contains("zq-secret") && !text.contains("Each-Person"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_missing_layer_yaml_is_the_error_layer() {
         let directory = scratch();
         directory.make_dir("layer").expect("made");

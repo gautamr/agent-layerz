@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::account::{AccountNameError, AccountShapeError};
 use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message, Position, Where};
-use crate::identity::{EmailError, IdentityNameError};
+use crate::identity::{CommitIdentityShapeError, EmailError, IdentityNameError};
 use crate::item::{
     AgentRefusal, GlobError, HookRefusal, InstructionModeError, McpRefusal, PermissionRefusal,
     RuleModeError, SkillDescriptionError,
@@ -33,6 +33,8 @@ pub enum Refusal {
     IdentityName(IdentityNameError),
     /// The email of a commit identity.
     Email(EmailError),
+    /// The shape of a `commit_identity` value.
+    IdentityShape(CommitIdentityShapeError),
     /// An account name.
     AccountName(AccountNameError),
     /// The shape of an `account` value.
@@ -77,6 +79,7 @@ impl Refusal {
             Self::Visibility(error) => error.rule(),
             Self::IdentityName(error) => error.rule(),
             Self::Email(error) => error.rule(),
+            Self::IdentityShape(error) => error.rule(),
             Self::AccountName(error) => error.rule(),
             Self::AccountShape(error) => error.rule(),
             Self::GitRef(error) => error.rule(),
@@ -115,6 +118,7 @@ refusal_from! {
     VisibilityError => Visibility,
     IdentityNameError => IdentityName,
     EmailError => Email,
+    CommitIdentityShapeError => IdentityShape,
     AccountNameError => AccountName,
     AccountShapeError => AccountShape,
     GitRefError => GitRef,

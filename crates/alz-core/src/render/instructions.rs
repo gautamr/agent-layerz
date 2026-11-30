@@ -2,14 +2,14 @@
 //! header (§4.3). `CLAUDE.md` is the Claude adapter's file (§8.1), not the core's.
 //!
 //! `AGENTS.md` is the header, then one `## <Kind>: <name>` heading for each run of blocks of one
-//! layer with the blocks under it, then the Commits section of the winning commit identity
-//! (§7.12). The text is composed from the merged model alone, and the same model gives the same
+//! layer with the blocks under it, then the Commits section of the commit identity rule (§7.12):
+//! the named identity that won, or the rule that each person commits under their own. The text is composed from the merged model alone, and the same model gives the same
 //! bytes. Both budgets count the whole text, the Commits section included.
 
 use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
 use crate::identity::CommitIdentity;
 use crate::layer::LayerName;
-use crate::merge::{InstructionBlock, Merged, Traced};
+use crate::merge::{CommitRule, InstructionBlock, Merged, Traced};
 use crate::render::header::{SourceRef, Sources, html_header};
 use crate::render::sources::refs_of;
 use crate::render::tree::OutputPath;
@@ -42,16 +42,12 @@ impl AgentsMd {
     /// An error `layer` for each source of the header that holds a control or format character
     /// or `-->`, which would end the header's comment (§4.3).
     pub fn compose(merged: &Merged) -> Result<Self, Diagnostics> {
-        let commits = merged
-            .commit_identity()
-            .declared()
-            .origin()
-            .zip(merged.commit_identity().declared().winner());
+        let rule = merged.commit_rule();
         let origins = merged
             .instructions()
             .iter()
             .map(|block| block.value().origin())
-            .chain(commits.map(|(origin, _)| origin));
+            .chain(rule.origin());
         refs_of(origins).map(|refs| {
             let mut refs = refs.into_iter();
             let sources = refs.next().map_or_else(
@@ -60,7 +56,7 @@ impl AgentsMd {
             );
             let header = html_header(&sources);
             let blocks = blocks_text(merged.instructions());
-            let section = commits.map(|(_, (layer, identity))| commits_section(layer, identity));
+            let section = commits_section(&rule);
             Self(finish(std::iter::once(header).chain(blocks).chain(section)))
         })
     }
@@ -140,8 +136,17 @@ fn blocks_text(blocks: &[Traced<InstructionBlock>]) -> Vec<String> {
         .0
 }
 
-/// The Commits section (§7.12) for the identity `layer` declares.
-fn commits_section(layer: &LayerName, identity: &CommitIdentity) -> String {
+/// The Commits section of `rule` (§7.12), `None` when no layer declares a commit identity.
+fn commits_section(rule: &CommitRule<'_>) -> Option<String> {
+    match rule {
+        CommitRule::None => None,
+        CommitRule::Named { origin, identity } => Some(named_section(origin.layer(), identity)),
+        CommitRule::EachPerson { origin } => Some(each_person_section(origin.layer())),
+    }
+}
+
+/// The Commits section for the identity `layer` names.
+fn named_section(layer: &LayerName, identity: &CommitIdentity) -> String {
     [
         "## Commits".to_owned(),
         String::new(),
@@ -152,6 +157,21 @@ fn commits_section(layer: &LayerName, identity: &CommitIdentity) -> String {
         ),
         "- A commit made by an agent ends with a `Co-Authored-By:` trailer that names the agent. Use the trailer your tool adds; if it adds none, write one.".to_owned(),
         "- If `git var GIT_AUTHOR_IDENT` shows another identity, do not commit; report it.".to_owned(),
+        "- Bots that commit on the hosting service, such as release or CI bots, are exempt from this rule.".to_owned(),
+    ]
+    .join("\n")
+}
+
+/// The Commits section for the rule that each person commits under their own identity, declared by
+/// `layer`: it names no person and asks for no identity check.
+fn each_person_section(layer: &LayerName) -> String {
+    [
+        "## Commits".to_owned(),
+        String::new(),
+        format!(
+            "- Several people commit in this repository (declared by layer `{layer}`), each under their own git identity: a commit made in a local clone is authored and committed by the person who works in that clone, as that person's git config sets it. Never change `user.name` or `user.email`, and never commit locally under a CI, bot or shared identity."
+        ),
+        "- A commit made by an agent ends with a `Co-Authored-By:` trailer that names the agent. Use the trailer your tool adds; if it adds none, write one.".to_owned(),
         "- Bots that commit on the hosting service, such as release or CI bots, are exempt from this rule.".to_owned(),
     ]
     .join("\n")

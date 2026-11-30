@@ -192,6 +192,59 @@ fn case_26() -> Merged {
     )
 }
 
+/// Fixture 40: the first layer names an identity; the client layer (`repo-client`) or the repo
+/// layer (`repo-own`) declares `each-person`.
+fn case_40(repo: &str) -> Merged {
+    let personal = (
+        fixture!("40-commit-each-person/personal/layer.yaml"),
+        &[(
+            "instructions/00-core.md",
+            fixture!("40-commit-each-person/personal/instructions/00-core.md"),
+        )][..],
+        None,
+    );
+    match repo {
+        "repo-client" => model(
+            &[
+                personal,
+                (
+                    fixture!("40-commit-each-person/client/layer.yaml"),
+                    &[(
+                        "instructions/10-client.md",
+                        fixture!("40-commit-each-person/client/instructions/10-client.md"),
+                    )],
+                    None,
+                ),
+                (
+                    fixture!("40-commit-each-person/repo-client/.layer/layer.yaml"),
+                    &[(
+                        "instructions/50-repo.md",
+                        fixture!(
+                            "40-commit-each-person/repo-client/.layer/instructions/50-repo.md"
+                        ),
+                    )],
+                    None,
+                ),
+            ],
+            &["repo-client"],
+        ),
+        _ => model(
+            &[
+                personal,
+                (
+                    fixture!("40-commit-each-person/repo-own/.layer/layer.yaml"),
+                    &[(
+                        "instructions/50-repo.md",
+                        fixture!("40-commit-each-person/repo-own/.layer/instructions/50-repo.md"),
+                    )],
+                    None,
+                ),
+            ],
+            &["repo-own"],
+        ),
+    }
+}
+
 fn budgets(lines: Option<u64>, bytes: Option<u64>) -> Budgets {
     let yaml = format!(
         "stack:\n  - source: path:./.layer\nbudgets:\n{}{}",
@@ -255,6 +308,77 @@ fn the_commits_section_names_the_layer_that_declares_and_its_layer_yaml_in_the_h
     assert!(text.contains("Source: personal@1.0.0:instructions/00-core.md"));
     assert!(text.contains("+ client@0.1.0:layer.yaml. Edit the source"));
     assert!(text.contains("`Owner Example <owner@client.example>` (declared by layer `client`)"));
+}
+
+#[test]
+fn fixture_40_is_written_with_the_each_person_section_naming_the_last_declaring_layer() {
+    let client = case_40("repo-client");
+    assert_eq!(
+        agents(&client),
+        golden!("40-commit-each-person/repo-client/AGENTS.md")
+    );
+    assert_eq!(
+        claude(&client),
+        golden!("40-commit-each-person/repo-client/CLAUDE.md")
+    );
+    let own = case_40("repo-own");
+    assert_eq!(
+        agents(&own),
+        golden!("40-commit-each-person/repo-own/AGENTS.md")
+    );
+    assert_eq!(
+        claude(&own),
+        golden!("40-commit-each-person/repo-own/CLAUDE.md")
+    );
+}
+
+#[test]
+fn the_each_person_section_names_the_last_declaring_layer_and_its_layer_yaml_in_the_header() {
+    let client = agents(&case_40("repo-client"));
+    assert!(
+        client.contains("+ client@0.1.0:layer.yaml. Edit the source"),
+        "{client}"
+    );
+    assert!(client.contains("(declared by layer `client`)"));
+    let own = agents(&case_40("repo-own"));
+    assert!(
+        own.contains("+ repo-own:layer.yaml. Edit the source"),
+        "{own}"
+    );
+    assert!(own.contains("(declared by layer `repo-own`)"));
+}
+
+#[test]
+fn a_teammates_session_is_not_told_to_refuse_to_commit_and_no_person_is_named() {
+    for repo in ["repo-client", "repo-own"] {
+        let text = agents(&case_40(repo));
+        for forbidden in [
+            "GIT_AUTHOR_IDENT",
+            "do not commit",
+            "report it",
+            "Owner Example",
+            "owner@example.com",
+        ] {
+            assert!(!text.contains(forbidden), "{repo}: {forbidden}");
+        }
+        assert!(text.contains("each under their own git identity"), "{repo}");
+        assert!(text.contains("`Co-Authored-By:` trailer"), "{repo}");
+        assert!(text.contains("never commit locally under a CI, bot or shared identity"));
+    }
+}
+
+#[test]
+fn each_person_text_is_the_same_whichever_layer_declares_it_but_for_the_layer_name() {
+    let section = |repo: &str, layer: &str| {
+        let text = agents(&case_40(repo));
+        text.split_once("## Commits")
+            .map(|(_, section)| section.replace(layer, "<layer>"))
+            .expect("a Commits section")
+    };
+    assert_eq!(
+        section("repo-client", "client"),
+        section("repo-own", "repo-own")
+    );
 }
 
 #[test]

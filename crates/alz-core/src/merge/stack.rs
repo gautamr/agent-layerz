@@ -32,6 +32,7 @@ use crate::item::{AgentName, Hook, RuleName, SettingsTree, Skill, SkillName};
 use crate::layer::{LayerMeta, LayerName};
 use crate::merge::agents::{AgentState, MergedAgent};
 use crate::merge::algebra::Replace;
+use crate::merge::commit_rule::CommitRule;
 use crate::merge::declarers::{Declarations, DeclaredField, DeclarerState};
 use crate::merge::hooks::HookState;
 use crate::merge::instructions::{
@@ -42,7 +43,7 @@ use crate::merge::models::{MergedModels, ModelState};
 use crate::merge::passthrough::{MergedPassthrough, PassthroughState};
 use crate::merge::permissions::{MergedPermissions, PermissionState};
 use crate::merge::placement::{Placement, Placements};
-use crate::merge::provenance::Traced;
+use crate::merge::provenance::{Origin, Traced};
 use crate::merge::rules::{MergedRule, RuleState};
 use crate::merge::settings::SettingsState;
 use crate::merge::skills::{MergedSkills, SkillState, SlotDemand};
@@ -124,6 +125,7 @@ pub struct Merged {
     models: MergedModels,
     passthrough: MergedPassthrough,
     commit_identity: Declarations<CommitIdentity>,
+    each_person: Option<Origin>,
     account: Declarations<AccountDeclaration>,
 }
 
@@ -212,11 +214,20 @@ impl Merged {
         &self.passthrough
     }
 
-    /// Who declared the commit identity (§7.12): the winner, which layer R6 names in the Commits
-    /// section and the reports, and the layers that were refused.
+    /// Who declared a named commit identity (§7.12): the winner, and the layers that were refused.
+    /// What the build says about commit identity, `each-person` included, is
+    /// [`commit_rule`](Self::commit_rule).
     #[must_use]
     pub const fn commit_identity(&self) -> &Declarations<CommitIdentity> {
         &self.commit_identity
+    }
+
+    /// What the build says about commit identity (§7.12): the named identity that won, the rule
+    /// that each person commits under their own, or nothing. `each-person` wins over a named
+    /// identity whatever the order of the layers.
+    #[must_use]
+    pub const fn commit_rule(&self) -> CommitRule<'_> {
+        CommitRule::decide(self.commit_identity.declared(), self.each_person.as_ref())
     }
 
     /// Who declared the account (§7.13): the winner, and the layers that were refused.
@@ -284,6 +295,7 @@ struct Accumulator {
     models: ModelState,
     passthrough: PassthroughState,
     commit_identity: DeclarerState<CommitIdentity>,
+    each_person: Option<Origin>,
     account: DeclarerState<AccountDeclaration>,
     diagnostics: Diagnostics,
 }
@@ -306,7 +318,15 @@ impl Accumulator {
         let (passthrough, found_passthrough) = self.passthrough.absorb_deferring(context);
         let commit_identity = self
             .commit_identity
-            .absorb(context, LayerMeta::commit_identity);
+            .absorb(context, LayerMeta::named_identity);
+        // The most specific layer that declares `each-person` is the one that stays; it needs no
+        // rule of who may declare (§7.12) and adds no diagnostic.
+        let each_person = context
+            .layer()
+            .meta()
+            .declares_each_person()
+            .then(|| Origin::layer_yaml(context.layer()))
+            .or(self.each_person);
         let account = self.account.absorb(context, LayerMeta::account);
         Self {
             layers: self
@@ -325,6 +345,7 @@ impl Accumulator {
             models,
             passthrough,
             commit_identity,
+            each_person,
             account,
             diagnostics: self
                 .diagnostics
@@ -375,6 +396,7 @@ impl Accumulator {
                 models,
                 passthrough,
                 commit_identity,
+                each_person: self.each_person,
                 account,
             },
             self.diagnostics

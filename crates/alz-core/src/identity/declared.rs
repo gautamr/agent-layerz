@@ -3,7 +3,7 @@
 
 use crate::identity::CommitIdentity;
 use crate::layer::LayerName;
-use crate::merge::Declared;
+use crate::merge::CommitRule;
 use crate::stack::Source;
 use crate::untrusted_text::Stripped;
 
@@ -40,16 +40,25 @@ impl DeclaredIdentity {
         Self { by, identity }
     }
 
-    /// The winner of the merge, or `None` when no layer declares or the declarations conflict.
-    /// `source_of` gives the stack source of the winning layer.
+    /// The named identity of the build's rule, or `None` when no layer declares one, the
+    /// declarations conflict, or the rule is `each-person` (§7.12), which has no identity to set
+    /// or check: with it no value of this type exists, so no git command can be built for it.
+    /// `source_of` gives the stack source of the declaring layer.
     #[must_use]
-    pub fn from_winner<'a>(
-        declared: &Declared<CommitIdentity>,
+    pub fn from_rule<'a>(
+        rule: &CommitRule<'_>,
         source_of: impl FnOnce(&LayerName) -> Option<&'a Source>,
     ) -> Option<Self> {
-        let (layer, identity) = declared.winner()?;
-        let source = source_of(layer)?;
-        Some(Self::new(DeclaredBy::new(layer, source), identity.clone()))
+        match rule {
+            CommitRule::Named { origin, identity } => {
+                let source = source_of(origin.layer())?;
+                Some(Self::new(
+                    DeclaredBy::new(origin.layer(), source),
+                    (*identity).clone(),
+                ))
+            }
+            CommitRule::None | CommitRule::EachPerson { .. } => None,
+        }
     }
 
     /// The declared identity.
