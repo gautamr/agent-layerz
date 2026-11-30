@@ -6,6 +6,21 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The release workflow publishes the crates to crates.io (decision-43, TASK-150). After the GitHub
+  release, a `crates` job in the `release` environment gets a short-lived token through crates.io
+  trusted publishing, with no stored token, and runs `cargo publish --locked` from the tagged commit
+  for each crate whose exact version is not on crates.io yet. A pre-release tag is not published
+  there. Running the workflow by hand with a `tag` publishes an existing tag that never reached
+  crates.io. The owner's one-time setup is in CONTRIBUTING.md.
+
+### Changed
+
+- The release workflow's pull request run starts only for a change to `release.yml`,
+  `scripts/release/` or `crates/alz/Cargo.toml` (every release changes it), and adds a dry run of
+  the crates job. A dependency bump no longer builds the four release binaries.
+
 ## [0.4.0] - 2026-11-30
 
 A minor release for teams: `alz check --lock-only` for CI without access to private layers, and

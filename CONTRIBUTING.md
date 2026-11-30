@@ -240,7 +240,56 @@ job waits for the owner's approval in the `release` environment. It then attests
 creates the GitHub release with its SHA-256 sums. No token or secret is involved.
 
 To check a change to the release build before any tag exists, open a pull request: a change to the
-workflow, `scripts/release/`, `Cargo.toml`, `Cargo.lock`, `mise.toml` or `mise.lock` runs the four
-builds without attesting or publishing (it is not a required check). To build one target on your
-own machine with the release profile, run `TARGET=<triple> mise run dist:build`; the binary is
-`target/<triple>/dist/alz`. After changing the workflow, run `mise run workflows:lint`.
+workflow, `scripts/release/` or `crates/alz/Cargo.toml` runs the four builds and a dry run of the
+crates job (`cargo package`, no token) without attesting or publishing (it is not a required
+check). `crates/alz/Cargo.toml` stands for a release pull request, because the tag must equal alz's
+version; a plain dependency bump touches only `Cargo.toml` at the root and `Cargo.lock`, so it does
+not build four binaries. To run the same checks on any branch, start the workflow by hand (Actions,
+release, Run workflow) and leave the tag empty. To build one target on your own machine with the
+release profile, run `TARGET=<triple> mise run dist:build`; the binary is `target/<triple>/dist/alz`.
+After changing the workflow, run `mise run workflows:lint`.
+
+### crates.io
+
+After the GitHub release, a final tag publishes the crates to crates.io (decision-43): `alz`,
+`alz-adapter`, `alz-core`, `alz-io` and `alz-target-claude`; `alz-test-support` is never published.
+The `crates` job runs in the `release` environment, so the owner approves it a second time. It has
+no stored token: `rust-lang/crates-io-auth-action` trades the job's OIDC identity for a token that
+lasts 30 minutes, and crates.io accepts it only for the repository, workflow file and environment
+configured below. It publishes each crate whose exact version is not on crates.io yet, in
+dependency order, with `cargo publish --locked` from the tagged commit; a library that did not
+change keeps its version and is skipped. A pre-release tag (`v0.5.0-rc.1`) is never published
+there.
+
+If the job fails part-way, re-run it (the crates already published are skipped).
+
+One-time setup by the owner, for each of the five crates (crates.io, signed in as an owner of the
+crate):
+
+1. Open `https://crates.io/crates/<crate>/settings`: the crate page, then **Settings**, then
+   **Trusted Publishing**, then **Add**.
+2. Publisher: **GitHub**. Repository owner `gautamr`, repository name `agent-layerz`, workflow
+   filename `release.yml`, environment name `release`. Save.
+3. When all five are set, revoke the API token that made the first local publish
+   (`https://crates.io/settings/tokens`).
+
+Check that the `release` environment (repository Settings, Environments) still requires a reviewer.
+
+To publish an existing tag that never reached crates.io (a release made before this job existed),
+run the workflow by hand with the tag:
+
+```sh
+gh workflow run release.yml --repo gautamr/agent-layerz --ref main -f tag=v0.4.0
+```
+
+The run skips the builds and the GitHub release, checks the tag (format, final release, a commit on
+the default branch), checks out that commit, publishes the crates whose version is missing, and
+waits for the `release` environment's approval. The workflow and scripts are those of `main`; the
+code is the tag's. The environment allows only `v*` tags, so before the first manual run add the
+`main` branch under **Deployment branches and tags** of the `release` environment, and remove it
+after. Without it the run is refused. A tag whose own `release.yml` has the crates job can instead
+be run on itself with `--ref v0.5.0`.
+
+Publish only the newest tag you want on crates.io. crates.io accepts an older version after a
+newer one, but nobody gains from it, and a later release publishes any library version that is
+still missing.

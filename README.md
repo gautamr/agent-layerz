@@ -533,8 +533,8 @@ brew install gautamr/tap/alz
 
 ### crates.io
 
-Needs Rust 1.100 or newer. crates.io has 0.2.0 for now; 0.3.0 follows once releases publish there
-from CI:
+Needs Rust 1.100 or newer. Each release is published to crates.io from CI, through trusted
+publishing, after its GitHub release; crates.io has 0.2.0 until the first release made that way:
 
 ```sh
 cargo install alz --locked
