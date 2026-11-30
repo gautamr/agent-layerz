@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-11-30T09:37:00Z'
-updated_date: '2026-11-30T10:22:00Z'
+updated_date: '2026-11-30T11:11:00Z'
 labels:
   - area:spec
   - area:windows
@@ -84,6 +84,8 @@ Research batch 2 (architect, 2026-11-30), SMOKE git 2.50.1, fake HOME:
 - man gitattributes (git 2.50.1): info/attributes has the highest precedence, then .gitattributes nearer the path, then global and system files; unsetting text means no end-of-line conversion on checkin or checkout.
 
 Spec, target-facts §18 and spec-coverage edits are on the worktree branch worktree-agent-a6f448f3dbe701c2f, uncommitted; they land with TASK-151.2.1. Guard: cargo test -p alz-test-support --test spec_coverage passes (9 tests). The diagnostic_codes guard needs a case or NOT_REACHED_HERE entry for the new code line-ends (TASK-151.2.1 adds the entry). Proposed decision decision-45. Subtasks TASK-151.2.1, TASK-151.2.2, TASK-151.2.3; discovered TASK-152 (.gitignore block escaping). AC 1 is met by the spec text once the owner accepts decision-45; AC 2 and AC 3 wait for the subtasks.
+
+Implementation (implementer, 2026-11-30), worktree branch worktree-agent-a6f448f3dbe701c2f, commits 26fec14 (151.2.1), df6767f (151.2.2), 24a7227 (151.2.3); mise run rust:check and rust:ci exit 0. Deviations: spec 6 'Validating the stack' now says a git: tree with an unsafe path is the error layer of the pinned layers (not cannot store), since the entry is written from the tree; the line-ends winner layer is the last contribution to the hook, skill or passthrough item; a protected-dropped passthrough file still gets the warning; golden trees gained .gitattributes; Cargo versions not bumped (release is CI's).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
