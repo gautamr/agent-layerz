@@ -3414,7 +3414,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 |---|---|
 | `alz init [--stack <source>]… [--hub <dir>]` | Scaffold a repo manifest with these layers, then `.layer/`. `--hub` also adds the hub's `layer/`, pinned to its newest `layer-v*` tag. Then resolves the stack and, with a named commit identity, sets the repo-local git identity (§9.4). A source that is not there to read yet (a `path:` directory that does not exist, a fetch that fails, a ref that does not resolve) only gets a note that `alz build --adopt` will do it. Any other problem with the stack or with a declaration (a refused source, a schema error, a layer that may not declare `commit_identity` or `account`) is printed as a warning, nothing is written (a refused `account` declaration also stops `init` from setting the commit identity), and `init` still exits 0 because the scaffold succeeded; `alz build` fails on the same problem. `--kind layer` scaffolds a new layer. |
 | `alz build [--adopt]` | Resolve, merge, render, write, update the lock. Warns when the effective git identity differs from the named commit identity (§9.4). `--adopt` also adopts hand-written config (§4.3) and sets the repo-local git identity. |
-| `alz check [--skip-identity]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. |
+| `alz check [--skip-identity]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. *Planned (TASK-151.10):* `--lock-only` compares the repository with `layer.lock` alone and reads no layer, cache or network, so CI needs no credential for a private layer; it is a drift check, not a security check (§10.4). |
 | `alz ls [--live]` | List what the stack builds and the layer that decides each item. `--live` also asks Claude what it loaded (one short model call) and fails on any built item it did not load. |
 | `alz explain <type> <name>` | Show which layers contributed to an item, in order, with the merged result. |
 | `alz diff` | Show the effective change a pending build would make. |
@@ -4289,6 +4289,89 @@ or above `$HOME`, inside an account folder or inside a folder `CLAUDE_CONFIG_DIR
   `alz account allow`;
 - `the account declaration was not checked: <miss>`, on a cache miss, and only when the merged
   configuration names an account.
+
+### 10.4 Checking against the lock alone (planned)
+
+*Planned: TASK-151.10, decision-48 (proposed). Nothing here is built.*
+
+`alz check` rebuilds the stack, so it reads every layer: it fetches `git:` and `github:` layers,
+runs git and reads `path:` layers outside the repository. A repository that stacks a private
+layer would need a credential for that layer in its CI. `alz check --lock-only` compares the
+repository with `layer.lock` alone. It shows that the committed generated files are unedited and
+are the ones the lock lists. It does not show that the lock matches the layers.
+
+**What it reads.** `layer.yaml`, `layer.lock`, the files the lock lists, the folders the targets
+manage, `.gitattributes`, `.gitignore`, the folders searched for `AGENTS.override.md` (§4.3) and
+each unpinned `path:` layer inside the repository, all through the repository root as `alz check`
+reads them (§4.3 "Links", "What the writer compares"). It never reads a layer outside the
+repository, the layer cache or the account files (§7.13), never runs git and never uses the
+network; the environment is read only to refuse account folders, as every command does. It makes no write and creates no folder, the cache's included.
+The manifest and the lock are read and validated as for every command (§5.2, §5.3 "Reading the
+lock"); an invalid one stops the command with its error.
+
+**What it compares.** The protected set and the managed folders are the ones a build uses: the
+targets' patterns and folders and the `protected_paths` of `layer.yaml` (§4.5, §8.0). Then:
+1. each path the lock lists under `files` must be a regular file whose bytes hash to the value
+   recorded there (§5.3). A path that is absent is `missing`, other bytes are `differs from
+   layer.lock`, and a link, a path under one, an entry that is not a regular file or one larger
+   than 1048576 bytes is the collision of §4.3;
+2. no file in a folder the targets manage may be missing from the lock's `files`, unless it is
+   protected. Such a file is `is not listed in layer.lock`;
+3. the `.gitattributes` block must be the one a build whose generated paths are the lock's `files`
+   would write (§4.3), unless a protected path covers `.gitattributes`. An `AGENTS.override.md`,
+   and marker lines of `.gitignore` or `.gitattributes` that do not make one block, are collisions
+   as in `alz check`;
+4. the lock must be the text alz writes for its values (§5.3), and its `layers` must be the stack
+   of `layer.yaml`: as many entries, in stack order, each with the `source` as the manifest writes
+   it. Each unpinned `path:` layer inside the repository must still have the `contentHash` the lock
+   records for it, computed as §5.3 says;
+5. the lock must not list a path a build never lists: a protected path, `layer.yaml`, a file of a
+   `path:` layer inside the repository, `layer.lock`, `.gitignore` or `.gitattributes`. Such a path
+   is never opened.
+
+**What it does not prove.** That the lock matches the layers it names: their commits, their
+content and so the generated bytes. That the executable bit of a generated file is right, since
+the lock does not record it. The settings of `layer.yaml` other than its stack, `protected_paths`
+and `options.commit_generated`. The commit identity (§9.4). Any check a build makes on the layers:
+the schema, the leak guard and secret scan (§9.2), the security floor (§9.3), the merge rules and
+the budgets (§7). A pinned `path:` layer and a `path:` layer outside the repository are not
+compared.
+
+**Output.** Diagnostics go to standard error in this order: the paths of steps 1 and 2 in name
+order (§6), the collisions, the `.gitattributes` line, then the lines about the lock.
+- `error [check] <path>: missing`, `error [check] <path>: differs from layer.lock` and
+  `error [check] <path>: is not listed in layer.lock`;
+- each collision as `alz build` prints it (§10.3);
+- `error [check] .gitattributes: the agent-layerz block is missing or out of date`;
+- `error [check] layer.lock: lists <path>, which a build never generates`,
+  `error [check] layer.lock: out of date: its layers are not the stack of layer.yaml`,
+  `error [check] layer.lock: out of date: layer '<name>' changed since the lock was written` and
+  `error [check] layer.lock: out of date: it is not the text alz writes`.
+
+A missing lock is `error [check] layer.lock: missing`, and nothing else is compared. After any
+error comes `check failed: run \`alz build\` and commit the result`. Otherwise it prints `check
+passed (lock only): <n> generated files match layer.lock; the layers were not read` on standard
+output, where `<n>` counts the lock's `files`. The exit codes are those of §10.1: 0 when it
+passed, warnings included, 1 for any error, 2 for a usage error, 70 for an internal failure.
+Paths and names are printed stripped (§10.1, class 1).
+
+**Identity, account note and committed output.** The commit identity (§7.12) and the account
+(§7.13) are declared by layers, which `--lock-only` does not read, so neither the identity step
+(§9.4) nor the account note (§10.3) runs. `--skip-identity` may be given with it and changes
+nothing. With `options.commit_generated: false` the generated files are not committed, so there is
+nothing to compare: the command is the error `check` at `layer.yaml`, with the message `--lock-only
+compares committed output, and options.commit_generated is false; run alz check`, and exit 1.
+
+**A drift check, not a security check.** The lock is repository content and untrusted (§5.3, §9).
+Whoever can change a generated file in a change can change its hash in the lock too, so an edited
+lock with edited files passes. `--lock-only` catches hand edits, a lost or extra generated file
+and a repo layer changed without a rebuild. It does not show that the generated files carry the
+security items of the layers (deny rules, locked hooks, the floor). A repository that relies on
+them still runs the full `alz check` where the layers can be read, such as on its protected branch
+or on a schedule, or reviews the generated files in every change. The README says the same.
+
+`--lock-only` is a new option of a built command, so it ships with a minor version and a CHANGELOG
+entry. The lock format and the generated output do not change.
 
 ---
 
