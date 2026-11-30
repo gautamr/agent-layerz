@@ -19,9 +19,10 @@ use alz_core::stack::GitRef;
 /// Where a `rev-parse` runs, which decides its environment (spec §6 "Environment").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadScope {
-    /// In a temporary clone or a cache entry.
+    /// In a cache entry that is not read as a layer's tree.
     CacheEntry,
-    /// In the repository that holds a pinned `path:` layer's tree.
+    /// In the repository that holds a layer's tree: a pinned `path:` layer's, or the clone of a
+    /// `git:` or `github:` source.
     PinnedTree,
 }
 

@@ -3,6 +3,7 @@
 //! text outside the block is kept byte for byte. Text in, text out; the writer reads and writes
 //! the file.
 
+pub use crate::render::managed_block::BrokenBlock;
 use crate::render::managed_block::Markers;
 use crate::render::tree::FileTree;
 
@@ -14,8 +15,8 @@ pub const BLOCK_END: &str = "# <<< agent-layerz generated";
 /// The marker lines a block can have: the current name and the earlier one.
 const MARKERS: Markers = Markers {
     starts: &[
-        "# >>> agent-layerz generated",
-        "# >>> agent-layers generated",
+        "# >>> agent-layerz generated (do not edit this block)",
+        "# >>> agent-layers generated (do not edit this block)",
     ],
     ends: &[
         "# <<< agent-layerz generated",
@@ -35,12 +36,16 @@ pub enum Generated {
 /// `current` with its managed block replaced by the block for `tree` when `generated` is
 /// [`Generated::Ignored`], or removed when it is [`Generated::Committed`].
 ///
-/// The block, current or earlier, is the first one found: from a start line to the next end line
-/// and the line end after it, a carriage return before the line feed included. A line feed is
+/// The block, current or earlier, is found by its marker lines, each a whole line with an optional
+/// carriage return: from the start line to the end line and the line end after it. A line feed is
 /// added before a new block when the text before it does not end with one. Every other byte
 /// stays.
-#[must_use]
-pub fn synced(current: &str, tree: &FileTree, generated: Generated) -> String {
+///
+/// # Errors
+///
+/// [`BrokenBlock`] when the marker lines of `current` do not make one block (a start without an
+/// end, an end without a start, a start before an end, two blocks); nothing is changed then.
+pub fn synced(current: &str, tree: &FileTree, generated: Generated) -> Result<String, BrokenBlock> {
     match generated {
         Generated::Committed => MARKERS.without(current),
         Generated::Ignored => {

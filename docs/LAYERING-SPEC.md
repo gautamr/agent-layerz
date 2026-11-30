@@ -316,6 +316,19 @@ only inside their blocks; each is written by the rules above, links included. In
 carriage return before the line feed that ends a marker line belongs to that line's end, so a
 block in a file checked out with CR LF line ends is found and replaced whole (TASK-151.2).
 
+A marker is a whole line: the start line (`# >>> agent-layerz generated (do not edit this block)`,
+or the same under the earlier name; `# >>> agent-layerz line ends (do not edit this block)` in
+`.gitattributes`) or the end line, with nothing before or after it but an optional carriage
+return. A comment that holds the marker text in the middle of a line, or a line with other text
+beside it, is not a marker. The marker lines of a file must make one block or none: a start line
+with no end line after it, an end line with no start line before it, a second start line before
+the end, and two blocks are each a collision with the message `holds an agent-layerz block whose
+start and end lines do not match (one is missing, repeated or out of order); fix or remove the
+block by hand, and alz changes nothing in this file`. Nothing is written then, not even the
+other files of the build (§4.3 "Writing"), because the lines between such markers may be the
+user's own, and `alz check` fails with the same collision. This holds with `commit_generated:
+true` for `.gitignore`, where the block would be removed.
+
 **Line ends** (TASK-151.2). alz never converts line ends. It reads, hashes, compares and writes
 every file as bytes: a carriage return counts in a layer's content hash (§5.3), in the hash of a
 generated file and in the comparison above, and the build writes each generated file with line
@@ -366,8 +379,9 @@ non-ASCII included, is written as it is. A path holds no backslash, control char
 break (§5.3 "File names"), so nothing else needs an escape. Written without quotes, a space would
 end the pattern and turn the rest of the name into attributes (`docs/target-facts.md` §18).
 
-The block is found and replaced as the `.gitignore` block is: the first block from a start line to
-the next end line and the line end after it. A line feed is added before a new block when the
+The block is found and replaced as the `.gitignore` block is: the block from its start line to its
+end line and the line end after it, found by whole marker lines, and refused as a collision when
+the marker lines do not make one block. A line feed is added before a new block when the
 text before it does not end with one, text outside the block is kept byte for byte, and a
 `.gitattributes` that is not valid UTF-8 is a collision with the message `is not valid UTF-8
 text`. The block comes last so that its lines win over the file's earlier lines for the same

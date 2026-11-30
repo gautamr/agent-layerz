@@ -464,6 +464,44 @@ fn a_gitattributes_that_is_a_link_or_not_text_is_a_collision_and_never_written()
 }
 
 #[test]
+fn a_gitattributes_or_gitignore_with_an_orphan_marker_is_a_collision_and_never_written() {
+    let files = tree(&[("a.md", "x")]);
+    let open = Protected::new(&[], &[]);
+    let attributes = attributes_plan(
+        &files,
+        regular("mine\n# >>> agent-layerz line ends (do not edit this block)\n/old -text\n"),
+        &[],
+        &open,
+    );
+    assert_eq!(
+        collision_reasons(&attributes),
+        [(".gitattributes".to_owned(), CollisionReason::BrokenBlock)]
+    );
+    assert!(!attributes.gitattributes_changed());
+    let ignore = plan_writes(
+        &files,
+        &lock_of(&[]),
+        None,
+        &Disk::new(
+            [(
+                safe(".gitignore"),
+                regular("# <<< agent-layerz generated\nmine\n"),
+            )],
+            [],
+            [],
+        ),
+        &open,
+        &Inputs::default(),
+        Generated::Ignored,
+    );
+    assert_eq!(
+        collision_reasons(&ignore),
+        [(".gitignore".to_owned(), CollisionReason::BrokenBlock)]
+    );
+    assert!(!ignore.gitignore_changed());
+}
+
+#[test]
 fn a_gitattributes_the_lock_lists_is_never_deleted_for_being_listed() {
     let previous = lock_of(&[(".gitattributes", b"old")]);
     let made = plan(
