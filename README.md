@@ -51,6 +51,7 @@ alz init --stack github:<owner>/<layer-repo>@<tag>   # optional: --hub ../client
 alz build --adopt     # moves hand-written agent config into .layer/, then builds
 alz ls                # every agent, skill, rule, hook and MCP server, and the layer it comes from
 alz check             # in CI: fails when the generated files or the lock are out of date
+alz check --lock-only # in CI without the private layers: drift against layer.lock only
 ```
 
 `github:<owner>/<layer-repo>@<tag>` is your personal layer: a git repository pinned to one of its
@@ -262,6 +263,11 @@ alz check                                  # with each-person there is no identi
 Teammates only clone and run `claude`. `alz explain hook no-secrets-in-edits` shows which layer
 set a guardrail and what it compiled to.
 
+In CI, run `alz check --lock-only` on every change: it needs no credential for the private team
+layer and fails on a hand-edited or missing generated file. It is a drift check, not a security
+check, so also run the full `alz check` where the layers can be read, such as on the protected
+branch or on a schedule.
+
 ## How merging works
 
 - **Specific layers override general ones.** The repository beats the team, the team beats
@@ -328,7 +334,7 @@ reproducible builds.
 
 | Command | Does |
 |---|---|
-| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
+| `alz check [--skip-identity] [--lock-only]` | With `--lock-only`: compare the repository with `layer.lock` alone, reading no layer, cache or network; a drift check, not a security check (an edited lock with edited files passes). Otherwise rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
 | `alz lint [--layer <path>]` | Validate a layer (`--layer`), or this repository's stack and lock: schema, leak guard for public layers, slots. |
 | `alz account allow [--remove]` | Accept (or withdraw) the account this repository's layers name: shows what it would record and asks you to type each account name. Only a person at a terminal outside an agent session can run it; there is no `--yes`. Writes `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`. Until it runs, a layer-named account does not apply; `alz build` and `alz check` print the command on a terminal. |
 
@@ -492,8 +498,9 @@ Honest gaps, each tracked on the board:
   no `alz` at all, since the output is committed. Without Git for Windows, Claude Code on native
   Windows runs shell commands through PowerShell, where `bash:` rules and hooks restrict nothing
   (documented, not yet tested on Windows), so install Git for Windows.
-- **A private layer must be reachable wherever `alz check` runs.** CI needs read access to every
-  private layer in the stack; there is no check against the lock alone yet.
+- **A private layer must be reachable wherever the full `alz check` runs.** CI needs read access
+  to every private layer in the stack. `alz check --lock-only` needs none, but it only compares
+  the repository with the lock: whoever can edit a generated file can edit the lock too.
 - **A remote source names a whole repository.** A layer in a hub's `layer/` subfolder is stacked
   as `path:` with a `ref:` tag, from a local clone of the hub.
 - **Updating pins is manual.** Bump the tag in `layer.yaml` and run `alz build`.

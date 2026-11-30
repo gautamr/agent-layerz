@@ -6,6 +6,17 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `alz check --lock-only` (spec §10.4, decision-48, TASK-151.10) compares the repository with
+  `layer.lock` alone: the listed files, the files in the managed folders, the `.gitattributes`
+  block, the lock's text, its stack and the hash of each in-repository `path:` layer. It reads no
+  layer outside the repository, no cache, no git and no network, so CI needs no credential for a
+  private layer, and it writes nothing. It is a drift check, not a security check: the lock is
+  repository content, so an edited lock with edited files passes. Run the full `alz check` where
+  the layers can be read. `commit_generated: false` is an error with it. The lock format and the
+  generated output do not change.
+
 ## [0.3.0] - 2026-11-30
 
 A minor release: it adds a value and a field to the layer format and a section to the
