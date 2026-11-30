@@ -4,21 +4,448 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.100](https://img.shields.io/badge/rust-1.100-orange.svg)](Cargo.toml)
 
-Write your coding-agent configuration once, in layers, and compose it into every repository.
-
-Instructions, subagents, skills, hooks, permissions, MCP servers and model choices live in
-**layers**: a public personal layer, a private client layer, the repo layer. `alz`
-merges them with fixed, documented rules and writes the native files each agent reads
-(`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.mcp.json`) into the repository. The output is committed,
-so CI, teammates and every account on your machine see the same setup.
+**Your `AGENTS.md`, `CLAUDE.md`, `.claude/` and `.mcp.json` are copied into every repository, and
+every copy drifts: a fix in one repo never reaches the other nine, and a client's rule ends up
+where it does not belong.** `alz` lets you write that configuration once, in layers (personal,
+client or team, repository), and compiles it deterministically into the native files each coding
+agent reads.
 
 ```text
-personal (public)  →  client (private)  →  repo (.layer/)  ──alz build──▶  AGENTS.md, CLAUDE.md, .claude/, .mcp.json
+personal (public)  →  client or team (private)  →  repo (.layer/)  ──alz build──▶  AGENTS.md, CLAUDE.md, .claude/, .mcp.json
 ```
+
+The output is ordinary committed files. Teammates, CI and every Claude Code account on your
+machine see the same setup. Teammates never need `alz` installed: only whoever maintains the
+layers does, and CI if it runs `alz check`.
+
+## Why this exists
+
+I work for several clients at once. Each has its own repositories, its own rules, often its own
+commit email, and its own Claude Code account (`CLAUDE_CONFIG_DIR`). How I want agents to work
+(my standards, my skills, my reviewer and architect agents, my safety rules) is the same
+everywhere.
+
+Before `alz` I kept that setup as a harness of files and copied it into each project. Every copy
+drifted. A better rule had to be pasted into every repository by hand. A client's private rules
+had nowhere to live except next to my public ones. And because Claude keeps its memory per
+account, switching accounts meant starting cold.
+
+So the setup became layers. My public personal layer is pinned by tag in every repository. Each
+client gets a private hub repository whose `layer/` holds that client's rules, identity and MCP
+servers. Each repository keeps only its own commands in `.layer/`. When I change a rule, I change
+it once, tag it, and run `alz build`; `alz check` in CI tells me when a repository falls behind.
+This repository builds its own agent configuration with `alz` the same way.
+
+## Quick start
+
+Install (macOS and Linux; see [Install](#install) for every option):
+
+```sh
+mise use -g github:gautamr/agent-layerz    # or: cargo install alz --locked
+```
+
+In an existing repository:
+
+```sh
+alz init --stack github:<owner>/<layer-repo>@<tag>   # optional: --hub ../client-hub
+alz build --adopt     # moves hand-written agent config into .layer/, then builds
+alz ls                # every agent, skill, rule, hook and MCP server, and the layer it comes from
+alz check             # in CI: fails when the generated files or the lock are out of date
+```
+
+`github:<owner>/<layer-repo>@<tag>` is your personal layer: a git repository pinned to one of its
+tags. `alz init --kind layer` in an empty folder scaffolds one. Without a personal layer yet,
+`alz init` alone gives a repo layer in `.layer/`; add more general layers to `layer.yaml` later.
+Use only layers you trust: their hooks run as commands, and when the repository has no git
+identity of its own, `alz init` and `alz build --adopt` set it from the layer's `commit_identity`.
+
+## Recipes by workflow
+
+Each recipe below was built and checked with `alz` before it was written here, with local clones
+standing in for the `github:` sources.
+
+### 1. The solo developer: one personal layer, every side project
+
+Your coding style, favourite skills, MCP servers and safety rules live in one public git
+repository. Every project stacks it by tag.
+
+```yaml
+# my-agent-layer/layer.yaml
+name: personal
+kind: personal
+visibility: public
+version: 1.0.0
+commit_identity:
+  name: Your Name
+  email: you@users.noreply.github.com   # prefer a no-reply address in a public layer
+```
+
+```markdown
+<!-- my-agent-layer/instructions/10-style.md -->
+# How I work
+- Small commits, tests first, no dead code.
+```
+
+```markdown
+<!-- my-agent-layer/skills/tdd/SKILL.md -->
+---
+name: tdd
+description: Write the failing test first, then the smallest change that passes it.
+---
+Red, green, refactor.
+```
+
+```yaml
+# my-agent-layer/mcp.yaml: defined here, switched on per repository
+context7:
+  transport: http
+  url: https://mcp.context7.com/mcp
+```
+
+```yaml
+# my-agent-layer/permissions.yaml
+deny:
+  - "read:.env*"
+  - "bash:git push --force*"
+```
+
+```sh
+cd my-agent-layer && alz lint --layer . && git tag v1.0.0 && git push origin main v1.0.0
+```
+
+Then, in each project:
+
+```yaml
+# side-project/layer.yaml
+stack:
+  - source: github:you/my-agent-layer@v1.0.0
+  - source: path:./.layer          # this project's own commands, always last
+targets: [claude]
+mcp:
+  enable: [context7]
+```
+
+```sh
+alz build      # writes AGENTS.md, CLAUDE.md, .claude/ and .mcp.json, pinned in layer.lock
+alz ls         # lists the skill tdd and the MCP server context7, each from layer personal
+alz check      # also checks that git commits as the identity your layer declares
+```
+
+When the project's git identity differs from the one your layer declares, `alz check` fails and
+prints the exact `git config --local` command that fixes it.
+
+### 2. The freelancer or agency developer: client A never sees client B
+
+Each client gets a private hub repository. Its `layer/` folder is that client's layer: rules,
+private MCP servers, and the commit email the client issued you.
+
+```yaml
+# client-a-hub/layer/layer.yaml
+name: client-a
+kind: client
+visibility: private
+version: 0.1.0
+commit_identity:          # replaces your personal identity in client A's repositories
+  name: Your Name
+  email: you@client-a.example
+```
+
+```yaml
+# client-a-hub/layer/mcp.yaml
+client-a-tracker:
+  transport: stdio
+  command: npx
+  args: ["@client-a/tracker-mcp"]
+  env_from: [CLIENT_A_TRACKER_TOKEN]   # names of variables only; values are never stored
+```
+
+```yaml
+# client-a-hub/layer/permissions.yaml
+deny:
+  - "read:**/*.pem"
+ask:
+  - "bash:git push*"
+```
+
+```sh
+cd client-a-hub && alz lint --layer layer && git tag layer-v0.1.0
+cd ../billing-api && alz init --stack github:you/my-agent-layer@v1.0.0 --hub ../client-a-hub
+```
+
+```yaml
+# billing-api/layer.yaml
+stack:
+  - source: github:you/my-agent-layer@v1.0.0
+  - source: path:../client-a-hub/layer
+    ref: layer-v0.1.0            # read from this git tag, not the working tree
+  - source: path:./.layer
+targets: [claude]
+workspace:
+  hub: ../client-a-hub           # the hub's docs, granted to agents as an additional directory
+mcp:
+  enable: [client-a-tracker]
+memory:
+  id: billing-api                # project memory, kept per client (0.3.0)
+```
+
+What the build gives you:
+
+- `AGENTS.md` ends with a `Commits` section naming `you@client-a.example`, declared by layer
+  `client-a`; in client B's repositories it names client B's email.
+- `.mcp.json` passes `CLIENT_A_TRACKER_TOKEN` through by name. No token is ever written.
+- Claude's memory for this repository lives in
+  `~/.local/share/agent-layerz/memory/client-a/billing-api/`, for every account on the machine,
+  and never mixes with another client's.
+- A public layer is scanned for secrets and for the `forbid_patterns` it declares, so private
+  names do not leak into it. Remember that those patterns are part of the public layer.
+
+### 3. The engineering team: guardrails nobody can loosen
+
+The team layer holds the floor: deny rules, a locked hook, the permission mode, and a commit rule
+that lets each person commit as themselves.
+
+```yaml
+# team-agent-layer/layer.yaml
+name: acme-team
+kind: team
+visibility: private
+version: 1.2.0
+commit_identity: each-person    # no named person: everyone commits as themselves (0.3.0)
+```
+
+```yaml
+# team-agent-layer/permissions.yaml
+deny:
+  - "read:.env*"
+  - "read:**/*.pem"
+  - "bash:git push*"
+ask:
+  - "bash:git commit*"
+default_mode: default
+floor: true                     # no repository may choose a looser mode
+disable_bypass_mode: true
+```
+
+```yaml
+# team-agent-layer/hooks/hooks.yaml
+- id: no-secrets-in-edits
+  event: pre_tool
+  match: { tools: [write, edit], paths: [".env*", "**/*.pem"] }
+  run: scripts/no-secrets.sh    # the layer's hooks/scripts/no-secrets.sh, copied into the repo
+  on_fail: deny
+  locked: true                  # no later layer can disable it
+```
+
+```yaml
+# orders-service/layer.yaml
+stack:
+  - source: github:acme/team-agent-layer@v1.2.0
+  - source: path:./.layer
+targets: [claude]
+```
+
+A repository that tries to loosen the floor does not build:
+
+```text
+error [permission-floor] orders-service:permissions.yaml: deny rule 'bash:git push*' is set by layer acme-team and cannot be removed by layer orders-service
+error [hook-locked] orders-service:hooks/hooks.yaml: hook 'no-secrets-in-edits' is locked by layer acme-team and cannot be disabled by layer orders-service
+error [permission-floor] orders-service:permissions.yaml: default_mode 'bypass_permissions' is looser than the floor 'default' set by layer acme-team and cannot be set by layer orders-service
+```
+
+In CI, fail the pull request when someone edits a generated file by hand or forgets to rebuild:
+
+```sh
+mise use -g github:gautamr/agent-layerz    # or: cargo install alz --locked
+alz check                                  # with each-person there is no identity to skip
+```
+
+Teammates only clone and run `claude`. `alz explain hook no-secrets-in-edits` shows which layer
+set a guardrail and what it compiled to.
+
+## How merging works
+
+- **Specific layers override general ones.** The repository beats the team, the team beats
+  your personal layer, for any named item.
+- **Collections combine.** Instructions, allow, ask and deny lists and hooks from every layer
+  are kept, in stack order.
+- **Security only gets stricter.** Removing a deny rule, disabling a locked hook or choosing a
+  looser permission mode further down the stack is a build error that names the layer.
+- **Same inputs, byte-identical outputs.** `layer.lock` pins every layer, so `alz check` is an
+  exact comparison, and CI can trust it.
+
+<details>
+<summary>The algebra behind it</summary>
+
+Most merges in `alz` are algebraic structures with written laws, and a property test checks each
+law on generated inputs. A stack of layers is a fold:
+
+```text
+v = e ⊕ v₁ ⊕ v₂ ⊕ … ⊕ vₙ        layers from most general to most specific; e: "says nothing"
+```
+
+| Structure | Merge `a ⊕ b` | Laws | Used for |
+| --- | --- | --- | --- |
+| Last-writer-wins | `b` when set, else `a`; per key for named items | monoid: associative, with identity | an agent's scalar fields; skills, commands, MCP servers and model aliases by name |
+| Ordered union | `a ∪ b`, first occurrence kept | idempotent monoid; commutative as a set | `allow`, `ask` and `deny` lists, a rule's paths |
+| List edit | `+[…]`, `-[…]`, `[…]` composed | monoid acting on lists: `apply(a ⊕ b) = apply(b) ∘ apply(a)` | an agent's tools and skills, permission list edits |
+| Rule chain | a defining file resets, an extending file adds | monoid | path-scoped rules |
+| Deep merge | maps per key, lists by union, else `b` | semigroup on trees of one shape | settings, an agent's native fields |
+| Floor | `max(a, b)` on a strictness order | join-semilattice; monotone: `a ⊕ b ≥ a` | the `default_mode` floor |
+| Narrowing | `a ≽ b`: `a` grants all `b` does | preorder: reflexive, transitive | overlays may only narrow tools |
+
+Where a law alone cannot keep the stack safe, the merge refuses instead. What the laws give you:
+associativity (each structure folds the same in any grouping), identity (a layer that says
+nothing about an item leaves it alone), idempotence (a repeated rule changes nothing) and
+determinism (same inputs give byte-identical files).
+
+[docs/algebra.md](docs/algebra.md) states each law at the level its test checks it, gives the
+exceptions (deep merge when a path changes kind, and the items that are not one structure, such
+as instructions and hooks) and a reading list, from property-based testing to lattices, CRDTs and
+reproducible builds.
+
+</details>
+
+## Command cheat sheet
+
+### Setup and build
+
+| Command | Does |
+|---|---|
+| `alz init [--stack <source>]… [--hub <dir>]` | Scaffold `layer.yaml` and `.layer/`. `--hub` adds the hub's client layer at its newest `layer-v*` tag. `--kind layer` scaffolds a new layer. With a named commit identity it also sets the repo-local git identity. |
+| `alz build [--adopt]` | Resolve, merge and write the generated files and `layer.lock`. `--adopt` first turns hand-written native config into repo-layer sources; if any part cannot be adopted safely, nothing changes. `--adopt` also sets the repo-local git identity; plain `build` warns when it differs from the named one. |
+| `alz diff` | Show what the next build would change. |
+
+### Inspect and debug
+
+| Command | Does |
+|---|---|
+| `alz ls [--live]` | List built items and the layer that decides each; with `memory` set, the project memory store too. `--live` asks Claude Code what it loaded (one short model call) and fails on anything missing. |
+| `alz explain <type> <name>` | Every layer that contributed to an item, in order, and the merged result. |
+| `alz doctor` | Agents and skills in account folders that collide with the built ones, the installed Claude Code version against the verified range, files Claude Code also loads from folders around the repository, and the build's own diagnostics; with `memory` set, the project memory store and whether its folder exists. |
+| `alz account which` | The account each target (Claude Code, Codex) would use in this directory, where it comes from and why each other source was skipped; read-only. Exits 1 when a named account cannot apply. |
+
+### CI and security
+
+| Command | Does |
+|---|---|
+| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
+| `alz lint [--layer <path>]` | Validate a layer (`--layer`), or this repository's stack and lock: schema, leak guard for public layers, slots. |
+| `alz account allow [--remove]` | Accept (or withdraw) the account this repository's layers name: shows what it would record and asks you to type each account name. Only a person at a terminal outside an agent session can run it; there is no `--yes`. Writes `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`. Until it runs, a layer-named account does not apply; `alz build` and `alz check` print the command on a terminal. |
+
+## Layers in detail
+
+A layer is a directory, usually its own git repo. Every part is optional:
+
+```text
+<layer>/
+├── layer.yaml            name, kind, visibility (public | private | confidential), version, commit_identity
+├── instructions/*.md     concatenated into AGENTS.md, in stack order then file order
+├── agents/<name>.md      subagents; <name>.overlay.md extends an agent from a general layer
+├── skills/<name>/        Agent Skills (SKILL.md plus files); the most specific layer wins
+├── commands/<name>.md    user-invoked skills
+├── rules/<name>.md       path-scoped rules (frontmatter `paths:`)
+├── hooks/hooks.yaml      hooks; `locked: true` stops later layers from disabling one
+├── permissions.yaml      allow / ask / deny; deny rules can never be removed downstream
+├── mcp.yaml              MCP server definitions; repos enable the ones they need
+├── models.yaml           model aliases and role routing
+├── settings.yaml         other native settings, by target
+└── targets/claude/…      raw files copied as-is (escape hatch)
+```
+
+The repository lists its stack, most general first, in its own `layer.yaml` (the manifest). Besides
+`stack`, it may set `targets`, `workspace.hub`, `mcp.enable`, `memory.id` and `protected_paths`.
+
+Agents are written in a neutral schema. Fields only one tool understands go under its name:
+
+```markdown
+---
+name: architect
+description: Plans slices and owns the API contract.
+tools: [read, grep, glob, write, edit, bash]
+model: strong                  # an alias from models.yaml
+memory: project
+claude:
+  effort: xhigh
+  maxTurns: 60
+---
+You are the architect…
+```
+
+Hooks either ship a script inside the layer (`run: scripts/guard.sh`) or run a command as
+written (`command: '"${PROJECT_DIR}"/scripts/check.sh'`). Events are neutral (`pre_tool`,
+`post_tool`, `stop`, …) or a tool's own (`claude:Notification`).
+
+### Project memory
+
+Claude keeps its auto memory in a folder inside the account folder, so switching accounts loses
+it. A repository opts in to one store per project by naming it in `layer.yaml`:
+
+```yaml
+memory:
+  id: billing-api        # lower-case letters, digits and '-', like an account name
+```
+
+`alz build` then writes `autoMemoryDirectory` into the committed `.claude/settings.json`, pointing
+at `~/.local/share/agent-layerz/memory/<client>/billing-api/` on every machine, and adds one line to
+`AGENTS.md` that names the store and its `handoff/latest.md`. `<client>` is the name of the stack's
+private `kind: client` layer outside the repository, or `_` when there is none, so two clients never
+share a store. Every account on a machine reaches the same store; the build only names the folder
+and never creates or reads it. `alz ls` and `alz doctor` show it. `settings.yaml` can no longer set
+`autoMemoryDirectory`, and a layer that sets `block_reads_outside` together with `memory` gets a
+warning, because Claude then neither loads nor saves memory in a folder that repository settings
+choose. Needs agent-layerz 0.3.0.
+
+### Commit identity
+
+A person who owns the stack can declare who every commit is made as, in the `layer.yaml` of the
+first layer (normally the personal one):
+
+```yaml
+commit_identity:
+  name: Your Name
+  email: you@example.com   # prefer a no-reply address in a public layer
+```
+
+- A private layer with `kind: client`, outside the repository (normally the hub's `layer/`), may
+  declare its own identity, for example a client-issued email. It replaces the first layer's
+  identity as a whole. The repo layer, group layers, public layers and a second client layer
+  cannot declare one; the build fails and names the layer.
+- With a declaration, `AGENTS.md` ends with a `Commits` section: author and committer are that
+  identity, agent-made commits end with a `Co-Authored-By:` trailer, and nobody commits under a
+  CI or shared identity. Bots that commit on the hosting service are exempt.
+- `alz init` and `alz build --adopt` add `user.name` and `user.email` to the repository's own
+  `.git/config` when they are missing. They never replace a value that is already there and
+  never write `~/.gitconfig`. Plain `alz build` only warns when git would use another identity.
+- Reports name where the wrong value comes from (layer, scope, file or variable), never the
+  value itself, and print the command that fixes it.
+- `alz check` fails on a mismatch. CI runners and people other than the owner run
+  `alz check --skip-identity`.
+
+**A repository that several people commit in** declares `commit_identity: each-person` instead
+(0.3.0). A named identity belongs to one person: in a teammate's clone it would make their agent
+refuse to commit, and `alz init` would write it into their `.git/config`.
+
+- Any layer may declare it, public or private, inside the repository or outside it. It names
+  nobody and writes nothing. When any layer declares it, it wins over every named identity, and
+  the most specific declaring layer is the one the `Commits` section names. A named identity that
+  a layer may not declare is still a build error next to it.
+- `AGENTS.md` ends with a `Commits` section that states a rule instead of naming a person: each
+  person commits under their own git identity, as that person's git config sets it; agent-made
+  commits end with a `Co-Authored-By:` trailer; nobody commits under a CI or shared identity.
+- `alz init`, `alz build` (with or without `--adopt`) and `alz check` start no git command for it
+  and write no `user.name` or `user.email`. `alz check` passes without `--skip-identity`, which
+  stays accepted and changes nothing. To commit under a particular identity there, such as a
+  client-issued email, set it in your own git configuration.
+- Earlier versions refuse the layer with a schema error. A stack that declares only named
+  identities, or none, builds the same bytes as before.
 
 ## Status
 
-✅ works today · 🔜 planned · 🙋 help wanted
+✅ works today · 🆕 on `main`, ships in 0.3.0 · 🔜 planned · 🙋 help wanted
+
+The latest release is 0.2.0. The version is 0.x: formats can still change between minor
+versions. The full design, merge rules and acceptance tests are in
+[docs/LAYERING-SPEC.md](docs/LAYERING-SPEC.md).
 
 ### Coding agents
 
@@ -43,58 +470,68 @@ to write one.
 | Safety | Leak guard and secret scan for public layers | ✅ |
 | Build | Deterministic, byte-identical builds; `alz check` for CI; `alz diff` | ✅ |
 | Build | Adoption of hand-written `.claude/`, `CLAUDE.md`, `AGENTS.md` and `.mcp.json` (`build --adopt`) | ✅ |
+| Build | A `-text` block in `.gitattributes`, so a Windows checkout keeps the generated bytes | 🆕 |
 | Insight | `alz ls`, `alz explain`, `alz doctor`, `alz lint`; `alz ls --live` asks Claude Code what it loaded | ✅ |
 | Identity | Commit identity declared by a layer and checked by `alz check` | ✅ |
-| Identity | `commit_identity: each-person` for repositories that several people commit in | 🔜 |
+| Identity | `commit_identity: each-person` for repositories that several people commit in | 🆕 |
+| Memory | Project memory that follows the repository, not the Claude account (`memory.id`) | 🆕 |
+| Memory | Handoff written and restored automatically between sessions | 🔜 |
 | Accounts | `alz account which` and `alz account allow` | ✅ |
 | Accounts | Starting a tool with the account a repository's layers name | 🔜 |
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
-| Install | From source | ✅ |
-| Install | Release binaries and mise | ✅ |
-| Install | Homebrew | 🔜 |
+| Install | Release binaries, mise, crates.io and from source | ✅ |
+| Install | Homebrew tap | ✅ |
+| Install | Native Windows (meanwhile, the Linux binary in WSL2) | 🔜 |
 
-The version is 0.x: formats can still change between minor versions. The full design, merge
-rules and acceptance tests are in [docs/LAYERING-SPEC.md](docs/LAYERING-SPEC.md).
+### Limits today
 
-## Why
+Honest gaps, each tracked on the board:
 
-- **One source per concern.** Personal standards, client context and repo specifics stop being
-  copied into every repo and drifting apart.
-- **Deterministic merges.** The more specific layer wins, collections combine, and security can
-  only get stricter: a repo cannot remove a deny rule or a locked hook that a general layer set.
-- **Independent of the account you are logged in with.** Everything is written at project scope,
-  so switching between Claude Code accounts (`CLAUDE_CONFIG_DIR`) never changes what an agent
-  sees. `alz doctor` reports user-level agents or skills that would shadow the built ones.
-- **Reviewable and reproducible.** Generated files carry a header naming their sources, and
-  `layer.lock` pins every layer's revision. `alz check` fails in CI when the generated files or
-  the lock no longer match the layers.
-- **Adopts what you already have.** `alz build --adopt` turns a repo's hand-written `.claude/`,
-  `CLAUDE.md`, `AGENTS.md` and `.mcp.json` into layer sources with the same effect.
+- **Claude Code only.** The Codex adapter is next; others need an adapter.
+- **`alz` runs on macOS and Linux.** On Windows, run it in WSL2. Teammates on native Windows need
+  no `alz` at all, since the output is committed. Without Git for Windows, Claude Code on native
+  Windows runs shell commands through PowerShell, where `bash:` rules and hooks restrict nothing
+  (documented, not yet tested on Windows), so install Git for Windows.
+- **A private layer must be reachable wherever `alz check` runs.** CI needs read access to every
+  private layer in the stack; there is no check against the lock alone yet.
+- **A remote source names a whole repository.** A layer in a hub's `layer/` subfolder is stacked
+  as `path:` with a `ref:` tag, from a local clone of the hub.
+- **Updating pins is manual.** Bump the tag in `layer.yaml` and run `alz build`.
+- **Skills are replaced, not extended.** A more specific layer replaces a whole skill; tailoring
+  someone else's skill means copying it. Skill overlays are planned.
+- **`forbid_patterns` live in the layer they protect,** so in a public layer the patterns are
+  public too.
 
 ## Install
 
 `alz` is one Rust binary with no runtime, for macOS and Linux.
 
-### Homebrew
-
-🔜 Available from the first binary release:
-
-```sh
-brew install gautamr/tap/alz
-```
-
 ### mise
 
-✅ [mise](https://mise.jdx.dev) installs the binary from the GitHub release:
+[mise](https://mise.jdx.dev) installs the binary from the GitHub release:
 
 ```sh
 mise use -g github:gautamr/agent-layerz
 ```
 
+### Homebrew
+
+```sh
+brew install gautamr/tap/alz
+```
+
+### crates.io
+
+Needs Rust 1.100 or newer:
+
+```sh
+cargo install alz --locked
+```
+
 ### From source
 
-✅ Works today. You need [mise](https://mise.jdx.dev), which installs the Rust toolchain this
-repository pins, git 2.30 or newer and a POSIX shell.
+You need [mise](https://mise.jdx.dev), which installs the Rust toolchain this repository pins,
+git 2.30 or newer and a POSIX shell.
 
 ```sh
 git clone https://github.com/gautamr/agent-layerz.git
@@ -127,166 +564,6 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/agent-layerz"  # accounts accepted
 
 The files `alz` generated in your repositories are ordinary committed files and stay where they
 are.
-
-## Quick start
-
-In an existing repository:
-
-```sh
-alz init --stack github:<owner>/<layer-repo>@<tag>   # optional: --hub ../client-hub
-alz build --adopt     # moves hand-written agent config into .layer/, then builds
-alz ls                # every agent, skill, rule, hook and MCP server, and the layer it comes from
-alz check             # in CI: fails when the generated files or the lock are out of date
-```
-
-`github:<owner>/<layer-repo>@<tag>` is your personal layer: a git repository, pinned to one of
-its tags. `alz init --kind layer` in an empty folder scaffolds one. Use only layers you trust: when
-the repository has no git identity of its own, `alz init` and `alz build --adopt` set it from
-the layer's `commit_identity`, and the layer's hooks run as commands.
-Without a personal layer yet, `alz init` alone gives a repo layer in `.layer/`; add more general
-layers to `layer.yaml` later.
-
-## Layers
-
-A layer is a directory, usually its own git repo. Every part is optional:
-
-```text
-<layer>/
-├── layer.yaml            name, kind, visibility (public | private | confidential), version, commit_identity
-├── instructions/*.md     concatenated into AGENTS.md, in stack order then file order
-├── agents/<name>.md      subagents; <name>.overlay.md extends an agent from a general layer
-├── skills/<name>/        Agent Skills (SKILL.md plus files); the most specific layer wins
-├── commands/<name>.md    user-invoked skills
-├── rules/<name>.md       path-scoped rules (frontmatter `paths:`)
-├── hooks/hooks.yaml      hooks; `locked: true` stops later layers from disabling one
-├── permissions.yaml      allow / ask / deny; deny rules can never be removed downstream
-├── mcp.yaml              MCP server definitions; repos enable the ones they need
-├── models.yaml           model aliases and role routing
-├── settings.yaml         other native settings, by target
-└── targets/claude/…      raw files copied as-is (escape hatch)
-```
-
-The repository lists its stack, most general first, in `layer.yaml`:
-
-```yaml
-stack:
-  - source: github:<owner>/<layer-repo>@<tag>
-  - source: path:../client-hub/layer
-    ref: layer-v0.3.0          # read from this git tag, not the working tree
-  - source: path:./.layer      # the repo layer, always last
-targets: [claude]
-workspace:
-  hub: ../client-hub           # shared docs and specs, granted as an additional directory
-mcp:
-  enable: [context7]
-```
-
-Agents are written in a neutral schema. Fields only one tool understands go under its name:
-
-```markdown
----
-name: architect
-description: Plans slices and owns the API contract.
-tools: [read, grep, glob, write, edit, bash]
-model: strong                  # an alias from models.yaml
-memory: project
-claude:
-  effort: xhigh
-  maxTurns: 60
----
-You are the architect…
-```
-
-Hooks either ship a script inside the layer (`run: scripts/guard.sh`) or run a command as
-written (`command: '"${PROJECT_DIR}"/scripts/check.sh'`). Events are neutral (`pre_tool`,
-`post_tool`, `stop`, …) or a tool's own (`claude:Notification`).
-
-## Project memory
-
-Claude keeps its auto memory in a folder inside the account folder, so switching accounts loses
-it. A repository opts in to one store per project by naming it in `layer.yaml`:
-
-```yaml
-memory:
-  id: billing-api        # lower-case letters, digits and '-', like an account name
-```
-
-`alz build` then writes `autoMemoryDirectory` into the committed `.claude/settings.json`, pointing
-at `~/.local/share/agent-layerz/memory/<client>/billing-api/` on every machine, and adds one line to
-`AGENTS.md` that names the store and its `handoff/latest.md`. `<client>` is the name of the stack's
-private `kind: client` layer outside the repository, or `_` when there is none, so two clients never
-share a store. Every account on a machine reaches the same store; the build only names the folder
-and never creates or reads it. `alz ls` and `alz doctor` show it. `settings.yaml` can no longer set
-`autoMemoryDirectory`, and a layer that sets `block_reads_outside` together with `memory` gets a
-warning, because Claude then neither loads nor saves memory in a folder that repository settings
-choose.
-
-## Commit identity
-
-A person who owns the stack can declare who every commit is made as, in the `layer.yaml` of the
-first layer (normally the personal one):
-
-```yaml
-commit_identity:
-  name: Your Name
-  email: you@example.com   # prefer a no-reply address in a public layer
-```
-
-- A private layer with `kind: client`, outside the repository (normally the hub's `layer/`), may
-  declare its own identity, for example a client-issued email. It replaces the first layer's
-  identity as a whole. The repo layer, group layers, public layers and a second client layer
-  cannot declare one; the build fails and names the layer.
-- With a declaration, `AGENTS.md` ends with a `Commits` section: author and committer are that
-  identity, agent-made commits end with a `Co-Authored-By:` trailer, and nobody commits under a
-  CI or shared identity. Bots that commit on the hosting service are exempt.
-- `alz init` and `alz build --adopt` add `user.name` and `user.email` to the repository's own
-  `.git/config` when they are missing. They never replace a value that is already there and
-  never write `~/.gitconfig`. Plain `alz build` only warns when git would use another identity.
-- Reports name where the wrong value comes from (layer, scope, file or variable), never the
-  value itself, and print the command that fixes it.
-- `alz check` fails on a mismatch. CI runners and people other than the owner run
-  `alz check --skip-identity`.
-
-### A repository that several people commit in
-
-A named identity belongs to one person: in a teammate's clone it would make their agent refuse to
-commit, and `alz init` would write it into their `.git/config`. A repository, or a client's layer,
-that several people commit in declares the other form instead:
-
-```yaml
-commit_identity: each-person
-```
-
-- Any layer may declare it, public or private, inside the repository or outside it. It names
-  nobody and writes nothing. When any layer declares it, it wins over every named identity, and
-  the most specific declaring layer is the one the `Commits` section names. A named identity that
-  a layer may not declare is still a build error next to it.
-- `AGENTS.md` ends with a `Commits` section that states a rule instead of naming a person: each
-  person commits under their own git identity, as that person's git config sets it; agent-made
-  commits end with a `Co-Authored-By:` trailer; nobody commits under a CI or shared identity.
-  Bots that commit on the hosting service are exempt. Nothing tells an agent to refuse to commit.
-- `alz init`, `alz build` (with or without `--adopt`) and `alz check` start no git command for it
-  and write no `user.name` or `user.email`, so a teammate's clone keeps the identity its person
-  set. `alz check` passes without `--skip-identity`, which stays accepted and changes nothing.
-  To commit under a particular identity there, such as a client-issued email, set it in your own
-  git configuration.
-- Needs agent-layerz 0.3.0 or later: earlier versions refuse the layer with a schema error.
-  A stack that declares only named identities, or none, builds the same bytes as before.
-
-## Commands
-
-| Command | Does |
-|---|---|
-| `alz init [--stack <source>]… [--hub <dir>]` | Scaffold `layer.yaml` and `.layer/`. `--hub` adds the hub's client layer at its newest `layer-v*` tag. `--kind layer` scaffolds a new layer. With a named commit identity it also sets the repo-local git identity. |
-| `alz build [--adopt]` | Resolve, merge and write the generated files and `layer.lock`. `--adopt` first turns hand-written native config into repo-layer sources; if any part cannot be adopted safely, nothing changes. `--adopt` also sets the repo-local git identity; plain `build` warns when it differs from the named one. |
-| `alz check [--skip-identity]` | Rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
-| `alz diff` | Show what the next build would change. |
-| `alz ls [--live]` | List built items and the layer that decides each; with `memory` set, the project memory store too. `--live` asks Claude Code what it loaded (one short model call) and fails on anything missing. |
-| `alz explain <type> <name>` | Every layer that contributed to an item, in order, and the merged result. |
-| `alz doctor` | Agents and skills in account folders that collide with the built ones, the installed Claude Code version against the verified range, files Claude Code also loads from folders around the repository, and the build's own diagnostics; with `memory` set, the project memory store and whether its folder exists. |
-| `alz account which` | The account each target (Claude Code, Codex) would use in this directory, where it comes from and why each other source was skipped; read-only. Exits 1 when a named account cannot apply. |
-| `alz account allow [--remove]` | Accept (or withdraw) the account this repository's layers name: shows what it would record and asks you to type each account name. Only a person at a terminal outside an agent session can run it; there is no `--yes`. Writes `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`. Until it runs, a layer-named account does not apply; `alz build` and `alz check` print the command on a terminal. |
-| `alz lint [--layer <path>]` | Validate a layer (`--layer`), or this repository's stack and lock: schema, leak guard for public layers, slots. |
 
 ## Safety
 
@@ -325,41 +602,6 @@ commit_identity: each-person
   only; hooks and MCP commands run code and are not checked. Passthrough paths must be ASCII.
 - Layers can ship hooks, which your agent runs as commands. Use layers you trust, and pin remote
   ones to a tag or commit.
-
-## The algebra
-
-Most merges in `alz` are algebraic structures with written laws, and a property test checks each
-law on generated inputs. A stack of layers is a fold:
-
-```text
-v = e ⊕ v₁ ⊕ v₂ ⊕ … ⊕ vₙ        layers from most general to most specific; e: "says nothing"
-```
-
-| Structure | Merge `a ⊕ b` | Laws | Used for |
-| --- | --- | --- | --- |
-| Last-writer-wins | `b` when set, else `a`; per key for named items | monoid: associative, with identity | an agent's scalar fields; skills, commands, MCP servers and model aliases by name |
-| Ordered union | `a ∪ b`, first occurrence kept | idempotent monoid; commutative as a set | `allow`, `ask` and `deny` lists, a rule's paths |
-| List edit | `+[…]`, `-[…]`, `[…]` composed | monoid acting on lists: `apply(a ⊕ b) = apply(b) ∘ apply(a)` | an agent's tools and skills, permission list edits |
-| Rule chain | a defining file resets, an extending file adds | monoid | path-scoped rules |
-| Deep merge | maps per key, lists by union, else `b` | semigroup on trees of one shape | settings, an agent's native fields |
-| Floor | `max(a, b)` on a strictness order | join-semilattice; monotone: `a ⊕ b ≥ a` | the `default_mode` floor |
-| Narrowing | `a ≽ b`: `a` grants all `b` does | preorder: reflexive, transitive | overlays may only narrow tools |
-
-Where a law alone cannot keep the stack safe, the merge refuses instead. Removing a deny rule,
-loosening a floor, disabling a locked hook or loosening an overlay's permission mode is a build
-error that names the layer, so security only gets stricter down the stack.
-
-What the laws give you:
-
-- Associativity: each structure folds the same in any grouping.
-- Identity: a layer that says nothing about an item leaves it alone.
-- Idempotence: a repeated rule or path changes nothing.
-- Determinism: same inputs give byte-identical files, so `alz check` is an equation.
-
-[docs/algebra.md](docs/algebra.md) states each law at the level its test checks it. It also gives
-the exceptions (deep merge when a path changes kind, and the items that are not one structure,
-such as instructions and hooks) and a reading list, from property-based testing to lattices,
-CRDTs and reproducible builds.
 
 ## Contributing
 
