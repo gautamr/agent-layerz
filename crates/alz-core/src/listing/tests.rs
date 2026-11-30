@@ -145,6 +145,24 @@ fn a_hook_id_with_a_format_character_is_printed_stripped() {
     );
 }
 
+/// Spec §7.14, §10.3: with `memory` set, a section `memory (1)` has one line, `store`, and the
+/// store's path from `~/`.
+#[test]
+fn the_memory_section_names_the_store_in_one_line() {
+    let store = crate::memory::MemoryStore::decide(
+        crate::memory::MemoryId::try_from("billing-api").expect("a memory id"),
+        &[],
+    )
+    .expect("no client");
+    assert_eq!(
+        super::memory_section(&store),
+        format!(
+            "memory (1)\n  {:<28} ~/.local/share/agent-layerz/memory/_/billing-api/\n",
+            "store"
+        )
+    );
+}
+
 #[test]
 fn a_decider_is_a_layer_or_a_slot_stub() {
     let listing = Listing::of(&model());

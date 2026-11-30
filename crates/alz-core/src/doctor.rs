@@ -97,6 +97,28 @@ pub struct Ancestor {
     pub is_git_repository_with_claude: bool,
 }
 
+/// What the project memory store (§7.14) is on disk, looked at with `lstat` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryStoreState {
+    /// The store's folder exists.
+    Folder,
+    /// There is no such entry yet.
+    NotCreated,
+    /// Something that is not a folder is there.
+    NotAFolder,
+    /// `HOME` is not an absolute path, so the store was not looked at.
+    HomeUnknown,
+}
+
+/// The project memory store the manifest names (§7.14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryFacts {
+    /// The store's path from `~/`, as the build writes it.
+    pub path: String,
+    /// What is there.
+    pub state: MemoryStoreState,
+}
+
 /// Everything the report is made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
@@ -113,6 +135,8 @@ pub struct Facts {
     /// The blocked folders (spec §7.13) that exist, `~/.claude-alz-blocked` first. They are not
     /// account folders, whatever the targets.
     pub blocked: Vec<Stripped>,
+    /// Present when the manifest sets `memory`.
+    pub memory: Option<MemoryFacts>,
     /// What the build found.
     pub build: Diagnostics,
 }
@@ -261,6 +285,20 @@ fn ancestor_lines(ancestor: &Ancestor) -> Vec<String> {
     claude_md.into_iter().chain(git).collect()
 }
 
+fn memory_line(memory: &MemoryFacts) -> String {
+    let path = &memory.path;
+    match memory.state {
+        MemoryStoreState::Folder => format!("memory store: {path} (exists)"),
+        MemoryStoreState::NotCreated => format!("memory store: {path} (not created yet)"),
+        MemoryStoreState::NotAFolder => {
+            format!("warning: memory store {path} exists and is not a folder")
+        }
+        MemoryStoreState::HomeUnknown => {
+            format!("memory store: {path} (HOME is not an absolute path, so it was not looked at)")
+        }
+    }
+}
+
 impl Report {
     /// The report for `facts`. A problem is a collision or a build error.
     #[must_use]
@@ -272,6 +310,7 @@ impl Report {
             .chain(facts.blocked.iter().map(blocked_line))
             .chain(facts.client_root.iter().flat_map(client_root_lines))
             .chain(facts.workspace.iter().filter_map(workspace_line))
+            .chain(facts.memory.iter().map(memory_line))
             .chain(facts.ancestors.iter().flat_map(ancestor_lines))
             .chain(std::iter::once(format!(
                 "build: {}, {}",

@@ -38,6 +38,7 @@ fn facts() -> Facts {
         workspace: vec![],
         ancestors: vec![],
         blocked: vec![],
+        memory: None,
         build: Diagnostics::new(),
     }
 }
@@ -205,6 +206,36 @@ fn build_errors_are_problems_and_warnings_are_listed() {
         text.contains("build: 1 error, 1 warning\n  error [skill] broken\n  warning [skill] odd\n")
     );
     assert!(text.ends_with("doctor: 1 problem\n"));
+}
+
+/// Spec §7.14, §10.3: with `memory` set, doctor shows the store's path and whether the folder
+/// exists; the line is no problem. Without `memory` the report has no such line.
+#[test]
+fn the_memory_store_is_shown_with_its_state_and_is_no_problem() {
+    use super::{MemoryFacts, MemoryStoreState};
+    let path = "~/.local/share/agent-layerz/memory/_/billing-api/";
+    let line = |state| {
+        let mut facts = facts();
+        facts.memory = Some(MemoryFacts {
+            path: path.to_owned(),
+            state,
+        });
+        let report = Report::of(&facts);
+        assert_eq!(report.problems(), 0);
+        report.to_string()
+    };
+    assert!(line(MemoryStoreState::Folder).contains(&format!(
+        "claude: not found; version check skipped\nmemory store: {path} (exists)\nbuild:"
+    )));
+    assert!(
+        line(MemoryStoreState::NotCreated)
+            .contains(&format!("memory store: {path} (not created yet)\n"))
+    );
+    assert!(line(MemoryStoreState::NotAFolder).contains(&format!(
+        "warning: memory store {path} exists and is not a folder\n"
+    )));
+    assert!(line(MemoryStoreState::HomeUnknown).contains("HOME is not an absolute path"));
+    assert!(!Report::of(&facts()).to_string().contains("memory store"));
 }
 
 #[test]

@@ -7,7 +7,7 @@
 use std::io::{self, Write};
 
 use alz_adapter::TargetId;
-use alz_core::listing::Listing;
+use alz_core::listing::{Listing, memory_section};
 use alz_core::live::{Built, Comparison};
 use alz_core::{Code, Diagnostic, Diagnostics, Message};
 
@@ -33,7 +33,9 @@ pub fn run(
     let Some(computed) = built.computed else {
         return code;
     };
-    if write_text(stdout, &Listing::of(&computed.merged).to_string()).is_err() {
+    let memory = computed.rendered.memory().map_or_default(memory_section);
+    let listing = format!("{}{memory}", Listing::of(&computed.merged));
+    if write_text(stdout, &listing).is_err() {
         return 1;
     }
     if args.live {

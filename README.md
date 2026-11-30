@@ -201,6 +201,26 @@ Hooks either ship a script inside the layer (`run: scripts/guard.sh`) or run a c
 written (`command: '"${PROJECT_DIR}"/scripts/check.sh'`). Events are neutral (`pre_tool`,
 `post_tool`, `stop`, …) or a tool's own (`claude:Notification`).
 
+## Project memory
+
+Claude keeps its auto memory in a folder inside the account folder, so switching accounts loses
+it. A repository opts in to one store per project by naming it in `layer.yaml`:
+
+```yaml
+memory:
+  id: billing-api        # lower-case letters, digits and '-', like an account name
+```
+
+`alz build` then writes `autoMemoryDirectory` into the committed `.claude/settings.json`, pointing
+at `~/.local/share/agent-layerz/memory/<client>/billing-api/` on every machine, and adds one line to
+`AGENTS.md` that names the store and its `handoff/latest.md`. `<client>` is the name of the stack's
+private `kind: client` layer outside the repository, or `_` when there is none, so two clients never
+share a store. Every account on a machine reaches the same store; the build only names the folder
+and never creates or reads it. `alz ls` and `alz doctor` show it. `settings.yaml` can no longer set
+`autoMemoryDirectory`, and a layer that sets `block_reads_outside` together with `memory` gets a
+warning, because Claude then neither loads nor saves memory in a folder that repository settings
+choose.
+
 ## Commit identity
 
 A person who owns the stack can declare who every commit is made as, in the `layer.yaml` of the
@@ -261,9 +281,9 @@ commit_identity: each-person
 | `alz build [--adopt]` | Resolve, merge and write the generated files and `layer.lock`. `--adopt` first turns hand-written native config into repo-layer sources; if any part cannot be adopted safely, nothing changes. `--adopt` also sets the repo-local git identity; plain `build` warns when it differs from the named one. |
 | `alz check [--skip-identity]` | Rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
 | `alz diff` | Show what the next build would change. |
-| `alz ls [--live]` | List built items and the layer that decides each. `--live` asks Claude Code what it loaded (one short model call) and fails on anything missing. |
+| `alz ls [--live]` | List built items and the layer that decides each; with `memory` set, the project memory store too. `--live` asks Claude Code what it loaded (one short model call) and fails on anything missing. |
 | `alz explain <type> <name>` | Every layer that contributed to an item, in order, and the merged result. |
-| `alz doctor` | Agents and skills in account folders that collide with the built ones, the installed Claude Code version against the verified range, files Claude Code also loads from folders around the repository, and the build's own diagnostics. |
+| `alz doctor` | Agents and skills in account folders that collide with the built ones, the installed Claude Code version against the verified range, files Claude Code also loads from folders around the repository, and the build's own diagnostics; with `memory` set, the project memory store and whether its folder exists. |
 | `alz account which` | The account each target (Claude Code, Codex) would use in this directory, where it comes from and why each other source was skipped; read-only. Exits 1 when a named account cannot apply. |
 | `alz account allow [--remove]` | Accept (or withdraw) the account this repository's layers name: shows what it would record and asks you to type each account name. Only a person at a terminal outside an agent session can run it; there is no `--yes`. Writes `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`. Until it runs, a layer-named account does not apply; `alz build` and `alz check` print the command on a terminal. |
 | `alz lint [--layer <path>]` | Validate a layer (`--layer`), or this repository's stack and lock: schema, leak guard for public layers, slots. |

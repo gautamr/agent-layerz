@@ -1,0 +1,7 @@
+stack:
+  - source: path:../personal
+  - source: path:../client
+  - source: path:./.layer
+targets: [claude]
+memory:
+  id: billing-api

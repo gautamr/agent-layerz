@@ -851,7 +851,7 @@ DOCS only: `code.claude.com/docs/en/sub-agents.md`, "Supported frontmatter field
 
 ### 14.5 Counts
 
-Settings: 147 rows (every key, and every key below an object, a map or a list), checked against the settings reference, of which 111 have a SMOKE type check and 36 are DOCS only (the installed 2.1.323 loads a wrong type without a message, or the row is a key below a map or list that the probe did not reach). Agent frontmatter: 10 rows, all DOCS. The security table of §13 keeps the keys it refuses.
+Settings: 146 rows (every key, and every key below an object, a map or a list), checked against the settings reference, of which 110 have a SMOKE type check and 36 are DOCS only (the installed 2.1.323 loads a wrong type without a message, or the row is a key below a map or list that the probe did not reach). Agent frontmatter: 10 rows, all DOCS. The security table of §13 keeps the keys it refuses. `autoMemoryDirectory` is one of them since spec §7.14 made it a generated key (TASK-153.3), so alz keeps no type row for it: its row below stays as the recorded check (text, SMOKE), and the count is the 147 of 2.1.323 less that one.
 
 ## 15. Cloud provider switches and variables for the live probe (TASK-55.6.15) — checked 2026-11-24
 
