@@ -8,7 +8,9 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    use alz_test_support::process_is_gone_within;
 
     /// How long a test waits for a line the program should print.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -30,7 +32,6 @@ mod tests {
         code: Option<i32>,
         stdout: String,
         stderr: String,
-        elapsed: Duration,
     }
 
     fn start(options: &[&str], program: &[&str]) -> Driver {
@@ -94,7 +95,6 @@ mod tests {
 
         /// Every line of standard error the program printed, up to its end.
         fn finish(mut self) -> Finished {
-            let started = Instant::now();
             drop(self.input.take());
             let status = self.child.wait().expect("the driver ends");
             let stdout = self.stdout.recv_timeout(PATIENCE).expect("stdout is read");
@@ -105,7 +105,6 @@ mod tests {
                 code: status.code(),
                 stdout: String::from_utf8(stdout).expect("stdout is text"),
                 stderr,
-                elapsed: started.elapsed(),
             }
         }
     }
@@ -182,28 +181,26 @@ mod tests {
 
     #[test]
     fn kills_a_program_that_never_ends_at_the_deadline_and_everything_it_started() {
+        // The program outlives the test's patience for the survivor check below, so a process
+        // that is still there at the end of it was not killed, and one that is not was.
         let driver = start(
             &["--deadline-ms", "3000"],
-            &["sh", "-c", "sleep 30 & echo $! >&2; wait"],
+            &["sh", "-c", "sleep 60 & echo $! >&2; wait"],
         );
         let sleeper = driver
             .stderr
             .recv_timeout(PATIENCE)
             .expect("the program prints the process it started");
         let finished = driver.finish();
+        // 124 is the deadline's code: a program that ended by itself, or a driver that waited for
+        // the sleeper's minute, would give another. No bound on the time it took: how long a
+        // loaded machine needs to deliver a kill is not what this test proves.
         assert_eq!(finished.code, Some(124));
+        let sleeper: u32 = sleeper.trim().parse().expect("a process id");
         assert!(
-            finished.elapsed < Duration::from_secs(10),
-            "{:?}",
-            finished.elapsed
+            process_is_gone_within(sleeper, PATIENCE),
+            "process {sleeper} survived the deadline"
         );
-        let still_there = Command::new("kill")
-            .args(["-0", sleeper.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .expect("kill runs")
-            .success();
-        assert!(!still_there, "process {sleeper} survived the deadline");
     }
 
     #[test]

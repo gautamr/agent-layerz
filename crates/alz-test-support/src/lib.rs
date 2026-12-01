@@ -4,6 +4,7 @@
 //! third-party temporary-directory crate. They never read the real home directory.
 
 pub mod facts;
+mod processes;
 pub mod pty;
 mod scratch_dir;
 mod tree;
@@ -11,6 +12,7 @@ mod tree;
 use std::io;
 use std::path::PathBuf;
 
+pub use processes::process_is_gone_within;
 pub use scratch_dir::ScratchDir;
 pub use tree::{TreeFile, copy_tree, folder_names, read_tree};
 
