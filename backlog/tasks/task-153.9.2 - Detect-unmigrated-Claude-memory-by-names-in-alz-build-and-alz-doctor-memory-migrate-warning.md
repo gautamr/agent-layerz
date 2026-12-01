@@ -3,10 +3,10 @@ id: TASK-153.9.2
 title: >-
   Detect unmigrated Claude memory by names in alz build and alz doctor
   (memory-migrate warning)
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-01T04:59:00Z'
-updated_date: '2026-12-01T14:37:00Z'
+updated_date: '2026-12-01T14:38:00Z'
 labels:
   - area:memory
 dependencies: []
@@ -22,7 +22,7 @@ decision-51 (a): a names-only listing of <account>/projects/<key>/memory/ in alz
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 alz doctor and alz build warn memory-migrate when an account folder holds *.md names the project store lacks, reading names only, and alz check never does; a test proves each
+- [x] #1 alz doctor and alz build warn memory-migrate when an account folder holds *.md names the project store lacks, reading names only, and alz check never does; a test proves each
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -45,3 +45,9 @@ Gaps found: (1) doctor shows no note for a key alz cannot name (task allows it; 
 - Spec 7.14 Detection now states how the main root is found; spec-coverage row lists the new tests.
 - mise run rust:check: exit 0, 2660 tests passed, 0 failed, 2 ignored.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+alz build and alz doctor warn memory-migrate, once per account folder, when <account>/projects/<key>/memory/ holds *.md names the project store lacks (case-folded as the migrate core folds them). Names only: no file in an account folder is opened, links are never notes, the main worktree root comes lexically from root/.git read through the repository handle. alz check never runs it. A security review found no blockers; its three SHOULD items are fixed and its notes are constraints on TASK-153.9.3. rust:check: 2660 passed, 0 failed.
+<!-- SECTION:FINAL_SUMMARY:END -->
