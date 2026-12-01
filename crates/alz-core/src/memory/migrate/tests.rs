@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use proptest::prelude::{Strategy, any, prop, prop_assert, prop_assert_eq, prop_assume, proptest};
+use proptest::prelude::{Strategy, any, prop, prop_assert, prop_assert_eq, proptest};
 
 use super::{
     Action, FolderRead, IndexChange, MAX_KEY_LENGTH, MigrationPlan, NoteDigest, NoteName,
@@ -644,6 +644,30 @@ proptest! {
     }
 }
 
+proptest! {
+    /// Law 6, no doubled key: a note that already has `alz_migrated_from` gets exactly one, the
+    /// new one, at the top of its frontmatter; the other lines and the body are unchanged.
+    #[test]
+    fn an_existing_migrated_from_key_is_replaced_and_the_rest_kept(
+        before in prop::collection::vec("[a-z]{1,3}: [a-z]{1,3}\n", 0..3),
+        old in "[a-z]{1,3}",
+        after in prop::collection::vec("[a-z]{1,3}: [a-z]{1,3}\n", 0..3),
+        body in "[a-z \n]{0,12}",
+    ) {
+        let others = format!("{}{}", before.concat(), after.concat());
+        let note = format!("---\n{}alz_migrated_from: {old}\n{}---\n{body}", before.concat(), after.concat());
+        let from = folder(ACCOUNT_A).join(&name("a.md"));
+        let out = String::from_utf8(with_provenance(note.as_bytes(), &from)).expect("utf-8");
+        let inserted = format!(
+            "alz_migrated_from: '{from}'\nalz_source_sha256: {}\n",
+            NoteDigest::of(note.as_bytes())
+        );
+        prop_assert_eq!(&out, &format!("---\n{inserted}{others}---\n{body}"));
+        prop_assert_eq!(out.matches("alz_migrated_from").count(), 1);
+        prop_assert_eq!(recorded_hash(out.as_bytes()), Some(NoteDigest::of(note.as_bytes())));
+    }
+}
+
 // ---- Law 7: the key ------------------------------------------------------------------------
 
 proptest! {
@@ -651,9 +675,8 @@ proptest! {
     /// UTF-16 units; longer refuses.
     #[test]
     fn the_key_has_only_letters_digits_and_dashes_and_the_length_of_the_root(
-        root in prop::collection::vec(any::<char>(), 0..260).prop_map(|chars| chars.into_iter().collect::<String>()),
+        root in prop::collection::vec(any::<char>(), 0..260).prop_map(|chars| chars.into_iter().filter(|c| *c != '\0').collect::<String>()),
     ) {
-        prop_assume!(!root.contains('\0'));
         let absolute = AbsolutePath::try_from(format!("/{root}").as_str()).expect("an absolute path");
         let units = absolute.as_str().encode_utf16().count();
         match ProjectKey::of_root(&absolute) {

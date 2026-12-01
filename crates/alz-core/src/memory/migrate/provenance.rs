@@ -55,6 +55,28 @@ impl Frontmatter<'_> {
     }
 }
 
+/// `rest`, the note after its opening line, without the lines of `key` in the frontmatter: the
+/// `key:` line and the indented lines that continue its value. Nothing after the closing fence
+/// is touched.
+fn without_key(rest: &[u8], key: &str) -> Vec<u8> {
+    let prefix = [key.as_bytes(), b":"].concat();
+    rest.split_inclusive(|byte| *byte == b'\n')
+        .scan((false, false), |(closed, dropping), line| {
+            let text = content(line);
+            let indented = text
+                .first()
+                .is_some_and(|byte| *byte == b' ' || *byte == b'\t');
+            let drop = !*closed && (text.starts_with(&prefix) || (*dropping && indented));
+            *dropping = drop;
+            *closed = *closed || text == FENCE;
+            Some((!drop).then_some(line))
+        })
+        .flatten()
+        .flatten()
+        .copied()
+        .collect()
+}
+
 /// The digest that `bytes` records in its frontmatter as `alz_source_sha256`, when the note has
 /// the key with 64 lowercase hex digits (optionally quoted).
 #[must_use]
@@ -73,8 +95,9 @@ pub fn recorded_hash(bytes: &[u8]) -> Option<NoteDigest> {
 /// `alz_migrated_from` (the path in single quotes, a `'` doubled) and `alz_source_sha256` (the
 /// SHA-256 of `bytes`) go after the opening line of its frontmatter, or before the note as a
 /// frontmatter of their own when it has none. The rest is kept byte for byte, and the inserted
-/// lines use the line ending of the opening line (`\n` for a new frontmatter). A note whose
-/// frontmatter already holds `alz_source_sha256` is returned unchanged.
+/// lines use the line ending of the opening line (`\n` for a new frontmatter). A line
+/// `alz_migrated_from` that the frontmatter already has is dropped first, so the key is never
+/// doubled. A note whose frontmatter already holds `alz_source_sha256` is returned unchanged.
 #[must_use]
 pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
     let digest = NoteDigest::of(bytes);
@@ -91,7 +114,12 @@ pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
             let (opening, rest) = bytes
                 .split_at_checked(fm.after_opening)
                 .unwrap_or((bytes, &[]));
-            [opening, &lines(fm.line_ending), rest].concat()
+            [
+                opening,
+                &lines(fm.line_ending),
+                &without_key(rest, MIGRATED_FROM),
+            ]
+            .concat()
         }
         None => [b"---\n".as_slice(), &lines("\n"), b"---\n", bytes].concat(),
     }
@@ -163,6 +191,21 @@ mod tests {
         assert_eq!(recorded_hash(note.as_bytes()), Some(recorded));
         assert_eq!(recorded_hash(b"---\nalz_source_sha256: nope\n---\n"), None);
         assert_eq!(recorded_hash(b"alz_source_sha256: nothing\n"), None);
+    }
+
+    /// Spec §7.14 "Provenance": an `alz_migrated_from` line the note already has is replaced, never
+    /// doubled; its continuation lines go with it, and the body is not touched.
+    #[test]
+    fn an_existing_migrated_from_line_is_replaced_not_doubled() {
+        let note = b"---\nname: x\nalz_migrated_from: old\nalz_migrated_from_not: keep\nk: >-\n  v\n---\nalz_migrated_from: body\n";
+        let expected = format!(
+            "---\n{}name: x\nalz_migrated_from_not: keep\nk: >-\n  v\n---\nalz_migrated_from: body\n",
+            header(note, "\n")
+        );
+        assert_eq!(text(&with_provenance(note, &from())), expected);
+        let folded = b"---\nalz_migrated_from: >-\n  old\n  more\nname: x\n---\n";
+        let expected = format!("---\n{}name: x\n---\n", header(folded, "\n"));
+        assert_eq!(text(&with_provenance(folded, &from())), expected);
     }
 
     /// The path is written as a YAML single-quoted string, a `'` doubled (§10.2).
