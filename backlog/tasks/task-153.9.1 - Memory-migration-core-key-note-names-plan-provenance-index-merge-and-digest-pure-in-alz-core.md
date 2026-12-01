@@ -3,10 +3,11 @@ id: TASK-153.9.1
 title: >-
   Memory migration core: key, note names, plan, provenance, index merge and
   digest, pure in alz-core
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@implementer'
 created_date: '2026-12-01T04:59:00Z'
-updated_date: '2026-12-01T05:53:00Z'
+updated_date: '2026-12-01T08:38:00Z'
 labels:
   - area:memory
 dependencies: []
@@ -22,7 +23,7 @@ Pure planning for alz memory migrate (decision-51 (b), (d); TASK-153.9 plan, ste
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The pure planner meets laws 1-7 of the TASK-153.9 plan (nothing lost, no overwrite, idempotence, order independence, index merge, provenance, key), each proved by a test
+- [x] #1 The pure planner meets laws 1-7 of the TASK-153.9 plan (nothing lost, no overwrite, idempotence, order independence, index merge, provenance, key), each proved by a test
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -36,3 +37,9 @@ Pure planning for alz memory migrate (decision-51 (b), (d); TASK-153.9 plan, ste
 
 2026-12-01 implementer, second review round: (A) StoreSnapshot::new(files, Option<(NoteName, bytes)>) -> Result<_, SnapshotError {NotAnIndexName, IndexListedAsNote}>; IndexChange::Create/Merge carry IndexWrite {name, merged}; Merge keeps the store's index name (memory.md stays memory.md); the test Disk model holds the index under its real name and the generators give stores a memory.md/Memory.md index (via the disk generator, not disk_files). 153.9.3 must list the store folder, pick the one index-named file as the index, and refuse a folder with two (SnapshotError). (B) A UTF-16 source index is converted to UTF-8 (leak_guard::text::strict_utf16, new) before the merge, skipped as SkipReason::UndecodableIndex when malformed; a UTF-16 store index gives IndexChange::Refused(StoreIndexIsUtf16) when sources have lines, notes still copied; is_nothing_to_migrate ignores a refusal. (C) 7.14 and 4.3 say the two folds differ on purpose and must not be merged. rust:check green: workspace 2627 passed, 0 failed, 2 ignored.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The pure planner of alz memory migrate is in alz_core::memory::migrate (key, note names, plan, provenance, index merge, plan digest), merged in #90. Laws 1-7 are proptests; two review rounds fixed the secret-scan decoding, case-folded name clashes, key normalisation, BOM and UTF-16 handling and the index name. rust:check: 2627 passed, 0 failed.
+<!-- SECTION:FINAL_SUMMARY:END -->
