@@ -61,11 +61,11 @@
     ".claude/skills/sprint-planning/SKILL.md": "sha256:4f620657f54b1c94480f266bde49880a0932af64787e50fe66c1dd45f32a29a3",
     ".claude/skills/standup/SKILL.md": "sha256:361df1d74459d7c8df509fbfc7004d6c47238394fc23dc5c8d8f0381b6cb7745",
     ".claude/skills/task-routing/SKILL.md": "sha256:803d684a57d0edad18906b6df57b7f04392ac1a61619545561c43143f38d475b",
-    ".claude/skills/threat-model/SKILL.md": "sha256:a5e504b599f248e0f97e87ed218f57cea7526d123b0508ec93f4df192bcc0491",
+    ".claude/skills/threat-model/SKILL.md": "sha256:61479062b0886118ccdbb8a34fb111b0692256d73855b194ca803e95ec0f602f",
     ".claude/skills/triage/SKILL.md": "sha256:2140fe3ffdb2c2b79752f67360d000b0a9c00c90cd93257f6e7bc4e9db4f10ff",
     ".claude/skills/verify-target-fact/SKILL.md": "sha256:95496d22e8f2e1030735d46dc6514709f65aa52f83c4a5760f521c436b62a8e5",
     ".mcp.json": "sha256:c9fa449c98d80e009db40b6011c37e8ccd2c6c92888bb60e4c7d3d76d45affda",
-    "AGENTS.md": "sha256:97dbfc484ae785a5a1094f2f6dde929323e23ac6d883eca94ebadcf36c499908",
+    "AGENTS.md": "sha256:514eb0fcad66c18a703109d8b5a6774d8cd7bb6600465c1b81b915dc9edfbdb1",
     "CLAUDE.md": "sha256:1e0e37a837d64044fa950a681c73c7d59f15f46c3f2b0448336d78cebc05dc19"
   },
   "layers": [
@@ -77,7 +77,7 @@
       "source": "github:gautamr/agent-layerz-personal@v0.5.0"
     },
     {
-      "contentHash": "sha256:c71f3d995a5abf6e28e4b4d579709d98e7c4bd4c909e6e9055bb7dc0274592ee",
+      "contentHash": "sha256:baae45927cbd5a715676242d8d760935ee164422bd3caf9c9da2fc82dc31a8dd",
       "name": "agent-layerz",
       "source": "path:./.layer"
     }
