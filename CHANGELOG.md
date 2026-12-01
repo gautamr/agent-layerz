@@ -8,6 +8,9 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ### Added
 
+- `docs/teammate-guide.md`, linked from the README: how a teammate who never runs `alz` works in a
+  repository it built, for people new to Claude Code, Windows first (TASK-151.4). It covers Git for
+  Windows, the first session, the generated files, how to ask for a change and troubleshooting.
 - The release workflow publishes the crates to crates.io (decision-43, TASK-150). After the GitHub
   release, a `crates` job in the `release` environment gets a short-lived token through crates.io
   trusted publishing, with no stored token, and runs `cargo publish --locked` from the tagged commit
