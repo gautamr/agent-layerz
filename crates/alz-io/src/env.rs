@@ -70,6 +70,12 @@ impl EnvSnapshot {
         self.0.get("CLAUDE_CONFIG_DIR")
     }
 
+    /// `CLAUDE_CODE_PROJECT_DIR_NAME`, which renames the project key (spec §7.14).
+    #[must_use]
+    pub fn claude_code_project_dir_name(&self) -> Option<&OsStr> {
+        self.0.get("CLAUDE_CODE_PROJECT_DIR_NAME")
+    }
+
     /// `CODEX_HOME`.
     #[must_use]
     pub fn codex_home(&self) -> Option<&OsStr> {

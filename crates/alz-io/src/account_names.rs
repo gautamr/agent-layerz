@@ -106,12 +106,20 @@ fn candidates(env: &EnvSnapshot) -> Vec<PathBuf> {
     })
 }
 
+/// The paths of the Claude account folders that exist, in report order. Each is looked at with
+/// `stat` alone.
+pub(crate) fn existing_account_folders(env: &EnvSnapshot) -> Vec<PathBuf> {
+    candidates(env)
+        .into_iter()
+        .filter(|folder| fs::metadata(folder).is_ok_and(|metadata| metadata.is_dir()))
+        .collect()
+}
+
 /// The Claude account folders that exist, each with the names it holds.
 #[must_use]
 pub fn claude_account_folders(env: &EnvSnapshot) -> Vec<AccountFolder> {
-    candidates(env)
+    existing_account_folders(env)
         .iter()
-        .filter(|folder| fs::metadata(folder).is_ok_and(|metadata| metadata.is_dir()))
         .map(|folder| observe(folder))
         .collect()
 }

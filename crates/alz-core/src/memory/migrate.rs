@@ -7,6 +7,7 @@
 //! store into [`SourceRead`] and [`StoreSnapshot`] values, calls [`plan`], prints the plan and
 //! applies its [`NewFile`]s and [`IndexChange`] through the store's one writer.
 
+mod detect;
 mod digest;
 mod index;
 mod key;
@@ -21,6 +22,7 @@ mod tilde_path;
 #[cfg(test)]
 mod tests;
 
+pub use detect::{missing_from_store, warning as unmigrated_warning};
 pub use digest::{NoteDigest, NoteDigestError};
 pub use index::{MergedIndex, keep_both_line, merge_index};
 pub use key::{KeyProblem, MAX_KEY_LENGTH, ProjectKey};

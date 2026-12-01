@@ -2814,9 +2814,9 @@ generated output does not change, and the cache index lives in the cache.
 
 *TASK-153, decision-47. The tool facts are in `docs/target-facts.md` §19. Built by TASK-153.3: the
 store, `memory.id`, the Claude wiring (`autoMemoryDirectory`, the floor warning), the `AGENTS.md`
-line, and the store in `alz ls` and `alz doctor`. Planned: the handoff (TASK-153.4), the Codex
-wiring (TASK-153.6), the provider contract and its verbs (TASK-153.7) and the migration of existing
-memory (TASK-153.9); each is marked where it stands below.*
+line, and the store in `alz ls` and `alz doctor`; by TASK-153.9.2, the warning `memory-migrate`.
+Planned: the handoff (TASK-153.4), the Codex wiring (TASK-153.6), the provider contract and its
+verbs (TASK-153.7) and `alz memory migrate` (TASK-153.9); each is marked where it stands below.*
 
 Agent tools keep their own memory per account: Claude's auto memory defaults to a folder inside the
 account folder (target-facts §19.1), and Codex keeps its memories in `CODEX_HOME` (§19.3). Switching
@@ -2837,9 +2837,9 @@ no path or secret can enter it. The store lies outside every repository, so noth
 committed, and outside every account folder, so every account reaches the same one. Two clients never
 share a store, because `<client>` is part of its path and alz never routes a note across that segment
 (TASK-45). The store holds the tool's memory index and notes, `handoff/` (below) and, later,
-`inbox/` for notes waiting for review. alz never reads the store during a build; the build only names it.
-(Planned, TASK-153.9: `alz build` lists the store's names, and opens none, for the warning
-`memory-migrate` of **Migrating existing memory** below.)
+`inbox/` for notes waiting for review. alz never reads the store during a build; the build only names it
+and lists its names, opening no file, for the warning `memory-migrate` (**Detecting unmigrated
+memory** below; built, TASK-153.9.2).
 
 Built (TASK-153.3). The path is written with a trailing `/`. The client layer is each layer after
 the first that is `kind: client`, private or confidential, and outside the repository (the rule of
@@ -2901,8 +2901,9 @@ a lesson into a layer (TASK-46), and, when they come, migration, digest and sync
 enters the store instead, and a finding skips that note (**Migrating existing memory** below). The
 store itself is created with mode `0700`.
 
-**Migrating existing memory.** *(Planned, TASK-153.9, decision-51; nothing here is built.)* Before a
-repository sets `memory`, Claude keeps a developer's auto memory in each account folder, at
+**Migrating existing memory.** *(TASK-153.9, decision-51. The key, the plan and its laws are built as a
+pure core (TASK-153.9.1) and the warning below is built (TASK-153.9.2); `alz memory migrate` is
+planned.)* Before a repository sets `memory`, Claude keeps a developer's auto memory in each account folder, at
 `<account>/projects/<key>/memory/`. `<key>` is the main worktree's root path with every character
 other than an ASCII letter or digit written as `-`, one `-` per UTF-16 unit, so a character outside
 the Basic Multilingual Plane gives two (target-facts §19.1; the non-BMP count is UNVERIFIED there).
@@ -2913,15 +2914,25 @@ dropped, and a `.` or `..` component refuses the key. Or `<key>` is the value of
 copies it into the store, and a person who never runs alz copies it by hand (the README's Project
 memory section). Codex memories cannot be moved (§19.3) and are not migrated.
 
-*Detection.* With `memory` set, `alz build` and `alz doctor` list the names in
-`<account>/projects/<key>/memory/` of each Claude account folder that `alz doctor` counts (§10)
-and the names in the store, and open no file in either. Each account folder that holds names
-ending in `.md` that the store lacks gets one build warning `memory-migrate` at `layer.yaml`:
-`<n> memory notes in <folder> are not in the project store; run alz memory migrate`, with
-`<folder>` written from `~/`. `alz doctor` shows it with the build's diagnostics; it is not a
-doctor problem. `alz check` never looks, so the Stop hook stays quiet. A folder whose real path
-was already listed under another account folder (a linked `projects/`) is reported once.
+**Detecting unmigrated memory.** *(Built, TASK-153.9.2.)* With `memory.id` set, `alz build` and
+`alz doctor` list the names in `<account>/projects/<key>/memory/` of each Claude account folder that
+`alz doctor` counts (§10), and the names in the store, and open no file in either. `<key>` is the
+one of the main worktree's root (a linked worktree's `.git` file leads to it; a repository without
+one is its own main worktree), or `CLAUDE_CODE_PROJECT_DIR_NAME` when that is a single path
+component. A name is listed only for a regular file: a link, a folder or any other entry is not a
+note, and a name that is not a note name (below) is not counted. Each account folder that holds
+names ending in `.md` that the store lacks, the names compared as in **The plan** below, gets one
+build warning `memory-migrate` at `layer.yaml`: `<n> memory notes in <folder> are not in the
+project store; run alz memory migrate` (`1 memory note in <folder> is not in the project store;
+run alz memory migrate` for one), `<folder>` the account folder written from `~/`, or as it is when
+it lies outside the home folder. `alz doctor` shows it with the build's diagnostics; it is not a
+doctor problem and does not change its exit code. `alz check` never looks, so the Stop hook stays
+quiet. A memory folder whose real path was already listed under an earlier account folder (a
+linked `projects/`) is reported once, under the first. A key alz cannot name (over 200 characters,
+a `.` or `..` component, an override that is not one component) gives no warning and no error. The
+warning stays while a name is missing from the store, including a note left behind on purpose.
 
+**Moving existing memory.** *(Planned, TASK-153.9.3; nothing here is built.)*
 *Who may run it.* `alz memory migrate` reads note contents, so only a person may run it, the dry
 run included: it refuses and changes nothing without a terminal or inside an agent session,
 checked as `alz account allow` checks it (§10), before any file system call. There is no `--yes`.
@@ -3371,9 +3382,10 @@ selection (§7.13). The only read operations allowed there are:
 - `lstat` and `readlink` of the fixed shared-item names (§7.13) and of the entries of
   `skills/` and `plugins/`;
 - listing `agents/`, `commands/`, `skills/` and `plugins/` for the names they hold;
-- planned (TASK-153.9, decision-51): with `memory` set, `alz build` and `alz doctor` list
-  `projects/<key>/memory/` for the names it holds, `<key>` being this repository's key alone
-  (§7.14 "Migrating existing memory").
+- built (TASK-153.9.2, decision-51): with `memory` set, `alz build` and `alz doctor` list
+  `projects/<key>/memory/` for the names of the regular files it holds, `<key>` being this
+  repository's key alone, and the project store's folder for its names (§7.14 "Detecting unmigrated
+  memory"). No file is opened; a link is not followed.
 
 Apart from the planned exception below, alz never opens or reads any other file there, so it never learns a login or whether a
 repository is trusted (§7.13 "Trust is per account"). The only writes there are the planned
@@ -3750,6 +3762,7 @@ How values print in these messages:
 | `target` | error | a target that has no adapter (§8); from TASK-109, adapter output that fails an output check of §8.0; from TASK-127, a security item a target cannot enforce that its layers did not opt out of (§8.0) |
 | `memory` | error | several client layers that may declare an account, so a `memory.id` has no one client for its store (§7.14) |
 | `claude-agent` | error | an agent with an empty tools list, whose model is not a Claude model value, or with a native whole number beyond 64 bits, which alz cannot write (§8.1) |
+| `memory-migrate` | warning | with `memory.id` set, an account folder whose `projects/<key>/memory/` for this repository holds `*.md` names that the project store lacks; in `alz build` and `alz doctor`, never `alz check` (§7.14 "Detecting unmigrated memory") |
 | `claude-memory` | warning | a layer that sets `block_reads_outside` while the manifest sets `memory`: Claude then neither loads nor saves memory in the project store (§7.14) |
 | `tool-scope` | warning | an agent tool with a scope, which Claude cannot keep (§8.1) |
 | `hook-on-fail` | warning | `on_fail: deny` on an event where Claude cannot block, or cannot block on a crash (§8.1); from TASK-127 for unlocked hooks only, and a locked one is the error `target` (§8.0) |
@@ -3952,6 +3965,10 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
 - A collision prints `error [collision] <path>: exists and was not generated by agent-layerz;
   move it into a layer, or rerun with --adopt to move it into the repo layer`, or the link or
   file-type message of §4.3. Any collision means exit 1, with nothing written.
+- With `memory.id` set, a build that has no error adds the warning `memory-migrate` for each
+  account folder that holds memory notes for this repository that the project store lacks
+  (§7.14 "Detecting unmigrated memory"; built, TASK-153.9.2). It reads names only, and it is a
+  warning, so it does not change the exit code.
 - On success it writes by §4.3 and prints, on standard output, `built <n> files for <targets>:
   <c> created, <u> updated, <d> deleted (output visibility: <visibility>)`. `<targets>` is the
   manifest's targets, each once, in the order the manifest declares them, joined with `, `.
@@ -4136,6 +4153,8 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
   the path written from `~/`; `warning: memory store <store> exists and is not a folder`; or
   `memory store: <store> (HOME is not an absolute path, so it was not looked at)`. Doctor looks at
   the store's folder with `lstat` and opens nothing in it. None of these lines is a problem.
+- The warning `memory-migrate` (§7.14 "Detecting unmigrated memory"; built, TASK-153.9.2) is one of
+  the build's diagnostics, shown in the `build:` block below; it is not a problem.
 - For each folder above the repository except the client root, `warning: <folder>/CLAUDE.md is
   loaded too (ancestor directory)`, and `warning: <folder> is a git repo with .claude/; its skills
   or agents may load in this repo`.

@@ -203,6 +203,9 @@ pub enum Code {
     /// An agent Claude cannot be given: an empty tools list, or a model that is not a Claude model
     /// value (§8.1).
     ClaudeAgent,
+    /// Memory notes in an account folder that the project store lacks, a warning (§7.14
+    /// "Migrating existing memory").
+    MemoryMigrate,
     /// A `block_reads_outside` floor together with `memory`, a warning (§7.14, §8.1).
     ClaudeMemory,
     /// An agent tool with a scope, which Claude cannot keep, a warning (§8.1).
@@ -297,6 +300,7 @@ impl Code {
             Self::Identity => "identity",
             Self::Account => "account",
             Self::Memory => "memory",
+            Self::MemoryMigrate => "memory-migrate",
             Self::ClaudeAgent => "claude-agent",
             Self::ClaudeMemory => "claude-memory",
             Self::ToolScope => "tool-scope",

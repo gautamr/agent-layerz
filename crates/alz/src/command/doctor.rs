@@ -20,6 +20,7 @@ use alz_io::{
 };
 
 use crate::command::Surroundings;
+use crate::command::memory_migrate;
 use crate::command::pipeline::{self, Pipeline};
 use crate::report::emit_diagnostics;
 
@@ -47,6 +48,10 @@ fn facts_of(surroundings: Surroundings<'_>, root: &Path, pipeline: Pipeline) -> 
         .computed
         .as_ref()
         .map(|computed| Built::of(&computed.merged));
+    let unmigrated = pipeline
+        .computed
+        .as_ref()
+        .map_or_default(|computed| memory_migrate::warnings(surroundings, computed));
     let manifest = pipeline.manifest.as_ref();
     let memory = pipeline
         .computed
@@ -76,7 +81,7 @@ fn facts_of(surroundings: Surroundings<'_>, root: &Path, pipeline: Pipeline) -> 
         ancestors: observe_ancestors(root, client_root.as_deref()),
         blocked: blocked_folders(surroundings.env),
         memory: memory.map(|store| observe_memory_store(surroundings.env, store)),
-        build: pipeline.diagnostics,
+        build: pipeline.diagnostics.merge(unmigrated),
     }
 }
 

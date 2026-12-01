@@ -507,6 +507,17 @@ mod tests {
                     ),
                 ],
             ),
+            build(
+                "memory-migrate",
+                "warning",
+                &[
+                    (
+                        "repo/layer.yaml",
+                        "stack:\n  - source: path:./.layer\ntargets: [claude]\nmemory:\n  id: shop-api\n",
+                    ),
+                    ("home/.claude/projects/{key}/memory/a.md", "a note\n"),
+                ],
+            ),
             running(
                 "adopt",
                 "error",
@@ -795,8 +806,16 @@ mod tests {
             .expect("a real path")
             .display()
             .to_string();
+        // The folder name that Claude gives the repository's memory (spec §7.14): its real path
+        // with every character other than a letter or digit written as `-`.
+        let key: String = format!("{real}/repo")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
         let put = |files: &[(&str, &str)]| {
             for (path, text) in files {
+                let path = path.replace("{key}", &key);
+                let path = path.as_str();
                 if let Some(parent) = Path::new(path).parent() {
                     scratch.make_dirs(parent).expect("made");
                 }
