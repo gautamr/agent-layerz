@@ -13,7 +13,7 @@ mod tests {
     use alz_core::env::EnvVars;
     use alz_core::memory::{MemoryId, MemoryStore};
     use alz_core::path::AbsolutePath;
-    use alz_io::{EnvSnapshot, UnmigratedFolder, unmigrated_memory};
+    use alz_io::{EnvSnapshot, RepoRoot, UnmigratedFolder, unmigrated_memory};
     use alz_test_support::{ScratchDir, running_as_root};
 
     /// The key of `<real scratch>/repo`, which is the root every test builds from.
@@ -46,8 +46,16 @@ mod tests {
         AbsolutePath::try_from(real.to_str().expect("text")).expect("absolute")
     }
 
+    /// The listing for the repository at `dir`, opened as the commands open it.
+    fn list_at(env: &EnvSnapshot, dir: &Path) -> Vec<UnmigratedFolder> {
+        let at = AbsolutePath::try_from(dir.to_str().expect("text")).expect("absolute");
+        let repository = RepoRoot::at(env, &at).expect("the repository opens");
+        unmigrated_memory(env, &repository, &at, &store())
+    }
+
     fn found(env: &EnvSnapshot, scratch: &ScratchDir) -> Vec<(String, usize)> {
-        unmigrated_memory(env, &root(scratch), &store())
+        let at = root(scratch);
+        list_at(env, Path::new(at.as_str()))
             .into_iter()
             .map(|UnmigratedFolder { shown, missing }| (shown, missing.get()))
             .collect()
@@ -140,11 +148,21 @@ mod tests {
         note(&scratch, ".claude", "real.md");
         let key = key_of(&scratch);
         let memory = format!("home/.claude/projects/{key}/memory");
+        let real = scratch.real_path().expect("real");
+        // A link to a regular `.md` file outside the folder, and a link to a regular file inside
+        // it: a listing that followed links (`metadata`, not `symlink_metadata`) would count both.
+        scratch.write("home/outside.md", "x").expect("written");
+        scratch
+            .make_link(format!("{memory}/linked.md"), real.join("home/outside.md"))
+            .expect("linked");
         scratch
             .make_link(
-                format!("{memory}/linked.md"),
-                scratch.real_path().expect("real").join("home"),
+                format!("{memory}/inside-link.md"),
+                real.join(format!("{memory}/real.md")),
             )
+            .expect("linked");
+        scratch
+            .make_link(format!("{memory}/to-folder.md"), real.join("home"))
             .expect("linked");
         scratch
             .make_dirs(format!("{memory}/folder.md"))
@@ -190,14 +208,13 @@ mod tests {
         assert_eq!(found(&env(&scratch, &[]), &scratch), []);
     }
 
+    /// A linked worktree whose `.git` file names `<root>/repo/.git/worktrees/wt`, in the shape git
+    /// writes, gets the key of the main worktree.
     #[test]
     fn a_linked_worktree_uses_the_key_of_the_main_worktree() {
         let scratch = ScratchDir::new().expect("scratch");
         scratch.make_dirs("home").expect("made");
         scratch.make_dirs("repo/.git/worktrees/wt").expect("made");
-        scratch
-            .write("repo/.git/worktrees/wt/commondir", "../..\n")
-            .expect("written");
         let real = scratch.real_path().expect("real");
         scratch.make_dirs("linked").expect("made");
         scratch
@@ -207,13 +224,92 @@ mod tests {
             )
             .expect("written");
         note(&scratch, ".claude", "a.md");
-        let linked =
-            AbsolutePath::try_from(real.join("linked").to_str().expect("text")).expect("absolute");
-        let found: Vec<_> = unmigrated_memory(&env(&scratch, &[]), &linked, &store())
+        let found: Vec<_> = list_at(&env(&scratch, &[]), &real.join("linked"))
             .into_iter()
             .map(|folder| folder.shown)
             .collect();
         assert_eq!(found, ["~/.claude"]);
+    }
+
+    /// The main root is taken from the text of the pointer, so a relative pointer in the same
+    /// shape works too, and `commondir` is never needed.
+    #[test]
+    fn a_relative_pointer_in_the_standard_shape_leads_to_the_main_worktree() {
+        let scratch = ScratchDir::new().expect("scratch");
+        scratch.make_dirs("home").expect("made");
+        scratch.make_dirs("linked").expect("made");
+        scratch
+            .write("linked/.git", "gitdir: ../repo/.git/worktrees/wt\n")
+            .expect("written");
+        note(&scratch, ".claude", "a.md");
+        let real = scratch.real_path().expect("real");
+        let found = list_at(&env(&scratch, &[]), &real.join("linked"));
+        assert_eq!(found.len(), 1);
+    }
+
+    /// A pointer that is not a standard linked-worktree folder gives the key of the root itself.
+    #[test]
+    fn a_gitdir_outside_the_worktrees_shape_falls_back_to_the_root() {
+        for pointer in [
+            "gitdir: /somewhere/else\n",
+            "gitdir: /x/.git/modules/sub\n",
+            "gitdir: /x/.git/worktrees\n",
+            "gitdir: /x/worktrees/.git/wt\n",
+            "gitdir:\n",
+            "not a pointer\n",
+        ] {
+            let scratch = ScratchDir::new().expect("scratch");
+            scratch.make_dirs("home").expect("made");
+            scratch.make_dirs("repo").expect("made");
+            scratch.write("repo/.git", pointer).expect("written");
+            note(&scratch, ".claude", "a.md");
+            assert_eq!(
+                found(&env(&scratch, &[]), &scratch),
+                [("~/.claude".to_owned(), 1)],
+                "{pointer:?}"
+            );
+        }
+    }
+
+    /// A `.git` that is a pipe is not read: the open neither blocks nor fails the listing.
+    #[test]
+    fn a_pipe_named_dot_git_neither_hangs_nor_fails() {
+        let scratch = ScratchDir::new().expect("scratch");
+        scratch.make_dirs("home").expect("made");
+        scratch.make_dirs("repo").expect("made");
+        scratch.make_fifo("repo/.git").expect("a pipe");
+        note(&scratch, ".claude", "a.md");
+        assert_eq!(
+            found(&env(&scratch, &[]), &scratch),
+            [("~/.claude".to_owned(), 1)]
+        );
+    }
+
+    /// The path in the pointer is untrusted and is never opened: a pointer into an account folder,
+    /// in the standard shape, whose `commondir` is a pipe (an open would hang) opens nothing. The
+    /// pointer then names another main root, so the repository's own notes are not found.
+    #[test]
+    fn a_pointer_into_an_account_folder_opens_nothing_there() {
+        let scratch = scratch_with_repository();
+        let real = scratch.real_path().expect("real");
+        scratch
+            .make_dirs("home/.claude/projects/x/.git/worktrees/wt")
+            .expect("made");
+        scratch
+            .make_fifo("home/.claude/projects/x/.git/worktrees/wt/commondir")
+            .expect("a pipe");
+        scratch.remove_tree("repo/.git").expect("removed");
+        scratch
+            .write(
+                "repo/.git",
+                format!(
+                    "gitdir: {}/home/.claude/projects/x/.git/worktrees/wt\n",
+                    real.display()
+                ),
+            )
+            .expect("written");
+        note(&scratch, ".claude", "a.md");
+        assert_eq!(found(&env(&scratch, &[]), &scratch), []);
     }
 
     #[test]
@@ -239,12 +335,9 @@ mod tests {
     fn a_key_over_200_characters_gives_nothing() {
         let scratch = ScratchDir::new().expect("scratch");
         scratch.make_dirs("home/.claude").expect("made");
-        let long =
-            AbsolutePath::try_from(format!("/{}", "a".repeat(250)).as_str()).expect("absolute");
-        assert_eq!(
-            unmigrated_memory(&env(&scratch, &[]), &long, &store()).len(),
-            0
-        );
+        let long = scratch.join("a".repeat(210));
+        std::fs::create_dir(&long).expect("made");
+        assert_eq!(list_at(&env(&scratch, &[]), &long).len(), 0);
     }
 
     #[test]

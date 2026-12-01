@@ -11,7 +11,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use alz_test_support::{ScratchDir, copy_tree, read_tree, running_as_root};
+    use alz_test_support::{ScratchDir, copy_tree, running_as_root, snapshot};
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
     const STORE: &str = "home/.local/share/agent-layerz/memory/_/billing-api";
@@ -224,21 +224,46 @@ mod tests {
             format!("home/.claude/projects/{}/memory/kept.md", world.key),
             format!("{STORE}/kept.md"),
         ];
-        let home_before = read_tree(&world.scratch.join("home")).expect("read");
+        let home_before = snapshot(&world.scratch.join("home")).expect("a snapshot");
         for file in &files {
             world.scratch.set_mode(file, 0o000).expect("mode");
         }
         let built = world.alz(&["build"]);
         let doctor = world.alz(&["doctor"]);
         for file in &files {
-            world.scratch.set_mode(file, 0o600).expect("restored");
+            world.scratch.set_mode(file, 0o644).expect("restored");
         }
-        let home_after = read_tree(&world.scratch.join("home")).expect("read");
+        // Every entry of HOME, folders and links included, with its kind, mode and target.
+        let home_after = snapshot(&world.scratch.join("home")).expect("a snapshot");
         assert_eq!(built.code, 0, "{}", built.stderr);
         assert_eq!(warnings(&built.stderr).len(), 1, "{}", built.stderr);
         assert!(!built.stderr.contains("error"), "{}", built.stderr);
         assert_eq!(doctor.code, 0, "{}", doctor.stdout);
         assert_eq!(warnings(&doctor.stdout).len(), 1, "{}", doctor.stdout);
         assert_eq!(home_before, home_after);
+    }
+
+    /// Spec §7.14 "Detecting unmigrated memory": a memory folder that cannot be listed gives no
+    /// warning and no error, and nothing changes in HOME.
+    #[test]
+    fn a_memory_folder_with_mode_000_gives_no_warning_and_no_error() {
+        if running_as_root() {
+            return;
+        }
+        let world = World::new();
+        world.note(".claude", "a.md");
+        let folder = format!("home/.claude/projects/{}/memory", world.key);
+        let before = snapshot(&world.scratch.join("home")).expect("a snapshot");
+        world.scratch.set_mode(&folder, 0o000).expect("mode");
+        let built = world.alz(&["build"]);
+        let doctor = world.alz(&["doctor"]);
+        world.scratch.set_mode(&folder, 0o755).expect("restored");
+        assert_eq!((built.code, built.stderr.as_str()), (0, ""));
+        assert_eq!(doctor.code, 0, "{}", doctor.stdout);
+        assert_eq!(warnings(&doctor.stdout).len(), 0, "{}", doctor.stdout);
+        assert_eq!(
+            snapshot(&world.scratch.join("home")).expect("a snapshot"),
+            before
+        );
     }
 }

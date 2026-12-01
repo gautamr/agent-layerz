@@ -87,6 +87,11 @@ pub(super) fn probe(root: &OwnedFd, path: &SafeRelPath) -> Result<Observed, Repo
     }
 }
 
+/// `.git` directly in the root, looked at as the last component of a path is.
+pub(super) fn git_entry(root: &OwnedFd) -> io::Result<Observed> {
+    file_in(root, ".git")
+}
+
 /// The last component: opened without following a link, then checked.
 fn file_in(directory: &OwnedFd, name: &str) -> io::Result<Observed> {
     match fs::openat(

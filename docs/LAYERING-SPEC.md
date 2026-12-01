@@ -2917,9 +2917,12 @@ memory section). Codex memories cannot be moved (§19.3) and are not migrated.
 **Detecting unmigrated memory.** *(Built, TASK-153.9.2.)* With `memory.id` set, `alz build` and
 `alz doctor` list the names in `<account>/projects/<key>/memory/` of each Claude account folder that
 `alz doctor` counts (§10), and the names in the store, and open no file in either. `<key>` is the
-one of the main worktree's root (a linked worktree's `.git` file leads to it; a repository without
-one is its own main worktree), or `CLAUDE_CODE_PROJECT_DIR_NAME` when that is a single path
-component. A name is listed only for a regular file: a link, a folder or any other entry is not a
+one of the main worktree's root, or `CLAUDE_CODE_PROJECT_DIR_NAME` when that is a single path
+component. The main root is taken from the text of the repository's own `.git` when that is a
+regular file holding `gitdir: <main>/.git/worktrees/<name>` (a linked worktree), the path cleaned
+lexically; `.git` is opened relative to the repository root without following a link or blocking on
+a pipe, and the path in it is never opened. Any other `.git`, or none, makes the repository its own
+main worktree. A name is listed only for a regular file: a link, a folder or any other entry is not a
 note, and a name that is not a note name (below) is not counted. Each account folder that holds
 names ending in `.md` that the store lacks, the names compared as in **The plan** below, gets one
 build warning `memory-migrate` at `layer.yaml`: `<n> memory notes in <folder> are not in the

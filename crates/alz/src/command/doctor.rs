@@ -15,7 +15,7 @@ use alz_core::doctor::{ClaudeFacts, Facts, Installed, Report};
 use alz_core::live::Built;
 use alz_core::{Diagnostics, Stripped};
 use alz_io::{
-    Purpose, ToolRunner, blocked_folders, claude_account_folders, client_root_of,
+    Purpose, RepoRoot, ToolRunner, blocked_folders, claude_account_folders, client_root_of,
     observe_ancestors, observe_client_root, observe_memory_store, observe_workspace,
 };
 
@@ -34,7 +34,7 @@ pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut
         return 1;
     };
     let built = pipeline::compute(surroundings, &repository);
-    let facts = facts_of(surroundings, Path::new(root.as_str()), built);
+    let facts = facts_of(surroundings, &repository, Path::new(root.as_str()), built);
     let report = Report::of(&facts);
     match write_text(stdout, &report.to_string()) {
         Ok(()) => u8::from(report.problems() > 0),
@@ -43,7 +43,12 @@ pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut
 }
 
 /// What the report is made from. The file system is looked at here and nowhere else.
-fn facts_of(surroundings: Surroundings<'_>, root: &Path, pipeline: Pipeline) -> Facts {
+fn facts_of(
+    surroundings: Surroundings<'_>,
+    repository: &RepoRoot,
+    root: &Path,
+    pipeline: Pipeline,
+) -> Facts {
     let names = pipeline
         .computed
         .as_ref()
@@ -51,7 +56,7 @@ fn facts_of(surroundings: Surroundings<'_>, root: &Path, pipeline: Pipeline) -> 
     let unmigrated = pipeline
         .computed
         .as_ref()
-        .map_or_default(|computed| memory_migrate::warnings(surroundings, computed));
+        .map_or_default(|computed| memory_migrate::warnings(surroundings, repository, computed));
     let manifest = pipeline.manifest.as_ref();
     let memory = pipeline
         .computed
