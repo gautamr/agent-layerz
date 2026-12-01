@@ -166,14 +166,32 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install the pinned Rust toolchain, cargo-deny and cargo-audit through mise
+      - name: Set up the pinned mise
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.PINNED_MISE_VERSION }}
           sha256: ${{ env.PINNED_MISE_SHA256_LINUX_X64 }}
-          install_args: rust aqua:EmbarkStudios/cargo-deny aqua:rustsec/rustsec/cargo-audit
+          install: false
           cache: false
           persist_github_token: "false"
+
+      # A download now and then arrives damaged and fails its mise.lock checksum (TASK-163: two
+      # different wrong sums on 2026-12-01, while GitHub's asset digest matched the lock). Each
+      # attempt starts from an empty download folder and is still checked against mise.lock.
+      - name: Install the pinned Rust toolchain, cargo-deny and cargo-audit through mise
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          downloads="${MISE_DATA_DIR:-$HOME/.local/share/mise}/downloads"
+          for attempt in 1 2 3; do
+            if mise install --locked rust aqua:EmbarkStudios/cargo-deny aqua:rustsec/rustsec/cargo-audit; then
+              exit 0
+            fi
+            echo "::warning::mise install failed on attempt $attempt; clearing $downloads and retrying"
+            rm -rf "$downloads"
+            sleep $((attempt * 10))
+          done
+          exit 1
 
       - name: cargo-deny
         run: mise run rust:deny
