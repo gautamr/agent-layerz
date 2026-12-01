@@ -4,7 +4,7 @@ title: >-
   The Claude adapter writes every bash permission rule and hook match for the
   PowerShell tool too (TASK-151.7)
 date: '2026-11-30T14:29:00Z'
-status: accepted
+status: superseded
 ---
 ## Context
 

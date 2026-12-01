@@ -3,9 +3,11 @@ id: TASK-150
 title: >-
   Publish the crates from the release workflow through crates.io trusted
   publishing
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@release-engineer'
 created_date: '2026-11-29T16:04:00Z'
+updated_date: '2026-11-30T17:45:00Z'
 labels:
   - area:release
   - area:ci
