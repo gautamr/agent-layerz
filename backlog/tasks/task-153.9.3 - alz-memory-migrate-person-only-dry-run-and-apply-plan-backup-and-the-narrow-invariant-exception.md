@@ -3,10 +3,10 @@ id: TASK-153.9.3
 title: >-
   alz memory migrate: person-only dry run and --apply <plan>, backup and the
   narrow invariant exception
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-01T04:59:00Z'
-updated_date: '2026-12-01T15:45:00Z'
+updated_date: '2026-12-01T15:47:00Z'
 labels:
   - area:memory
 dependencies: []
@@ -22,7 +22,7 @@ decision-51 (b), (c): reader and writer capabilities, the person check, dry run 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The dry run lists every note it would copy, merge or skip; apply loses no note, overwrites nothing and keeps a backup; a second run writes nothing; command tests prove each
+- [x] #1 The dry run lists every note it would copy, merge or skip; apply loses no note, overwrites nothing and keeps a backup; a second run writes nothing; command tests prove each
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -48,3 +48,9 @@ S3 and N7: a link named like an account that points to the blocked folder lists 
 N1: the index is re-opened (NOFOLLOW) just before the rename and compared with what was read under the lock (absent for a new index); a change stops the run with ApplyFailure::IndexChanged, notes written stay, temp file removed; spec 7.14 says to run with no Claude session open. N2: temp file unlinked only after this run's create_new succeeded. N3: StoreWriter exists right after the lock opens, so a failed pid write removes the lock. N4: keep-both target printed escaped. N5: ProjectKey::from_override rejects Cf format characters; key printed escaped. N9: command test with __MISE_DIFF and CLAUDE_CONFIG_DIR inside the repository refuses and creates no store. Gap 3: spec sentence that a non-regular store index refuses.
 Checks: mise run rust:check passes (2705 passed, 0 failed, 2 ignored, 91 test binaries); mise run alz:check passes.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+alz memory migrate is built: person-only (terminal check before any file-system call, no --yes), dry run then --apply <12-hex plan>, re-planned under a store lock. Reads only regular *.md directly in this repository's key folder of each account folder, through a link-free real path that must lie in an account folder; writes only the project store through alz-io's store capability (O_EXCL, NOFOLLOW, 0700/0600), with a backup and ledger before the first write and the index replaced only if unchanged. Secret findings skip the note and exit 1. A security review found no blockers; its 3 SHOULD and 9 NOTE items are fixed or recorded in the threat model. rust:check: 2705 passed, 0 failed.
+<!-- SECTION:FINAL_SUMMARY:END -->
