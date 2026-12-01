@@ -2959,7 +2959,9 @@ warning `MEMORY.md has <n> lines; Claude loads the first 200`.
 and `alz_source_sha256` (64 lowercase hex digits), are inserted after the opening line of its
 frontmatter when it starts with a `---` line closed by a later `---` line, and otherwise put
 before it as a frontmatter of their own. The rest of the note is kept byte for byte, and the
-inserted lines end as the opening line does (`\n` or `\r\n`). A note whose
+inserted lines end as the opening line does (`\n` or `\r\n`). An `alz_migrated_from` line the
+frontmatter already has, with the indented lines that continue it, is dropped first, so the key
+is never doubled. A note whose
 frontmatter already holds `alz_source_sha256` is copied unchanged.
 
 *Dry run, then apply.* `alz memory migrate` prints the plan and changes nothing; it ends with
