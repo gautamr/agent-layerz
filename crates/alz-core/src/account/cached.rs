@@ -10,6 +10,8 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-pub use decision::{CachedDeclaration, CachedLayer, DeclaredAccount, Ignored, decide};
+pub use decision::{
+    CachedDeclaration, CachedLayer, DeclaredAccount, Ignored, decide, memory_clients,
+};
 pub use miss::{Miss, MissReason, lock_miss};
 pub use plan::{IndexEntry, ReadPlan, has_parent_segment, lock_entry, read_plan};

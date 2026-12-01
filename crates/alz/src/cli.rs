@@ -7,6 +7,7 @@ use alz_core::account::AccountChoice;
 use alz_core::account::AccountFamily;
 use alz_core::explain::ItemType;
 use alz_core::layer::Visibility;
+use alz_core::memory::migrate::PlanDigest;
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
@@ -40,6 +41,39 @@ pub enum Command {
     Explain(ExplainArgs),
     /// Choose and inspect the account each tool starts with.
     Account(AccountArgs),
+    /// Work with the project memory store.
+    Memory(MemoryArgs),
+}
+
+/// The arguments of `alz memory` (§10).
+#[derive(Debug, Args)]
+pub struct MemoryArgs {
+    /// What to do with memory.
+    #[command(subcommand)]
+    pub command: MemoryCommand,
+}
+
+/// The subcommands of `alz memory` that this binary implements (§10).
+#[derive(Debug, Subcommand)]
+pub enum MemoryCommand {
+    /// Copy this repository's existing Claude memory notes from the account folders into the
+    /// project store. Prints the plan and changes nothing; `--apply <plan>` applies exactly the
+    /// plan that was printed. Only a person at a terminal may run it.
+    Migrate(MigrateArgs),
+}
+
+/// The arguments of `alz memory migrate` (§10). There is no way to answer for the person: no
+/// `--yes`, no `-y`, nothing else is accepted.
+#[derive(Debug, Args)]
+pub struct MigrateArgs {
+    /// Apply the plan with this digest, the 12 hex digits the dry run ended with.
+    #[arg(long, value_name = "plan", value_parser = parse_plan)]
+    pub apply: Option<PlanDigest>,
+}
+
+/// `<plan>`: 12 lowercase hexadecimal digits.
+fn parse_plan(text: &str) -> Result<PlanDigest, String> {
+    PlanDigest::try_from(text).map_err(|error| error.to_string())
 }
 
 /// The arguments of `alz account` (§10).

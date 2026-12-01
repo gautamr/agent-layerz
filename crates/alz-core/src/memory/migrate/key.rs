@@ -6,6 +6,7 @@ use std::fmt;
 use thiserror::Error;
 
 use crate::path::AbsolutePath;
+use crate::untrusted_text::has_control_or_format;
 
 /// The longest key alz computes, in characters (UTF-16 units). Claude cuts a longer key to 200 and
 /// adds `-<hash>`; alz does not reproduce the hash, so it refuses (target-facts §19.1).
@@ -70,14 +71,14 @@ impl ProjectKey {
     /// # Errors
     ///
     /// [`KeyProblem::NotOneComponent`] when `name` is empty, is `.` or `..`, holds `/`, `\` or a
-    /// control character.
+    /// control or format character (Unicode category Cf: a zero-width or bidirectional mark that
+    /// would make a key look like another).
     pub fn from_override(name: &str) -> Result<Self, KeyProblem> {
         let one_component = !name.is_empty()
             && name != "."
             && name != ".."
-            && !name
-                .chars()
-                .any(|c| c == '/' || c == '\\' || c.is_control());
+            && !name.chars().any(|c| c == '/' || c == '\\')
+            && !has_control_or_format(name);
         if one_component {
             Ok(Self(name.to_owned()))
         } else {
@@ -170,7 +171,18 @@ mod tests {
             ProjectKey::from_override("my-key").map(|key| key.to_string()),
             Ok("my-key".to_owned())
         );
-        for bad in ["", ".", "..", "a/b", "a\\b", "a\nb", "a\0"] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "a\nb",
+            "a\0",
+            "a\u{200b}b",
+            "a\u{202e}b",
+            "a\u{feff}",
+        ] {
             assert_eq!(
                 ProjectKey::from_override(bad),
                 Err(KeyProblem::NotOneComponent),

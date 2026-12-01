@@ -5,12 +5,12 @@
 //! Only directory listings are made of the account folders and the store, and no file in either is
 //! opened. A name is taken from a listing entry whose kind the listing itself reports as a regular
 //! file, so a link, a folder or a pipe is never a note and a note is never `stat`ed. The path to
-//! the memory folder may itself pass through links (a linked `projects/`): `canonicalize` and
-//! `read_dir` follow them, which is how one folder reached twice is counted once. The one file
-//! that is opened is the repository's own `.git` pointer, through the repository-root capability,
-//! which opens it without following a link or blocking on a pipe.
+//! the memory folder may itself pass through links (a linked `projects/`): `canonicalize` follows
+//! them, and the folder is listed only when its real path lies in an account folder, which is how
+//! one folder reached twice is counted once ([`memory_folders`]). The one file that is opened is
+//! the repository's own `.git` pointer, through the repository-root capability, which opens it
+//! without following a link or blocking on a pipe.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
@@ -20,7 +20,7 @@ use alz_core::memory::migrate::{NoteName, ProjectKey, missing_from_store};
 use alz_core::path::AbsolutePath;
 use alz_core::render::write_plan::Observed;
 
-use crate::account_names::existing_account_folders;
+use crate::account_names::{MemoryFolder, memory_folders};
 use crate::env::EnvSnapshot;
 use crate::fs::RepoRoot;
 
@@ -34,10 +34,11 @@ pub struct UnmigratedFolder {
 }
 
 /// The account folders, in the order `alz doctor` counts them, whose memory folder for the
-/// repository at `root`, opened as `repository`, holds `*.md` names that `store` lacks. A memory folder that was already
-/// listed under an earlier account folder (a linked `projects/`) is left out. The key is the one
-/// of the main worktree's root, or `CLAUDE_CODE_PROJECT_DIR_NAME`; a key that cannot be named
-/// gives no folder.
+/// repository at `root`, opened as `repository`, holds `*.md` names that `store` lacks. A memory
+/// folder whose real path does not lie in an account folder is not listed, and one that was
+/// already listed under an earlier account folder (a linked `projects/`) is left out. The key is
+/// the one of the main worktree's root, or `CLAUDE_CODE_PROJECT_DIR_NAME`; a key that cannot be
+/// named gives no folder.
 #[must_use]
 pub fn unmigrated_memory(
     env: &EnvSnapshot,
@@ -50,27 +51,21 @@ pub fn unmigrated_memory(
     };
     let held = store_names(env, store);
     let home = env.home().map(Path::new).filter(|home| home.is_absolute());
-    existing_account_folders(env)
+    memory_folders(env, &key)
         .into_iter()
-        .fold(
-            (BTreeSet::new(), Vec::new()),
-            |(mut listed, mut folders), account| {
-                let memory = account.join("projects").join(key.as_str()).join("memory");
-                let unmigrated = fs::canonicalize(&memory)
-                    .ok()
-                    .filter(|real| listed.insert(real.clone()))
-                    .and_then(|_| {
-                        NonZeroUsize::new(missing_from_store(&note_names(&memory), &held))
-                    })
-                    .map(|missing| UnmigratedFolder {
-                        shown: shown(&account, home),
-                        missing,
-                    });
-                folders.extend(unmigrated);
-                (listed, folders)
-            },
-        )
-        .1
+        .filter_map(|located| match located.folder {
+            MemoryFolder::Inside(real) => Some((located.account, real)),
+            MemoryFolder::OutsideAccounts => None,
+        })
+        .filter_map(|(account, real)| {
+            NonZeroUsize::new(missing_from_store(&note_names(&real), &held)).map(|missing| {
+                UnmigratedFolder {
+                    shown: shown(&account, home),
+                    missing,
+                }
+            })
+        })
+        .collect()
 }
 
 /// The key of the repository: the override when `CLAUDE_CODE_PROJECT_DIR_NAME` is set, else the
@@ -97,12 +92,26 @@ fn project_key(
 /// Only `root/.git` is read, through `repository` (opened without following a link and without
 /// blocking on a pipe, then checked with `fstat` on the handle). The path in the pointer is
 /// untrusted: it is read as text and cleaned lexically, and nothing is opened there, so a pointer
-/// into an account folder or onto a slow mount opens nothing.
+/// into an account folder or onto a slow mount opens nothing. (`alz memory migrate`, which reads,
+/// binds the pointer with git's back-pointer before it trusts it: `memory_key`.)
 fn main_worktree_root(repository: &RepoRoot, root: &Path) -> PathBuf {
-    linked_main_root(repository, root).unwrap_or_else(|| root.to_path_buf())
+    linked_worktree(repository, root).map_or_else(|| root.to_path_buf(), |linked| linked.main)
 }
 
-fn linked_main_root(repository: &RepoRoot, root: &Path) -> Option<PathBuf> {
+/// What the `.git` pointer of a linked worktree names: the root of the main worktree and the
+/// worktree's own git folder `<main>/.git/worktrees/<name>`, both as written in the pointer and
+/// cleaned lexically, never looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedWorktree {
+    /// The root of the main worktree.
+    pub(crate) main: PathBuf,
+    /// The folder the pointer names.
+    pub(crate) gitdir: PathBuf,
+}
+
+/// The linked worktree that `root/.git` points from, when it is a pointer to a standard
+/// linked-worktree folder.
+pub(crate) fn linked_worktree(repository: &RepoRoot, root: &Path) -> Option<LinkedWorktree> {
     let Observed::Regular { bytes, .. } = repository.look_at_git_entry().ok()? else {
         return None;
     };
@@ -122,7 +131,10 @@ fn linked_main_root(repository: &RepoRoot, root: &Path) -> Option<PathBuf> {
             Component::Normal(worktrees),
             Component::Normal(_),
         ] if *dot_git == ".git" && *worktrees == "worktrees" && !head.is_empty() => {
-            Some(head.iter().collect())
+            Some(LinkedWorktree {
+                main: head.iter().collect(),
+                gitdir: gitdir.clone(),
+            })
         }
         _ => None,
     }
@@ -130,7 +142,7 @@ fn linked_main_root(repository: &RepoRoot, root: &Path) -> Option<PathBuf> {
 
 /// `path` with `.` removed and each `..` taken against the component before it, without asking the
 /// file system.
-fn lexically_clean(path: &Path) -> PathBuf {
+pub(crate) fn lexically_clean(path: &Path) -> PathBuf {
     path.components()
         .fold(Vec::<Component<'_>>::new(), |mut parts, part| {
             match part {
@@ -171,7 +183,7 @@ fn note_names(folder: &Path) -> Vec<NoteName> {
 }
 
 /// `folder` written from `~/` when it lies in `home`, else as it is.
-fn shown(folder: &Path, home: Option<&Path>) -> String {
+pub(crate) fn shown(folder: &Path, home: Option<&Path>) -> String {
     home.and_then(|home| folder.strip_prefix(home).ok())
         .map_or_else(
             || folder.to_string_lossy().into_owned(),

@@ -470,7 +470,7 @@ pub(super) fn xdg_base(
 
 /// `base` with `parts` below it. `base` is absolute and `parts` hold no NUL, so the text is an
 /// absolute path; were it not, `base` itself is the answer, which a caller then refuses.
-pub(super) fn joined(base: &AbsolutePath, parts: &[&str]) -> AbsolutePath {
+pub(crate) fn joined(base: &AbsolutePath, parts: &[&str]) -> AbsolutePath {
     let text = std::iter::once(base.as_str().trim_end_matches('/'))
         .chain(parts.iter().copied())
         .collect::<Vec<_>>()
@@ -499,7 +499,7 @@ fn prefix(names: &[&str], count: usize) -> AbsolutePath {
 }
 
 /// Why a path has no real path.
-pub(super) enum Lookup {
+pub(crate) enum Lookup {
     Missing,
     Unresolvable,
 }
@@ -514,7 +514,7 @@ impl From<Lookup> for Stop {
 }
 
 /// The real path of `path`: only the names on the way are looked at.
-pub(super) fn canonical(path: &AbsolutePath) -> Result<AbsolutePath, Lookup> {
+pub(crate) fn canonical(path: &AbsolutePath) -> Result<AbsolutePath, Lookup> {
     std::fs::canonicalize(path.as_str())
         .map_err(
             |error| match error.raw_os_error().map(Errno::from_raw_os_error) {
@@ -530,7 +530,7 @@ pub(super) fn canonical(path: &AbsolutePath) -> Result<AbsolutePath, Lookup> {
 }
 
 /// The real path, or the path itself when there is none.
-pub(super) fn settled(path: &AbsolutePath) -> AbsolutePath {
+pub(crate) fn settled(path: &AbsolutePath) -> AbsolutePath {
     canonical(path).unwrap_or_else(|_missing| path.clone())
 }
 
@@ -553,7 +553,7 @@ pub(super) fn display(path: &AbsolutePath, homes: &[&AbsolutePath]) -> Stripped 
 
 /// The `.git` (a folder or a file) that makes `path` part of a git work tree: only `lstat` of
 /// `.git` in each folder above the path, as written; no git runs (spec §7.13 "Both files").
-pub(super) fn work_tree_marker(path: &AbsolutePath) -> Option<AbsolutePath> {
+pub(crate) fn work_tree_marker(path: &AbsolutePath) -> Option<AbsolutePath> {
     let names: Vec<&str> = path.components().collect();
     (0..names.len())
         .rev()

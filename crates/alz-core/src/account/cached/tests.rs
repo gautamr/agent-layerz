@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{
     CachedDeclaration, CachedLayer, IndexEntry, Miss, MissReason, ReadPlan, decide,
-    has_parent_segment, lock_entry, lock_miss, read_plan,
+    has_parent_segment, lock_entry, lock_miss, memory_clients, read_plan,
 };
 use crate::layer::{LayerContents, LayerMeta, LayerRefusal};
 use crate::lint::parse_document;
@@ -329,4 +329,33 @@ fn layers_inside_the_repository_are_not_validated() {
         layer(1, Placement::Inside, &first("")),
     ]);
     assert!(matches!(result, CachedDeclaration::None { .. }));
+}
+
+/// Spec §7.14 "The store": the client segment is named by the layers after the first that are of
+/// kind client, private or confidential and outside the repository, whether or not they declare an
+/// account; a layer inside the repository is none.
+#[test]
+fn the_memory_clients_are_the_outside_client_layers_after_the_first() {
+    let layers = [
+        layer(0, Placement::Outside, &first("")),
+        layer(1, Placement::Outside, &client("acme", "private")),
+        layer(2, Placement::Inside, &client("beta", "private")),
+    ];
+    let names: Vec<String> = memory_clients(&layers)
+        .expect("a valid stack")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(names, ["acme"]);
+    assert_eq!(memory_clients(&layers[..1]), Ok(Vec::new()));
+}
+
+/// A stack that is not valid (a name twice) has no one client: the same miss as the declaration.
+#[test]
+fn the_memory_clients_of_an_invalid_stack_are_a_miss() {
+    let layers = [
+        layer(0, Placement::Outside, &first("")),
+        layer(1, Placement::Outside, &client("first", "private")),
+    ];
+    assert_eq!(memory_clients(&layers), Err(MissReason::StackInvalid));
 }

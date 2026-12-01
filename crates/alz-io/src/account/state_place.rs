@@ -169,7 +169,9 @@ impl Context<'_> {
 }
 
 /// The nearest folder at or above `start` that exists, and the names below it.
-fn nearest_existing(start: &AbsolutePath) -> Result<(AbsolutePath, Vec<String>), StateError> {
+pub(crate) fn nearest_existing(
+    start: &AbsolutePath,
+) -> Result<(AbsolutePath, Vec<String>), StateError> {
     let names: Vec<&str> = start.components().collect();
     (0..=names.len())
         .rev()
@@ -191,7 +193,7 @@ fn nearest_existing(start: &AbsolutePath) -> Result<(AbsolutePath, Vec<String>),
 
 /// Each missing folder below `real_ancestor`, made with `mkdirat` and mode `0700` and opened with
 /// `O_NOFOLLOW`, so a link that appeared is never followed.
-fn make_folders(real_ancestor: &AbsolutePath, rest: &[String]) -> io::Result<()> {
+pub(crate) fn make_folders(real_ancestor: &AbsolutePath, rest: &[String]) -> io::Result<()> {
     let start = fs::open(
         real_ancestor.as_str(),
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
