@@ -463,7 +463,7 @@ is the same for teammates who never run `alz`. Nothing below deletes or edits th
    `MEMORY.md` as above. These Windows steps are UNVERIFIED: how Windows expands `~` in the store
    path has not been checked either (TASK-151.8).
 
-Coming next: `alz memory migrate` will do these steps for you. It will show a dry run first.
+A later release will do these steps for you, with a dry run first.
 
 ### Commit identity
 
