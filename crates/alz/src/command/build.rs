@@ -16,6 +16,7 @@ use crate::cli::BuildArgs;
 use crate::command::Surroundings;
 use crate::command::account::hint::{allow_note, names_an_account};
 use crate::command::identity::{self, Step};
+use crate::command::memory_migrate;
 use crate::command::pipeline::{self, Computed};
 use crate::report::emit_diagnostics;
 
@@ -40,7 +41,13 @@ pub fn run(
     } else {
         first
     };
-    let code = emit_diagnostics(&built.diagnostics, stderr);
+    let found = built.diagnostics.merge(
+        built
+            .computed
+            .as_ref()
+            .map_or_default(|computed| memory_migrate::warnings(surroundings, computed)),
+    );
+    let code = emit_diagnostics(&found, stderr);
     let Some(computed) = built.computed else {
         return code;
     };

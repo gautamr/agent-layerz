@@ -6,6 +6,7 @@ mod account_names;
 mod env;
 mod fs;
 mod git;
+mod memory_names;
 mod memory_store;
 mod resolve;
 mod surroundings;
@@ -29,6 +30,7 @@ pub use git::{
     Deadlines, GitFailure, GitRunner, GitRunnerError, KeyWrite, Launcher, PlaceChecks, ReadScope,
     RepositoryGit, SetupResult, Stopped, run_if_requested,
 };
+pub use memory_names::{UnmigratedFolder, unmigrated_memory};
 pub use memory_store::observe_memory_store;
 pub use resolve::{
     FetchedLayer, Fetcher, GitLayer, PinnedLayer, PinnedRead, PinnedTreeReader, ReadHow,

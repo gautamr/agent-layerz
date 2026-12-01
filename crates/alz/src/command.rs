@@ -12,6 +12,7 @@ pub mod init;
 pub mod lint;
 mod live_probe;
 pub mod ls;
+mod memory_migrate;
 mod pipeline;
 mod repo_files;
 
