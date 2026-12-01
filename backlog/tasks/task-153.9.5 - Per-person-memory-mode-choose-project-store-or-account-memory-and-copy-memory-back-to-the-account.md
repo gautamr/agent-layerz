@@ -6,10 +6,14 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-01T13:17:00Z'
+updated_date: '2026-12-01T15:04:00Z'
 labels:
   - area:memory
   - area:spec
+  - needs:owner-approval
 dependencies: []
+references:
+  - decision-52
 parent_task_id: TASK-153.9
 ordinal: 294390
 ---
@@ -30,3 +34,31 @@ Agreed shape: (1) the repository sets the default through memory.id; a person op
 - [ ] #4 alz memory migrate --to account copies store notes into one account folder's key folder with the decision-51 rules (person only, dry run then apply, no overwrite, secret scan, backup), and command tests prove each
 - [ ] #5 The README and the teammate guide explain both modes and how to switch without losing notes
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @architect
+created: 2026-12-01T15:04:00Z
+
+---
+
+decision-52 (proposed) holds the per-person memory mode, the printed settings.local.json line and the account-folder write exception, with exact §9.1 and AGENTS.md wording. Nothing gets built until the owner accepts it. Questions, each with my recommendation:
+
+1. The opt-out line. Is `"autoMemoryDirectory": ""` in `.claude/settings.local.json` acceptable as the way out of the store? On 2026-12-01, with Claude Code 2.1.326, I ran Claude against a test folder: it then uses the default folder of whichever account is running, so the setting is per person and follows account switches. The docs do not describe this, though. `null` and user-level settings do not work. Recommend: yes, with three safeguards: target-facts rows, the adapter's verified version range, and `alz ls --live` showing the folder Claude reports. If Claude ever drops this, the fallback is the documented pinned form, the absolute path to one account's key folder, which no longer follows account switches.
+2. The backup for `--to account`. Recommend `<store>.alz/backup/<UTC time>-to-account/`, holding the account's old `MEMORY.md` (secret-scanned first) and a ledger. Rejected: inside the account folder, because it widens the new write exception and leaves alz files where nobody expects them. Also rejected: the state folder, which would be a new place to write outside the repository.
+3. `MEMORY.md` in the account folder. Recommend: replace it through a temporary file and a rename, after the backup, and only if its bytes still match what the dry run read. Never replace one that is a link. Alternative: only create it when it is missing, and print the index lines for the person to add by hand.
+4. Round trips. Recommend widening decision-51's "same" so that a note and the same note plus only alz's provenance keys count as one, in both directions. This changes the core built in TASK-153.9.1 and adds a law. Without it, project to account to project with no edits would duplicate every note.
+5. The `memory-migrate` warning in account mode. Recommend dropping it there in build and doctor, because it would always appear. Doctor would instead note the store's notes that the active account folder lacks, and suggest `alz memory migrate --to account`. As a result, `alz build` also reads `.claude/settings.local.json`, for that warning only.
+6. Which account, and the command form. Recommend `alz memory migrate --to account [--account <name>] [--apply <plan>]`, with `--to project` as the default. The account is the one `alz account which` resolves for claude, unless `--account` names another. One account per run. It refuses a folder that does not exist, the blocked folder, or a folder doctor does not count. The plan's digest covers the direction and the target's real path.
+7. A tracked `settings.local.json`. Recommend that doctor warns when the file is tracked by git and sets a memory key, because then that setting applies to every clone.
+8. The task split. Recommend that, on acceptance, TASK-153.9.5 becomes four subtasks, each one PR, all after TASK-153.9.3:
+   - target-facts rows plus the core work (mode, reverse plan, round-trip law);
+   - `alz memory use` plus the doctor and ls mode lines;
+   - the `--to account` writer with the exception text in §9.1, AGENTS.md and the threat-model skill, plus the CHANGELOG, with a security review;
+   - the README and the teammate guide.
+
+Blocked until the owner answers: AC #1, and the building work behind ACs #2 to #5.
+
+---
+<!-- COMMENTS:END -->
