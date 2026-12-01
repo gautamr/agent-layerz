@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-01T02:16:00Z'
-updated_date: '2026-12-01T04:59:00Z'
+updated_date: '2026-12-01T15:47:00Z'
 labels:
   - area:spec
   - area:memory
@@ -34,9 +34,9 @@ Owner's question, 2026-12-01: how does an existing developer move their memories
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A decision records the migration design and the invariant change, and the owner accepts it
-- [ ] #2 alz doctor reports memory files in any account folder for this repository that the project store does not hold, reading names only
-- [ ] #3 The migrate command's dry run lists every file it would copy, merge or skip; the real run loses no file, overwrites nothing, keeps a backup, and a test proves each of these
-- [ ] #4 The README's Project memory section says to migrate before the first build with memory.id in a repository with existing memory
+- [x] #2 alz doctor reports memory files in any account folder for this repository that the project store does not hold, reading names only
+- [x] #3 The migrate command's dry run lists every file it would copy, merge or skip; the real run loses no file, overwrites nothing, keeps a backup, and a test proves each of these
+- [x] #4 The README's Project memory section says to migrate before the first build with memory.id in a repository with existing memory
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -143,6 +143,8 @@ Draft recommendation (decision to follow, status proposed):
 - Owner questions in a comment; needs:owner-approval set. Nothing committed or pushed.
 
 2026-12-01 owner: accepted decision-51 with every recommendation of the nine questions (1 yes; 2 person only, dry run too; 3 build and doctor, never check; 4 store root; 5 skip the note, finish, exit 1; 6 backup inside the store; 7 provenance keys; 8 warning stays, ignore list only if noisy; 9 AC #4 reworded). decision-51 accepted; AC #1 checked.
+
+2026-12-01: 153.9.1-153.9.4 done (PRs #90, #94, #95 and the alz memory migrate PR). Open: 153.9.5 (per-person mode, decision-52 proposed).
 <!-- SECTION:NOTES:END -->
 
 ## Comments
