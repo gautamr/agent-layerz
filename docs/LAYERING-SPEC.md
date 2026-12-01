@@ -2941,13 +2941,16 @@ disk. For each source note, in folder order and then name order, exactly one of:
   kept once;
 - *keep both*: the name is taken by different content. The note is copied to
   `<stem>.alz-<h>.md`, `<stem>` its name without `.md` and `<h>` the first 8 hex digits of its
-  SHA-256, and reported. When that name holds the same content already, it is *same*;
-- *skip*: it is not a source note, or the secret scan below finds something in it.
+  SHA-256, and reported. When that name holds the same content already, it is *same*, and when
+  it holds other content the note is skipped, so nothing is overwritten. A stem that would take
+  the name over 255 bytes is cut at a character boundary;
+- *skip*: it is not a source note, the secret scan below finds something in it, or both names
+  hold other content.
 
 `MEMORY.md` is the index and is merged instead: when the store has none, the first source's
 `MEMORY.md` is taken byte for byte; then each later `MEMORY.md` adds, in its order, each line that
-is not already in the result (trailing white space ignored), a blank line only when the result
-does not already end with one. Each *keep both* note adds the line `- [<name> (migrated
+is not already in the result (trailing white space ignored), and a blank line only as the
+separator before a line that is added, and not when the result already ends with one. Each *keep both* note adds the line `- [<name> (migrated
 copy)](<stem>.alz-<h>.md)` when the index lacks it. A merged index longer than 200 lines gets the
 warning `MEMORY.md has <n> lines; Claude loads the first 200`.
 
@@ -2955,7 +2958,8 @@ warning `MEMORY.md has <n> lines; Claude loads the first 200`.
 `alz_migrated_from` (the source path written from `~/`, in single quotes as §10.2 writes strings)
 and `alz_source_sha256` (64 lowercase hex digits), are inserted after the opening line of its
 frontmatter when it starts with a `---` line closed by a later `---` line, and otherwise put
-before it as a frontmatter of their own. The rest of the note is kept byte for byte. A note whose
+before it as a frontmatter of their own. The rest of the note is kept byte for byte, and the
+inserted lines end as the opening line does (`\n` or `\r\n`). A note whose
 frontmatter already holds `alz_source_sha256` is copied unchanged.
 
 *Dry run, then apply.* `alz memory migrate` prints the plan and changes nothing; it ends with
