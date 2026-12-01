@@ -41,7 +41,7 @@ task walks it and the spec gets sub-anchors.
 | §4 | 17 | 2 | 4 | 0 | 23 |
 | §5 | 15 | 1 | 0 | 0 | 16 |
 | §6 | 13 | 1 | 0 | 0 | 14 |
-| §7 | 46 | 2 | 9 | 0 | 57 |
+| §7 | 46 | 2 | 10 | 0 | 58 |
 | §8 | 7 | 1 | 8 | 0 | 16 |
 | §9 | 9 | 1 | 0 | 0 | 10 |
 | §10 | 38 | 4 | 2 | 0 | 44 |
@@ -50,7 +50,7 @@ task walks it and the spec gets sub-anchors.
 | §13 | 30 | 1 | 4 | 0 | 35 |
 | §14 | 0 | 1 | 0 | 0 | 1 |
 | §15 | 0 | 1 | 0 | 0 | 1 |
-| all | 176 | 25 | 27 | 0 | 228 |
+| all | 176 | 25 | 28 | 0 | 229 |
 
 | Gap task | Sections | gap rows |
 | --- | --- | ---: |
@@ -188,11 +188,12 @@ them.
 | §7.13 Logins kept outside the account folder | n/a | tool facts and accepted limits about logins that Claude Code and Codex keep outside the account folder; alz has no behaviour here |
 | §7.13 No generated output | covered | crates/alz/tests/account_declaration.rs::a_declared_account_changes_no_generated_byte_and_no_line_of_the_report, crates/alz/tests/allow_hint.rs::build_prints_the_note_at_a_terminal_and_changes_nothing_else |
 | §7.13 Layer format. | covered | crates/alz-core/src/layer/meta/tests.rs::account_accepts_what_test_29_accepts, crates/alz-core/src/layer/meta/tests.rs::unknown_fields_are_reported_as_quoted_keys_and_never_with_their_values, crates/alz/tests/account_declaration.rs::a_layer_that_may_not_declare_an_account_fails_the_build_naming_it_and_writes_nothing |
-| §7.14 | planned | TASK-153.4 to TASK-153.7: the handoff, the Codex wiring, the secret scans and the provider contract (decision-47) are specified and not built; the store and the Claude wiring are built (TASK-153.3) |
+| §7.14 | planned | TASK-153.4 to TASK-153.7 and TASK-153.9: the handoff, the Codex wiring, the secret scans and the provider contract (decision-47) are specified and not built; the store and the Claude wiring are built (TASK-153.3) |
 | §7.14 The store. | covered | crates/alz-core/src/memory/id.rs::an_id_follows_the_account_name_rule, crates/alz-core/src/memory/store.rs::the_path_holds_the_client_or_an_underscore_and_the_id, crates/alz-core/src/memory/store.rs::several_client_layers_leave_no_store, crates/alz-core/src/merge/declarers/tests.rs::the_memory_client_is_the_client_layer_that_may_declare_an_account, crates/alz-core/src/merge/declarers/tests.rs::a_layer_that_may_not_declare_an_account_is_not_the_memory_client, crates/alz-core/src/stack/tests.rs::a_manifest_without_memory_has_no_store_and_one_with_an_id_has_it, crates/alz-core/src/stack/tests.rs::a_memory_id_that_breaks_the_account_name_rule_is_refused_by_field_without_the_value, crates/alz/tests/project_memory.rs::two_account_folders_resolve_to_the_same_store, crates/alz/tests/project_memory.rs::a_stack_without_a_client_layer_uses_an_underscore_for_the_client, crates/alz/tests/project_memory.rs::several_client_layers_fail_the_build_with_the_error_memory, crates/alz/tests/project_memory.rs::ls_and_doctor_show_the_store |
 | §7.14 Wiring each target. | covered | crates/alz-target-claude/src/tests.rs::with_a_memory_directory_settings_json_names_it_as_auto_memory_directory, crates/alz-target-claude/src/tests.rs::a_layer_that_sets_the_block_reads_floor_with_memory_gets_one_warning_naming_it, crates/alz-target-claude/src/tests.rs::the_block_reads_floor_without_memory_gets_no_warning, crates/alz-target-claude/src/tests.rs::memory_with_the_other_floor_fields_gets_no_warning, crates/alz-core/src/render/instructions/tests.rs::with_a_store_agents_md_names_it_and_its_latest_handoff_in_one_line_before_the_commits_section, crates/alz-core/src/render/instructions/tests.rs::without_a_store_agents_md_is_what_it_was_byte_for_byte, crates/alz/tests/project_memory.rs::a_repository_with_memory_id_builds_the_key_and_the_agents_md_line, crates/alz/tests/project_memory.rs::without_memory_id_nothing_about_memory_is_written, crates/alz/tests/project_memory.rs::a_layer_that_sets_auto_memory_directory_in_settings_yaml_fails_the_build_naming_it, crates/alz/tests/project_memory.rs::a_layer_that_sets_the_block_reads_floor_with_memory_gets_a_build_warning, crates/alz/tests/golden_trees.rs::every_golden_tree_is_what_build_writes_and_check_accepts |
 | §7.14 Handoff. | planned | TASK-153.4: the handoff hooks and /handoff are not built |
 | §7.14 Secrets. | planned | TASK-47: the scan of committed agent memory is not built |
+| §7.14 Migrating existing memory. | planned | TASK-153.9 (decision-51, proposed): the memory-migrate warning in build and doctor and alz memory migrate are specified and not built |
 | §7.14 Extension points. | planned | TASK-153.7: the memory provider contract and its verbs are not built |
 | §8 | n/a | container heading; the rules are in §8.0 to §8.4 and the bold-lead paragraphs of §8 |
 | §8 What an adapter may rely on | covered | crates/alz-core/src/adapter_model/claude_stacks/facts.rs::every_output_key_the_claude_adapter_writes_rests_on_a_recorded_fact, crates/alz-core/src/adapter_model/claude_stacks/facts.rs::the_stack_makes_the_adapter_write_every_kind_of_key_section_8_1_lists, crates/alz-test-support/src/facts/tests.rs::a_key_that_no_verified_row_records_fails, crates/alz-test-support/src/facts/tests.rs::a_key_that_only_an_unverified_row_or_another_section_records_fails, crates/alz-test-support/src/facts/tests.rs::a_key_that_a_verified_row_records_passes, crates/alz-test-support/src/facts/tests.rs::a_stale_exemption_fails_when_no_output_uses_it_any_more, crates/alz-test-support/src/facts/tests.rs::a_stale_exemption_fails_when_the_facts_record_the_key_now, crates/alz-core/src/adapter_model/claude_stacks/facts.rs::the_rows_the_spec_lists_as_unverified_are_the_only_unverified_rows_the_adapter_relies_on |

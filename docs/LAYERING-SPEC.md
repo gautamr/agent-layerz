@@ -2813,8 +2813,8 @@ generated output does not change, and the cache index lives in the cache.
 *TASK-153, decision-47. The tool facts are in `docs/target-facts.md` §19. Built by TASK-153.3: the
 store, `memory.id`, the Claude wiring (`autoMemoryDirectory`, the floor warning), the `AGENTS.md`
 line, and the store in `alz ls` and `alz doctor`. Planned: the handoff (TASK-153.4), the Codex
-wiring (TASK-153.6) and the provider contract and its verbs (TASK-153.7); each is marked where it
-stands below.*
+wiring (TASK-153.6), the provider contract and its verbs (TASK-153.7) and the migration of existing
+memory (TASK-153.9); each is marked where it stands below.*
 
 Agent tools keep their own memory per account: Claude's auto memory defaults to a folder inside the
 account folder (target-facts §19.1), and Codex keeps its memories in `CODEX_HOME` (§19.3). Switching
@@ -2836,6 +2836,8 @@ committed, and outside every account folder, so every account reaches the same o
 share a store, because `<client>` is part of its path and alz never routes a note across that segment
 (TASK-45). The store holds the tool's memory index and notes, `handoff/` (below) and, later,
 `inbox/` for notes waiting for review. alz never reads the store during a build; the build only names it.
+(Planned, TASK-153.9: `alz build` lists the store's names, and opens none, for the warning
+`memory-migrate` of **Migrating existing memory** below.)
 
 Built (TASK-153.3). The path is written with a trailing `/`. The client layer is each layer after
 the first that is `kind: client`, private or confidential, and outside the repository (the rule of
@@ -2893,14 +2895,111 @@ session. Hook scripts need no alz binary, because teammates never run alz.
 
 **Secrets.** *(Planned, TASK-47 and later tasks; nothing here is built.)* Every path by which store content leaves the machine's store is scanned with the secret
 scan of §9.2 first, and a finding stops it: committed agent memory (`alz check`, TASK-47), promotion of
-a lesson into a layer (TASK-46), and, when they come, migration, digest and sync. The store itself is
-created with mode `0700`.
+a lesson into a layer (TASK-46), and, when they come, migration, digest and sync. Migration scans what
+enters the store instead, and a finding skips that note (**Migrating existing memory** below). The
+store itself is created with mode `0700`.
+
+**Migrating existing memory.** *(Planned, TASK-153.9, decision-51; nothing here is built.)* Before a
+repository sets `memory`, Claude keeps a developer's auto memory in each account folder, at
+`<account>/projects/<key>/memory/`. `<key>` is the main worktree's root path with every character
+other than an ASCII letter or digit written as `-` (target-facts §19.1), or the value of
+`CLAUDE_CODE_PROJECT_DIR_NAME` when that is set to a single path component. Once the build writes
+`autoMemoryDirectory`, that memory is no longer loaded. Nothing deletes it; `alz memory migrate`
+copies it into the store, and a person who never runs alz copies it by hand (the README's Project
+memory section). Codex memories cannot be moved (§19.3) and are not migrated.
+
+*Detection.* With `memory` set, `alz build` and `alz doctor` list the names in
+`<account>/projects/<key>/memory/` of each Claude account folder that `alz doctor` counts (§10)
+and the names in the store, and open no file in either. Each account folder that holds names
+ending in `.md` that the store lacks gets one build warning `memory-migrate` at `layer.yaml`:
+`<n> memory notes in <folder> are not in the project store; run alz memory migrate`, with
+`<folder>` written from `~/`. `alz doctor` shows it with the build's diagnostics; it is not a
+doctor problem. `alz check` never looks, so the Stop hook stays quiet. A folder whose real path
+was already listed under another account folder (a linked `projects/`) is reported once.
+
+*Who may run it.* `alz memory migrate` reads note contents, so only a person may run it, the dry
+run included: it refuses and changes nothing without a terminal or inside an agent session,
+checked as `alz account allow` checks it (§10), before any file system call. There is no `--yes`.
+
+*Sources.* The memory folders of the account folders that `alz doctor` counts, in that order:
+`CLAUDE_CONFIG_DIR` when set to an absolute path, `~/.claude`, then each `~/.claude-*` in name
+order, never a blocked folder. The path to a memory folder may pass through links, but its real
+path, found one component at a time, must lie in an account folder; otherwise it is reported and
+not read. Folders with the same real path are read once, under the first name. A source note is a
+regular file directly in the folder whose name ends in `.md`, does not start with `.`, has no
+control character and is at most 255 bytes, opened without following a link and at most 1 MiB in
+size. Anything else in the folder is listed as skipped with its reason and never opened. A key
+longer than 200 characters gets a hash from Claude that alz does not compute (§19.1), so the
+command refuses and names the manual procedure.
+
+*The plan.* The command first plans; the plan is a pure function of the source notes and the
+store's files, so the same inputs always give the same plan, whatever the order of the folders on
+disk. For each source note, in folder order and then name order, exactly one of:
+- *copy*: the store has no file of that name, and no earlier source note of that name was planned;
+- *same*: the store, or an earlier source note, already holds that content under that name: its
+  bytes are equal, or its `alz_source_sha256` (below) is the note's SHA-256. Identical notes are
+  kept once;
+- *keep both*: the name is taken by different content. The note is copied to
+  `<stem>.alz-<h>.md`, `<stem>` its name without `.md` and `<h>` the first 8 hex digits of its
+  SHA-256, and reported. When that name holds the same content already, it is *same*;
+- *skip*: it is not a source note, or the secret scan below finds something in it.
+
+`MEMORY.md` is the index and is merged instead: when the store has none, the first source's
+`MEMORY.md` is taken byte for byte; then each later `MEMORY.md` adds, in its order, each line that
+is not already in the result (trailing white space ignored), a blank line only when the result
+does not already end with one. Each *keep both* note adds the line `- [<name> (migrated
+copy)](<stem>.alz-<h>.md)` when the index lacks it. A merged index longer than 200 lines gets the
+warning `MEMORY.md has <n> lines; Claude loads the first 200`.
+
+*Provenance.* Each copied note other than `MEMORY.md` records where it came from: two keys,
+`alz_migrated_from` (the source path written from `~/`, in single quotes as §10.2 writes strings)
+and `alz_source_sha256` (64 lowercase hex digits), are inserted after the opening line of its
+frontmatter when it starts with a `---` line closed by a later `---` line, and otherwise put
+before it as a frontmatter of their own. The rest of the note is kept byte for byte. A note whose
+frontmatter already holds `alz_source_sha256` is copied unchanged.
+
+*Dry run, then apply.* `alz memory migrate` prints the plan and changes nothing; it ends with
+`to apply: alz memory migrate --apply <plan>`, `<plan>` the first 12 hex digits of the plan's
+SHA-256. `alz memory migrate --apply <plan>` plans again, and when the digest differs it prints
+the new plan, says that the sources or the store changed, and changes nothing. When it matches it
+applies the plan through the store's one writer in `alz-io`, under the lock file
+`<store>.alz/lock`:
+- it creates the store and its missing parent folders with mode `0700` when they do not exist, and
+  refuses a store whose real path lies in a repository, an account folder or a git work tree, the
+  checks that `allowed.yaml` passes (§9.1);
+- before the first write it takes a backup in `<store>.alz/backup/<UTC time>/` (mode `0700`): the
+  store's `MEMORY.md` when there is one, and `ledger.txt`, which lists each file the run adds with
+  its source path. Undoing a run is restoring that `MEMORY.md` and removing the listed files;
+- it creates each new file with mode `0600` only if it does not exist, so a file that appeared
+  since the plan stops the run, with what was done so far listed; and replaces `MEMORY.md` through
+  a temporary file in the store and a rename.
+
+It never writes, renames or deletes anything in an account folder, and never overwrites a store
+file other than `MEMORY.md`. A plan with nothing to copy, keep or merge prints `nothing to
+migrate`, writes nothing and takes no backup, so a second run changes nothing.
+
+*Secrets.* Every source note is scanned with the built-in secret scan of §9.2 before it is
+planned. A note with a finding is skipped, reported with the scan's rule and never its text, and
+the rest of the plan still applies. Copying it would put it in the store that every account and
+every later exit reads (**Secrets** above).
+
+*Output.* One line per source note and one for the index, on standard output, names printed as
+§10.1 prints untrusted text: `copy <name> (from <folder>)`, `same <name> (from <folder>)`,
+`keep both <name> as <stem>.alz-<h>.md (from <folder>)`, `skip <name> (from <folder>): <reason>`
+and `merge MEMORY.md: <n> lines added`, after a first line `memory migrate: <store> (dry run)` or
+`memory migrate: <store>`; an applied run ends with `backup: <backup folder>`. Exit 0 when the plan
+was printed or applied in full, or there is nothing to migrate; 1 when it refuses, when the digest
+differs, when a note was skipped for a secret finding, or when a write fails; 2 for a usage error.
 
 **Extension points.** *(Planned, TASK-153.7.)* Later features plug in without changing the above: a memory provider (an
 external store that supplies the store path and the restore command, behind a versioned contract like
-§8.0's), migration of existing memory into `inbox/` with a backup first, a digest of transcripts into
-candidate notes, curate and forget with a backup, and per-worktree resources for parallel agents. Each
-of them that reads an account folder needs its own owner decision, because §9.1 forbids it today.
+§8.0's), migration of existing memory (above; Claude's auto memory goes into the store itself, not
+`inbox/`, decision-51), a digest of transcripts into candidate notes, curate and forget with a
+backup, and per-worktree resources for parallel agents. Each of them that reads an account folder
+needs its own owner decision, because §9.1 forbids it otherwise; migration's is decision-51.
+Migration is the contract's first verb: planning is the core's pure function above, and a provider
+receives the notes alz read and the plan, and stores them its own way. The account-folder read
+stays in alz, so §9.1's exception never extends to a provider.
 
 
 ---
@@ -3233,9 +3332,12 @@ selection (§7.13). The only read operations allowed there are:
 - listing `$HOME` for names that start with `.claude-` or `.codex-`;
 - `lstat` and `readlink` of the fixed shared-item names (§7.13) and of the entries of
   `skills/` and `plugins/`;
-- listing `agents/`, `commands/`, `skills/` and `plugins/` for the names they hold.
+- listing `agents/`, `commands/`, `skills/` and `plugins/` for the names they hold;
+- planned (TASK-153.9, decision-51): with `memory` set, `alz build` and `alz doctor` list
+  `projects/<key>/memory/` for the names it holds, `<key>` being this repository's key alone
+  (§7.14 "Migrating existing memory").
 
-alz never opens or reads any other file there, so it never learns a login or whether a
+Apart from the planned exception below, alz never opens or reads any other file there, so it never learns a login or whether a
 repository is trusted (§7.13 "Trust is per account"). The only writes there are the planned
 ones of `alz account init`, listed below.
 
@@ -3255,6 +3357,14 @@ never by `build`, `check`, `alz run` or the shell hook:
   real `skills/` or `plugins/` folder that holds per-entry links, or move a whole item it
   replaces aside by renaming it in the same folder. It has a `--dry-run` that changes
   nothing, and it never copies a file.
+- Planned (TASK-153.9, decision-51), the one exception to reading names only: `alz memory
+  migrate`, run by a person at a terminal outside an agent session, opens and reads the regular
+  files named `*.md` directly in `<account>/projects/<key>/memory/`, for this repository's key
+  only, in the account folders `alz doctor` counts, without following a link at the last
+  component. It writes only inside this repository's project store (§7.14), through one writer
+  in `alz-io`, creating missing folders with mode `0700` and files with mode `0600`, and refuses a
+  store whose real path lies in a repository, an account folder or a git work tree. It never
+  writes, renames or deletes anything in an account folder (§7.14 "Migrating existing memory").
 
 alz also reads the hand-written user config
 `${XDG_CONFIG_HOME:-~/.config}/agent-layerz/accounts.yaml`, which it never writes. Neither
@@ -3461,6 +3571,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz account which [--use <target>=<name>]…` | Print the resolved account per target and its source (`use`, `environment`, `user config`, `layer`, `default`), the reason for each skipped step, and the paths of `accounts.yaml` and `allowed.yaml` (§7.13). `--use` is how the `alz` shell function passes an `alz use` choice (TASK-50.6); nothing in the environment is read as one. When a named account fails closed it prints `layer step skipped (<reason>); fails closed`, what the hook applies (the missing folder, the recorded account or the blocked folder) and the fix command. Prints the `alz account allow` command only when an allowed entry has changed, and lists each valid `allowed.yaml` entry whose root does not exist here as a stale approval (root quoted, `~` for `$HOME`). Warnings go to standard error. Never fetches, runs git or writes. Exits 0 when every target resolves (warnings included), 1 when any target fails closed, 2 for a usage error. |
 | `alz account allow [--remove]` | Show the account this repository's layers name per target, the declaring layer, its source, `ref` and revision, and ask the person to confirm by typing each distinct account name; then, under a lock file, record the repository's real root, the per-target map and the source in `allowed.yaml`, replacing any entry for that root (§7.13, §9.1). `--remove` shows the recorded entry, asks for its names the same way, and removes this root's entry under the same lock file. Both refuse and change nothing without a terminal (standard input and standard error the same terminal) or inside an agent session, checked before any file system call; there is no `--yes`, and `--yes`, `-y` or any other option or argument is a usage error. They refuse, changing nothing, in every state of `allowed.yaml` that the reader ignores, and never repair it. On a cache miss `allow` changes nothing and says to run `alz build`. Until it runs, and after the map or the source changes, a layer-named account does not apply. Exits 0 when done, when it is already allowed or when there is nothing to remove, 1 when it refuses or the person does not confirm, 2 for a usage error. |
 | `alz account init <name> [--share <item>]… [--dry-run]` | *Planned (TASK-50.5).* Create the account folders for `<name>` with mode `0700`; by default nothing else (decision-17). Each `--share <item>` links that item to the default folder's copy, if it exists there, with a warning that names its limits; it accepts only the items listed in §7.13 (`agents`, `commands`, `CLAUDE.md`, `skills`, `plugins`, `settings.json`, `projects`, `AGENTS.md`, `sessions`, `memories`) and rejects any other before planning. Claude's `skills/` and `plugins/` are linked entry by entry, keeping `synced/` and `.trash/` per account. Refuses the names `default`, `alz-blocked` and the configured `default_name`. `--dry-run` lists every folder it would create, every item it would link and every existing item it would move aside (rename in the same folder to `<item>.alz-backup-<UTC timestamp>`), and changes nothing. Otherwise it plans everything first, stops on any problem, and prints each backup's path. Rerunning it with the same arguments changes nothing, except to link entries added since to a shared `skills/` or `plugins/`. |
+| `alz memory migrate [--apply <plan>]` | *Planned (TASK-153.9, decision-51).* Copy this repository's Claude auto memory from every account folder into the project store (§7.14 "Migrating existing memory"). Without `--apply`, print the plan (each note to copy, keep under a suffixed name, skip with its reason, and the `MEMORY.md` lines to add) and change nothing; `--apply <plan>` applies it only when the plan is still the one printed. Never overwrites a store file other than `MEMORY.md`, which it backs up first and merges, and never changes an account folder. Needs `memory` in the repo manifest; never fetches. Refuses and changes nothing without a terminal or inside an agent session, as `alz account allow` does; there is no `--yes`. Exits 0 when done or when there is nothing to migrate, 1 when it refuses, the plan changed, a note was skipped for a secret finding or a write failed, 2 for a usage error. |
 
 **Planned commands.** These two are not built yet; the table above lists the commands that are (and the other planned ones, each marked in its row).
 
