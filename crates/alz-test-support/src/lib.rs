@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 pub use processes::process_is_gone_within;
 pub use scratch_dir::ScratchDir;
-pub use tree::{TreeFile, copy_tree, folder_names, read_tree};
+pub use tree::{Entry, TreeFile, copy_tree, folder_names, read_tree, snapshot};
 
 /// The root of this repository, where `docs/target-facts.md` is, for the facts harness of an
 /// adapter's test (see [`facts`]). It is the folder two levels above this crate, fixed when the

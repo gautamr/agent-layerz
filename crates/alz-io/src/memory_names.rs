@@ -2,25 +2,27 @@
 //! §9.1): the notes of `<account>/projects/<key>/memory/` in each account folder that
 //! `alz doctor` counts, against the notes of the project store.
 //!
-//! Only directory listings are made. A name is taken from a listing entry whose kind the listing
-//! itself reports as a regular file, so a link, a folder or a pipe is never a note and no file in
-//! an account folder or in the store is opened or `stat`ed through a link.
+//! Only directory listings are made of the account folders and the store, and no file in either is
+//! opened. A name is taken from a listing entry whose kind the listing itself reports as a regular
+//! file, so a link, a folder or a pipe is never a note and a note is never `stat`ed. The path to
+//! the memory folder may itself pass through links (a linked `projects/`): `canonicalize` and
+//! `read_dir` follow them, which is how one folder reached twice is counted once. The one file
+//! that is opened is the repository's own `.git` pointer, through the repository-root capability,
+//! which opens it without following a link or blocking on a pipe.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
 
 use alz_core::memory::MemoryStore;
 use alz_core::memory::migrate::{NoteName, ProjectKey, missing_from_store};
 use alz_core::path::AbsolutePath;
+use alz_core::render::write_plan::Observed;
 
 use crate::account_names::existing_account_folders;
 use crate::env::EnvSnapshot;
-
-/// The most of a `.git` file that is read: a `gitdir:` line is short.
-const GIT_FILE_LIMIT: u64 = 4096;
+use crate::fs::RepoRoot;
 
 /// An account folder whose memory folder for this repository holds notes the store lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,17 +34,18 @@ pub struct UnmigratedFolder {
 }
 
 /// The account folders, in the order `alz doctor` counts them, whose memory folder for the
-/// repository at `root` holds `*.md` names that `store` lacks. A memory folder that was already
+/// repository at `root`, opened as `repository`, holds `*.md` names that `store` lacks. A memory folder that was already
 /// listed under an earlier account folder (a linked `projects/`) is left out. The key is the one
 /// of the main worktree's root, or `CLAUDE_CODE_PROJECT_DIR_NAME`; a key that cannot be named
 /// gives no folder.
 #[must_use]
 pub fn unmigrated_memory(
     env: &EnvSnapshot,
+    repository: &RepoRoot,
     root: &AbsolutePath,
     store: &MemoryStore,
 ) -> Vec<UnmigratedFolder> {
-    let Some(key) = project_key(env, root) else {
+    let Some(key) = project_key(env, repository, root) else {
         return Vec::new();
     };
     let held = store_names(env, store);
@@ -72,10 +75,14 @@ pub fn unmigrated_memory(
 
 /// The key of the repository: the override when `CLAUDE_CODE_PROJECT_DIR_NAME` is set, else the
 /// key of the main worktree's root.
-fn project_key(env: &EnvSnapshot, root: &AbsolutePath) -> Option<ProjectKey> {
+fn project_key(
+    env: &EnvSnapshot,
+    repository: &RepoRoot,
+    root: &AbsolutePath,
+) -> Option<ProjectKey> {
     env.claude_code_project_dir_name().map_or_else(
         || {
-            let main = main_worktree_root(Path::new(root.as_str()));
+            let main = main_worktree_root(repository, Path::new(root.as_str()));
             ProjectKey::of_root(&AbsolutePath::try_from(main.to_str()?).ok()?).ok()
         },
         |name| ProjectKey::from_override(name.to_str()?).ok(),
@@ -83,40 +90,42 @@ fn project_key(env: &EnvSnapshot, root: &AbsolutePath) -> Option<ProjectKey> {
 }
 
 /// The root of the main worktree of the repository whose working tree is at `root`: `root` itself
-/// when `.git` is a folder, when there is none or when it does not point into a main repository,
-/// else, for a linked worktree whose `.git` file names `<main>/.git/worktrees/<name>`, `<main>`.
-/// Only the `.git` file and the `commondir` file it points to are read, both in the repository.
-fn main_worktree_root(root: &Path) -> PathBuf {
-    linked_main_root(root).unwrap_or_else(|| root.to_path_buf())
+/// when `.git` is a folder, is missing, is not a regular file or holds no `gitdir:` line, and when
+/// the pointer does not name a standard linked-worktree folder; else `<main>`, for a pointer to
+/// `<main>/.git/worktrees/<name>`.
+///
+/// Only `root/.git` is read, through `repository` (opened without following a link and without
+/// blocking on a pipe, then checked with `fstat` on the handle). The path in the pointer is
+/// untrusted: it is read as text and cleaned lexically, and nothing is opened there, so a pointer
+/// into an account folder or onto a slow mount opens nothing.
+fn main_worktree_root(repository: &RepoRoot, root: &Path) -> PathBuf {
+    linked_main_root(repository, root).unwrap_or_else(|| root.to_path_buf())
 }
 
-fn linked_main_root(root: &Path) -> Option<PathBuf> {
-    let pointer = read_small(&root.join(".git"))?;
-    let gitdir = root.join(
-        pointer
-            .lines()
-            .find_map(|line| line.strip_prefix("gitdir:"))?
-            .trim(),
+fn linked_main_root(repository: &RepoRoot, root: &Path) -> Option<PathBuf> {
+    let Observed::Regular { bytes, .. } = repository.look_at_git_entry().ok()? else {
+        return None;
+    };
+    let pointer = String::from_utf8(bytes).ok()?;
+    let gitdir = lexically_clean(
+        &root.join(
+            pointer
+                .lines()
+                .find_map(|line| line.strip_prefix("gitdir:"))?
+                .trim(),
+        ),
     );
-    let common = lexically_clean(&gitdir.join(read_small(&gitdir.join("commondir"))?.trim()));
-    (common.file_name()? == ".git")
-        .then(|| common.parent().map(Path::to_path_buf))
-        .flatten()
-}
-
-/// The text of a small regular file, at most [`GIT_FILE_LIMIT`] bytes; none when it is not one.
-fn read_small(path: &Path) -> Option<String> {
-    // A pipe or a link is not read: `lstat` first, so opening cannot block or leave the repository.
-    fs::symlink_metadata(path)
-        .ok()
-        .filter(fs::Metadata::is_file)?;
-    let mut text = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(GIT_FILE_LIMIT)
-        .read_to_string(&mut text)
-        .ok()?;
-    Some(text)
+    match gitdir.components().collect::<Vec<_>>().as_slice() {
+        [
+            head @ ..,
+            Component::Normal(dot_git),
+            Component::Normal(worktrees),
+            Component::Normal(_),
+        ] if *dot_git == ".git" && *worktrees == "worktrees" && !head.is_empty() => {
+            Some(head.iter().collect())
+        }
+        _ => None,
+    }
 }
 
 /// `path` with `.` removed and each `..` taken against the component before it, without asking the

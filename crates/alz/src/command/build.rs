@@ -41,12 +41,12 @@ pub fn run(
     } else {
         first
     };
-    let found = built.diagnostics.merge(
+    let found =
         built
-            .computed
-            .as_ref()
-            .map_or_default(|computed| memory_migrate::warnings(surroundings, computed)),
-    );
+            .diagnostics
+            .merge(built.computed.as_ref().map_or_default(|computed| {
+                memory_migrate::warnings(surroundings, &repository, computed)
+            }));
     let code = emit_diagnostics(&found, stderr);
     let Some(computed) = built.computed else {
         return code;

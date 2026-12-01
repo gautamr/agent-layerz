@@ -76,6 +76,18 @@ impl RepoRoot {
         probe::probe(self.root.handle(), path)
     }
 
+    /// What `.git` directly in the root is, for reading the pointer a linked worktree has there:
+    /// opened relative to the root with `O_NOFOLLOW | O_NONBLOCK`, so a link is never followed and
+    /// a pipe cannot block, then checked with `fstat` on the handle. `look_at` cannot ask, because
+    /// a [`SafeRelPath`] never names `.git`.
+    ///
+    /// # Errors
+    ///
+    /// The error of the operating system.
+    pub fn look_at_git_entry(&self) -> std::io::Result<Observed> {
+        probe::git_entry(self.root.handle())
+    }
+
     /// Creates the file `path` with `bytes`, which must not exist: a file, a folder or a link
     /// there is [`RepoError::Exists`], and a link in a folder above it is
     /// [`RepoError::Changed`]. Missing folders are made.
