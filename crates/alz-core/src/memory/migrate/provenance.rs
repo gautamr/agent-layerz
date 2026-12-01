@@ -2,6 +2,7 @@
 //! The frontmatter is never parsed as YAML: it is found and extended line by line, so a hostile
 //! note cannot reach a YAML parser and the rest of the note is kept byte for byte.
 
+use crate::leak_guard::text::has_utf16_mark;
 use crate::memory::migrate::{NoteDigest, TildePath};
 
 const MIGRATED_FROM: &str = "alz_migrated_from";
@@ -34,11 +35,6 @@ fn split_bom(bytes: &[u8]) -> (&[u8], &[u8]) {
     } else {
         bytes.split_at(0)
     }
-}
-
-/// Whether `bytes` starts with a UTF-16 byte order mark: such a note is not UTF-8 text.
-fn is_utf16(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])
 }
 
 /// The frontmatter of `text` (a note without its byte order mark), when it starts with a `---`
@@ -127,7 +123,7 @@ pub fn recorded_hash(bytes: &[u8]) -> Option<NoteDigest> {
 /// a UTF-16 byte order mark (it cannot take UTF-8 lines), is returned unchanged.
 #[must_use]
 pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
-    if is_utf16(bytes) || recorded_hash(bytes).is_some() {
+    if has_utf16_mark(bytes) || recorded_hash(bytes).is_some() {
         return bytes.to_vec();
     }
     let digest = NoteDigest::of(bytes);

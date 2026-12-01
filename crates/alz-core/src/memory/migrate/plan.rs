@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use super::index::{UndecodableIndex, utf8_index};
 use super::note_name::FoldedName;
+use crate::leak_guard::text::has_utf16_mark;
 use crate::memory::migrate::{
     FolderRead, MergedIndex, NoteDigest, NoteName, PlanDigest, SourceEntry, SourceNote, SourceRead,
     StoreFile, StoreSnapshot, TildePath, Unread, keep_both_line, merge_index, with_provenance,
@@ -72,6 +74,9 @@ pub enum SkipReason {
     SecretFinding(Findings),
     /// The name is taken by other content, and so is `<stem>.alz-<h>.md`: nothing is overwritten.
     NameTaken,
+    /// The source `MEMORY.md` starts with a UTF-16 byte order mark and is not well-formed UTF-16,
+    /// so its lines cannot be read.
+    UndecodableIndex,
 }
 
 impl SkipReason {
@@ -85,6 +90,7 @@ impl SkipReason {
             Self::OutsideAccounts => "outside-accounts",
             Self::SecretFinding(_) => "secret-finding",
             Self::NameTaken => "name-taken",
+            Self::UndecodableIndex => "undecodable-index",
         }
     }
 }
@@ -102,6 +108,9 @@ impl fmt::Display for SkipReason {
             }
             Self::NameTaken => {
                 formatter.write_str("the name and its suffixed name hold other content")
+            }
+            Self::UndecodableIndex => {
+                formatter.write_str("the index is UTF-16 text that does not decode")
             }
         }
     }
@@ -172,15 +181,79 @@ impl PlannedEntry {
     }
 }
 
-/// What the plan does to the store's `MEMORY.md`.
+/// The index file to write: its name in the store and its merged bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexWrite {
+    name: NoteName,
+    merged: MergedIndex,
+}
+
+impl IndexWrite {
+    /// The name to write: `MEMORY.md` for a new index, and the name the store's index already has
+    /// (`memory.md`, say) when there is one, so that on a file system that ignores case the write
+    /// replaces that file and no other.
+    #[must_use]
+    pub const fn name(&self) -> &NoteName {
+        &self.name
+    }
+
+    /// The merged index.
+    #[must_use]
+    pub const fn merged(&self) -> &MergedIndex {
+        &self.merged
+    }
+}
+
+/// Why the plan does not touch the store's index although sources have lines for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexRefusal {
+    /// The store's index starts with a UTF-16 byte order mark. Merging UTF-8 lines into it would
+    /// corrupt it, and rewriting it would change its encoding, so it is left as it is.
+    StoreIndexIsUtf16,
+}
+
+impl IndexRefusal {
+    /// A stable word for the reason, for the digest of the plan.
+    const fn code(self) -> &'static str {
+        match self {
+            Self::StoreIndexIsUtf16 => "store-index-is-utf-16",
+        }
+    }
+}
+
+impl fmt::Display for IndexRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::StoreIndexIsUtf16 => {
+                formatter.write_str("the store's index is UTF-16, so no line is added to it")
+            }
+        }
+    }
+}
+
+/// What the plan does to the store's index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexChange {
     /// Nothing to add.
     Unchanged,
-    /// The store has no index: write this one.
-    Create(MergedIndex),
-    /// Replace the store's index with this one, which starts with it.
-    Merge(MergedIndex),
+    /// The store has no index: write this one, as `MEMORY.md`.
+    Create(IndexWrite),
+    /// Replace the store's index with this one, which starts with it, under the name the store's
+    /// index has.
+    Merge(IndexWrite),
+    /// There are lines to add and they cannot be: the index is left as it is.
+    Refused(IndexRefusal),
+}
+
+impl IndexChange {
+    /// The index file to write, when the plan writes one.
+    #[must_use]
+    pub const fn write(&self) -> Option<&IndexWrite> {
+        match self {
+            Self::Create(write) | Self::Merge(write) => Some(write),
+            Self::Unchanged | Self::Refused(_) => None,
+        }
+    }
 }
 
 /// The plan of a migration.
@@ -227,11 +300,11 @@ impl MigrationPlan {
         })
     }
 
-    /// Whether there is nothing to copy, keep or merge: a second run, or sources with nothing new.
-    /// Skipped entries do not count.
+    /// Whether the plan writes nothing: no file to create and no index to write. Skipped entries
+    /// and a refused index do not count (they are reported, and a second run plans the same).
     #[must_use]
     pub fn is_nothing_to_migrate(&self) -> bool {
-        self.new_files().next().is_none() && self.index == IndexChange::Unchanged
+        self.new_files().next().is_none() && self.index.write().is_none()
     }
 }
 
@@ -276,18 +349,20 @@ fn canonical(entries: &[PlannedEntry], index: &IndexChange) -> String {
     });
     let index_record = match index {
         IndexChange::Unchanged => record(&["index", "unchanged"]),
-        IndexChange::Create(merged) => index_record("create", merged, &record),
-        IndexChange::Merge(merged) => index_record("merge", merged, &record),
+        IndexChange::Create(write) => index_record("create", write, &record),
+        IndexChange::Merge(write) => index_record("merge", write, &record),
+        IndexChange::Refused(why) => record(&["index", "refused", why.code()]),
     };
     entry_records.chain([index_record]).collect()
 }
 
-fn index_record(tag: &str, merged: &MergedIndex, record: &impl Fn(&[&str]) -> String) -> String {
+fn index_record(tag: &str, write: &IndexWrite, record: &impl Fn(&[&str]) -> String) -> String {
     record(&[
         "index",
         tag,
-        &NoteDigest::of(merged.bytes()).to_hex(),
-        &merged.added().to_string(),
+        write.name.as_str(),
+        &NoteDigest::of(write.merged.bytes()).to_hex(),
+        &write.merged.added().to_string(),
     ])
 }
 
@@ -367,16 +442,27 @@ impl Planning {
                         Subject::Note(note.name().clone()),
                         Action::Skip(SkipReason::SecretFinding(findings)),
                     ),
-                    None if note.name().is_index() => self.index(note),
+                    None if note.name().is_index() => self.index(folder, note),
                     None => self.note(folder, note),
                 }
             }
         }
     }
 
-    fn index(mut self, note: &SourceNote) -> Self {
-        self.indexes.push(note.bytes().to_vec());
-        self
+    /// Takes a source index into the merge, as UTF-8: a UTF-16 index is converted first, and one
+    /// that does not decode is skipped with its reason.
+    fn index(mut self, folder: &TildePath, note: &SourceNote) -> Self {
+        match utf8_index(note.bytes()) {
+            Ok(utf8) => {
+                self.indexes.push(utf8.into_owned());
+                self
+            }
+            Err(UndecodableIndex) => self.record(
+                folder,
+                Subject::Note(note.name().clone()),
+                Action::Skip(SkipReason::UndecodableIndex),
+            ),
+        }
     }
 
     /// Places one note: under its name when the store has none (a case variant counts as the
@@ -442,12 +528,20 @@ impl Planning {
 
     fn finish(self, store: &StoreSnapshot) -> MigrationPlan {
         let sources: Vec<&[u8]> = self.indexes.iter().map(Vec::as_slice).collect();
+        let has_lines = !sources.is_empty() || !self.keep_both_lines.is_empty();
         let merged = merge_index(store.index(), &sources, &self.keep_both_lines);
-        let index = match store.index() {
-            Some(old) if old == merged.bytes() => IndexChange::Unchanged,
-            Some(_) => IndexChange::Merge(merged),
-            None if merged.bytes().is_empty() => IndexChange::Unchanged,
-            None => IndexChange::Create(merged),
+        let write = |name: NoteName| IndexWrite {
+            name,
+            merged: merged.clone(),
+        };
+        let index = match (store.index_name(), store.index()) {
+            (Some(_), Some(old)) if has_utf16_mark(old) && has_lines => {
+                IndexChange::Refused(IndexRefusal::StoreIndexIsUtf16)
+            }
+            (Some(_), Some(old)) if old == merged.bytes() => IndexChange::Unchanged,
+            (Some(name), _) => IndexChange::Merge(write(name.clone())),
+            (None, _) if merged.bytes().is_empty() => IndexChange::Unchanged,
+            (None, _) => IndexChange::Create(write(NoteName::index())),
         };
         MigrationPlan::new(self.entries, index)
     }

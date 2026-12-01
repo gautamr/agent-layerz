@@ -7,11 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use proptest::prelude::{Strategy, any, prop, prop_assert, prop_assert_eq, proptest};
 
 use super::{
-    Action, Findings, FolderRead, IndexChange, KeyProblem, MAX_KEY_LENGTH, MigrationPlan,
-    NoteDigest, NoteName, PlanDigest, ProjectKey, SkipReason, SourceEntry, SourceNote, SourceRead,
-    StoreFile, StoreSnapshot, Subject, TildePath, Unread, keep_both_line, merge_index, plan,
-    recorded_hash, with_provenance,
+    Action, Findings, FolderRead, IndexChange, IndexRefusal, KeyProblem, MAX_KEY_LENGTH,
+    MigrationPlan, NoteDigest, NoteName, PlanDigest, ProjectKey, SkipReason, SnapshotError,
+    SourceEntry, SourceNote, SourceRead, StoreFile, StoreSnapshot, Subject, TildePath, Unread,
+    keep_both_line, merge_index, plan, recorded_hash, with_provenance,
 };
+use crate::leak_guard::text::strict_utf16;
 use crate::path::AbsolutePath;
 use crate::secret::{self, SecretKind};
 
@@ -44,33 +45,56 @@ const ACCOUNT_A: &str = "~/.claude/projects/-x/memory/";
 const ACCOUNT_B: &str = "~/.claude-work/projects/-x/memory/";
 
 /// The store as files on disk, on a file system that ignores case: what the plan is applied to in
-/// the laws. A file created under a name that folds to a held one counts as an overwrite.
+/// the laws. The index is the one file whose name folds to `MEMORY.md`, under the name it has
+/// (`MEMORY.md`, `memory.md`, ...). A file created under a name that folds to a held one counts
+/// as an overwrite; writing the index under a name that is not the held index's name does too.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Disk {
     files: BTreeMap<NoteName, Vec<u8>>,
-    index: Option<Vec<u8>>,
     overwrites: usize,
 }
 
 impl Disk {
+    /// A store with the note `files` and, when there is one, an index named `MEMORY.md`.
     fn new(files: BTreeMap<NoteName, Vec<u8>>, index: Option<Vec<u8>>) -> Self {
+        Self::with_index(files, index.map(|bytes| (name("MEMORY.md"), bytes)))
+    }
+
+    /// A store with the note `files` (none named like the index) and an index file under `index`.
+    fn with_index(files: BTreeMap<NoteName, Vec<u8>>, index: Option<(NoteName, Vec<u8>)>) -> Self {
         Self {
-            files,
-            index,
+            files: files.into_iter().chain(index).collect(),
             overwrites: 0,
         }
     }
 
-    fn snapshot(&self) -> StoreSnapshot {
-        StoreSnapshot::new(
-            self.files
-                .iter()
-                .map(|(name, bytes)| (name.clone(), StoreFile::of(bytes))),
-            self.index.clone(),
-        )
+    /// The index file's name and bytes.
+    fn index(&self) -> Option<(&NoteName, &Vec<u8>)> {
+        self.files.iter().find(|(name, _)| name.is_index())
     }
 
-    /// What the store's writer does with a plan: create each new file, replace the index.
+    /// The index's bytes.
+    fn index_bytes(&self) -> Option<&Vec<u8>> {
+        self.index().map(|(_, bytes)| bytes)
+    }
+
+    /// The files that are notes: all but the index.
+    fn notes(&self) -> impl Iterator<Item = (&NoteName, &Vec<u8>)> {
+        self.files.iter().filter(|(name, _)| !name.is_index())
+    }
+
+    fn snapshot(&self) -> StoreSnapshot {
+        StoreSnapshot::new(
+            self.notes()
+                .map(|(name, bytes)| (name.clone(), StoreFile::of(bytes))),
+            self.index()
+                .map(|(name, bytes)| (name.clone(), bytes.clone())),
+        )
+        .expect("a disk holds at most one index file, passed as the index")
+    }
+
+    /// What the store's writer does with a plan: create each new file, then write the index under
+    /// the name the plan gives.
     fn applied(&self, plan: &MigrationPlan) -> Self {
         let (files, overwrites) = plan.new_files().fold(
             (self.files.clone(), self.overwrites),
@@ -85,16 +109,19 @@ impl Disk {
                 (files, over + usize::from(clash))
             },
         );
-        let index = match plan.index() {
-            IndexChange::Unchanged => self.index.clone(),
-            IndexChange::Create(merged) | IndexChange::Merge(merged) => {
-                Some(merged.bytes().to_vec())
-            }
+        let Some(write) = plan.index().write() else {
+            return Self { files, overwrites };
         };
+        let replaces = self.index().is_some_and(|(held, _)| held == write.name());
+        let clash = files
+            .keys()
+            .any(|held| held.folded() == write.name().folded());
         Self {
-            files,
-            index,
-            overwrites,
+            files: files
+                .into_iter()
+                .chain([(write.name().clone(), write.merged().bytes().to_vec())])
+                .collect(),
+            overwrites: overwrites + usize::from(clash && !replaces),
         }
     }
 }
@@ -185,9 +212,11 @@ fn a_name_clash_keeps_both_under_a_suffixed_name_with_one_index_line() {
     assert!(
         matches!(action_of(&plan, ACCOUNT_A, "a.md"), Some(Action::KeepBoth(new)) if new.name().as_str() == suffixed)
     );
-    let IndexChange::Merge(merged) = plan.index() else {
+    let IndexChange::Merge(write) = plan.index() else {
         panic!("the index is merged: {:?}", plan.index());
     };
+    let merged = write.merged();
+    assert_eq!(write.name().as_str(), "MEMORY.md");
     assert_eq!(
         String::from_utf8_lossy(merged.bytes()),
         format!("- [a](a.md)\n- [a.md (migrated copy)](<{suffixed}>)\n")
@@ -315,14 +344,107 @@ fn a_case_variant_of_memory_md_is_the_index_and_never_a_plain_note() {
         &StoreSnapshot::default(),
     );
     assert_eq!(planned.new_files().count(), 0);
-    let IndexChange::Create(merged) = planned.index() else {
+    let IndexChange::Create(write) = planned.index() else {
         panic!("the index is created: {:?}", planned.index());
     };
-    assert_eq!(merged.bytes(), b"- [b](b.md)\n- [a](a.md)\n");
-    let snapshot = StoreSnapshot::new([(name("memory.md"), StoreFile::of(b"- [z](z.md)\n"))], None);
-    let planned = plan(&[read(ACCOUNT_A, vec![note("a.md", "x\n")])], &snapshot);
+    assert_eq!(write.name().as_str(), "MEMORY.md");
+    assert_eq!(write.merged().bytes(), b"- [b](b.md)\n- [a](a.md)\n");
+}
+
+/// Spec §7.14 "The plan": the store's existing index keeps its name. With `memory.md` = `z` and
+/// a source `MEMORY.md` = `a`, the plan merges into `memory.md`, so the `z` line is kept and no
+/// second file is created; a snapshot that lists such a file among the notes, or names an index
+/// that is none, does not build.
+#[test]
+fn the_existing_index_keeps_its_name_and_a_snapshot_cannot_hide_it() {
+    let held = || {
+        StoreSnapshot::new([], Some((name("memory.md"), b"- [z](z.md)\n".to_vec())))
+            .expect("a snapshot")
+    };
+    let planned = plan(
+        &[read(
+            ACCOUNT_A,
+            vec![note("MEMORY.md", "- [a](a.md)\n"), note("a.md", "x\n")],
+        )],
+        &held(),
+    );
+    let IndexChange::Merge(write) = planned.index() else {
+        panic!("the index is merged: {:?}", planned.index());
+    };
+    assert_eq!(write.name().as_str(), "memory.md");
+    assert_eq!(write.merged().bytes(), b"- [z](z.md)\n- [a](a.md)\n");
     assert_eq!(planned.new_files().count(), 1);
     assert!(is_copy(action_of(&planned, ACCOUNT_A, "a.md")));
+    let listed = StoreSnapshot::new([(name("memory.md"), StoreFile::of(b"z"))], None);
+    assert_eq!(listed, Err(SnapshotError::IndexListedAsNote));
+    let two = StoreSnapshot::new(
+        [(name("Memory.md"), StoreFile::of(b"z"))],
+        Some((name("MEMORY.md"), b"a".to_vec())),
+    );
+    assert_eq!(two, Err(SnapshotError::IndexListedAsNote));
+    let wrong = StoreSnapshot::new([], Some((name("a.md"), b"a".to_vec())));
+    assert_eq!(wrong, Err(SnapshotError::NotAnIndexName));
+}
+
+/// Spec §7.14 "The plan": a UTF-16 source index is converted to UTF-8 before it is merged, one
+/// that does not decode is skipped with its reason, and a store index that is UTF-16 is never
+/// merged into: the plan says so, the notes are still copied.
+#[test]
+fn a_utf16_index_is_converted_skipped_or_refused_and_never_merged_as_bytes() {
+    let le = |text: &str| utf16(text, [0xFF, 0xFE], u16::to_le_bytes);
+    let be = |text: &str| utf16(text, [0xFE, 0xFF], u16::to_be_bytes);
+    let store = Disk::new(BTreeMap::new(), Some(b"- [a](a.md)\n".to_vec()));
+    let planned = plan(
+        &[
+            read(
+                ACCOUNT_A,
+                vec![note_of_bytes("MEMORY.md", le("- [b](b.md)\n"))],
+            ),
+            read(
+                ACCOUNT_B,
+                vec![note_of_bytes("MEMORY.md", be("- [c](c.md)\n"))],
+            ),
+        ],
+        &store.snapshot(),
+    );
+    let IndexChange::Merge(write) = planned.index() else {
+        panic!("the index is merged: {:?}", planned.index());
+    };
+    assert_eq!(
+        write.merged().bytes(),
+        b"- [a](a.md)\n- [b](b.md)\n- [c](c.md)\n"
+    );
+    let broken = [0xFF, 0xFE, b'a', 0, 0x41];
+    let planned = plan(
+        &[read(
+            ACCOUNT_A,
+            vec![note_of_bytes("MEMORY.md", broken.to_vec())],
+        )],
+        &store.snapshot(),
+    );
+    assert_eq!(
+        action_of(&planned, ACCOUNT_A, "MEMORY.md"),
+        Some(&Action::Skip(SkipReason::UndecodableIndex))
+    );
+    assert_eq!(planned.index(), &IndexChange::Unchanged);
+    let utf16_store = Disk::new(BTreeMap::new(), Some(le("- [a](a.md)\n")));
+    let sources = [read(
+        ACCOUNT_A,
+        vec![note("MEMORY.md", "- [b](b.md)\n"), note("b.md", "x\n")],
+    )];
+    let planned = plan(&sources, &utf16_store.snapshot());
+    assert_eq!(
+        planned.index(),
+        &IndexChange::Refused(IndexRefusal::StoreIndexIsUtf16)
+    );
+    assert!(is_copy(action_of(&planned, ACCOUNT_A, "b.md")));
+    let after = utf16_store.applied(&planned);
+    assert_eq!(after.index_bytes(), utf16_store.index_bytes());
+    let quiet = plan(
+        &[read(ACCOUNT_A, vec![note("b.md", "x\n")])],
+        &after.snapshot(),
+    );
+    assert_eq!(quiet.index(), &IndexChange::Unchanged);
 }
 
 /// Spec §7.14 "Secrets": a note with a finding is skipped by rule, the rest of the plan stands,
@@ -423,9 +545,10 @@ fn without_a_store_index_the_first_source_index_is_taken_byte_for_byte() {
         ],
         &StoreSnapshot::default(),
     );
-    let IndexChange::Create(merged) = plan.index() else {
+    let IndexChange::Create(write) = plan.index() else {
         panic!("the index is created: {:?}", plan.index());
     };
+    let merged = write.merged();
     assert_eq!(
         String::from_utf8_lossy(merged.bytes()),
         "- [a](a.md)  \n\n- [b](b.md)\n- [c](c.md)\n"
@@ -557,7 +680,32 @@ fn any_entry() -> impl Strategy<Value = SourceEntry> {
         });
     proptest::prop_oneof![
         8 => (note_names(), contents()).prop_map(|(n, c)| note(n, &c)),
+        2 => (index_names(), index_files()).prop_map(|(n, bytes)| note_of_bytes(n, bytes)),
         1 => unread,
+    ]
+}
+
+/// The names an index can have: `MEMORY.md` and its case variants.
+fn index_names() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec!["MEMORY.md", "memory.md", "Memory.md"])
+}
+
+/// The bytes of an index: UTF-8 contents, and UTF-16 text in either byte order, well formed or
+/// not (an odd last byte, an unpaired surrogate).
+fn index_files() -> impl Strategy<Value = Vec<u8>> {
+    let le = |text: &str| utf16(text, [0xFF, 0xFE], u16::to_le_bytes);
+    let be = |text: &str| utf16(text, [0xFE, 0xFF], u16::to_be_bytes);
+    let utf16_files = vec![
+        le("- [a](a.md)\n- [q](q.md)\n"),
+        be("- [b](b.md)\n\n- [q](q.md)"),
+        le(""),
+        vec![0xFF, 0xFE, b'a', 0, 0x41],
+        vec![0xFF, 0xFE, 0x00, 0xD8],
+        vec![0xFE, 0xFF, 0xD8, 0x00],
+    ];
+    proptest::prop_oneof![
+        3 => contents().prop_map(String::into_bytes),
+        1 => prop::sample::select(utf16_files),
     ]
 }
 
@@ -619,12 +767,14 @@ fn disk_files() -> impl Strategy<Value = BTreeMap<NoteName, Vec<u8>>> {
     (plain, suffixed).prop_map(|(plain, suffixed)| plain.into_iter().chain(suffixed).collect())
 }
 
+/// A store: the notes, and an index that has one of the names an index can have (a store that
+/// already holds `memory.md` or `Memory.md` is a store whose index has that name).
 fn disks() -> impl Strategy<Value = Disk> {
     (
         disk_files(),
-        proptest::option::of(contents().prop_map(String::into_bytes)),
+        proptest::option::of((index_names().prop_map(name), index_files())),
     )
-        .prop_map(|(files, index)| Disk::new(files, index))
+        .prop_map(|(files, index)| Disk::with_index(files, index))
 }
 
 fn notes_of(sources: &[SourceRead]) -> Vec<(&TildePath, &SourceNote)> {
@@ -678,10 +828,21 @@ proptest! {
                     Some(Action::Skip(SkipReason::SecretFinding(_)))
                 ));
             } else if note.name().is_index() {
-                let index = after.index.clone().unwrap_or_default();
-                let lines = non_blank_lines(&index);
-                for line in non_blank_lines(note.bytes()) {
-                    prop_assert!(lines.contains(&line));
+                // A UTF-16 index is merged as the UTF-8 text it decodes to; one that does not
+                // decode is skipped; and a store index in UTF-16 takes no line at all.
+                match strict_utf16(note.bytes()) {
+                    Some(Err(_)) => prop_assert_eq!(
+                        action_of(&planned, from.as_str(), note.name().as_str()),
+                        Some(&Action::Skip(SkipReason::UndecodableIndex))
+                    ),
+                    decoded if !matches!(planned.index(), IndexChange::Refused(_)) => {
+                        let text = decoded.map_or_else(|| note.bytes().to_vec(), |text| text.unwrap_or_default().into_bytes());
+                        let lines = non_blank_lines(after.index_bytes().map_or(&[][..], Vec::as_slice));
+                        for line in non_blank_lines(&text) {
+                            prop_assert!(lines.contains(&line));
+                        }
+                    }
+                    Some(Ok(_)) | None => {}
                 }
             } else {
                 let held = after.files.values().any(|bytes| StoreFile::of(bytes).holds(&digest));
@@ -713,7 +874,7 @@ proptest! {
         let planned = plan(&sources, &before.snapshot());
         let after = before.applied(&planned);
         prop_assert_eq!(after.overwrites, 0);
-        for (file, bytes) in &before.files {
+        for (file, bytes) in before.notes() {
             prop_assert_eq!(after.files.get(file), Some(bytes));
         }
         let targets: Vec<&NoteName> = planned.new_files().map(super::NewFile::name).collect();
@@ -723,9 +884,13 @@ proptest! {
             prop_assert!(before.files.keys().all(|held| held.folded() != target.folded()), "{target}");
             prop_assert!(!target.is_index());
         }
-        if let Some(old) = &before.index {
-            prop_assert!(after.index.as_ref().is_some_and(|new| new.starts_with(old)));
+        // The index is the one file that is written to, under the name it already has, and its
+        // old bytes are a prefix of the new ones; there is never a second index file.
+        if let Some((held, old)) = before.index() {
+            prop_assert_eq!(after.index().map(|(name, _)| name), Some(held));
+            prop_assert!(after.index_bytes().is_some_and(|new| new.starts_with(old)));
         }
+        prop_assert!(after.files.keys().filter(|file| file.is_index()).count() <= 1);
     }
 
     /// Law 3, idempotence: planning against the applied store copies, keeps and merges nothing,
@@ -735,7 +900,7 @@ proptest! {
         let after = before.applied(&plan(&sources, &before.snapshot()));
         let again = plan(&sources, &after.snapshot());
         prop_assert_eq!(again.new_files().count(), 0);
-        prop_assert_eq!(again.index(), &IndexChange::Unchanged);
+        prop_assert!(matches!(again.index(), IndexChange::Unchanged | IndexChange::Refused(_)));
         prop_assert!(again.is_nothing_to_migrate());
         prop_assert_eq!(after.applied(&again), after);
     }

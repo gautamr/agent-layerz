@@ -56,6 +56,12 @@ pub enum NoteNameError {
 }
 
 impl NoteName {
+    /// `MEMORY.md`, the name a new index is written under.
+    #[must_use]
+    pub fn index() -> Self {
+        Self(INDEX_NAME.to_owned())
+    }
+
     /// The name as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
