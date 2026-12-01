@@ -109,7 +109,8 @@ You get them with `git pull`.
 - **Memory.** Claude's memory for this repository can live in
   `~/.local/share/agent-layerz/memory/<client>/<id>/`. Every Claude account on your machine uses
   the same folder, so switching accounts does not lose it. How Windows expands `~` there has not
-  been checked yet (TASK-151.8). Only repositories whose `layer.yaml` sets `memory.id` have this.
+  been checked yet (TASK-151.8). Only repositories whose `layer.yaml` sets `memory.id` have this. If you already have Claude memory for the repository, copy it into
+  that folder first: see "Project memory" in the README.
 - **Tool servers that need a sign-in.** Run `/mcp` inside a session and follow the prompts for
   the server. No token goes into a file in the repository.
 

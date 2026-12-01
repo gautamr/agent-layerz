@@ -404,6 +404,67 @@ and never creates or reads it. `alz ls` and `alz doctor` show it. `settings.yaml
 warning, because Claude then neither loads nor saves memory in a folder that repository settings
 choose. Needs agent-layerz 0.3.0.
 
+#### Already have Claude memory for this repository? Migrate it first
+
+Once a repository sets `memory.id`, Claude loads memory only from the project store. The notes you
+built up before sit in each account folder, in `projects/<key>/memory/`. They are not lost, but
+Claude no longer loads them. Copy them into the store before the first build or pull that sets
+`memory.id`, or before you next start Claude in the repository. The copy is by hand for now, so it
+is the same for teammates who never run `alz`. Nothing below deletes or edits the originals.
+
+1. **Find the key.** Take the root path of the repository's main worktree. Write every character
+   that is not an ASCII letter or digit as `-`, and keep the case. `/Users/me/src/my.repo` gives
+   `-Users-me-src-my-repo`. Two paths can share a key (`/x/my.repo` and `/x/my-repo`), and Claude
+   already shares their memory. Two cases need a look instead of a rule: a path with characters
+   outside ASCII, and a key over 200 characters, which Claude cuts and ends with a hash that `alz`
+   cannot work out. In both, open `projects/` and pick the folder that matches. If
+   `CLAUDE_CODE_PROJECT_DIR_NAME` is set, its value is the key. On Windows the key is UNVERIFIED
+   (target-facts §20): it has not been checked there, so look in `projects/` and do not trust the
+   rule.
+
+   ```sh
+   root=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+   printf '%s\n' "$root" | sed 's/[^A-Za-z0-9]/-/g'
+   ```
+
+2. **Look in every account folder.** Check `~/.claude`, each `~/.claude-*`, and the folder in
+   `CLAUDE_CONFIG_DIR` if it is set. Each can hold its own `projects/<key>/memory/` for the same
+   repository. Do step 4 for each one that exists.
+
+3. **Find the store.** It is the path `alz ls` shows under `memory`, or the one in the Project
+   memory line of `AGENTS.md`. Both name it from `~/`. `alz build` never creates it, so create it
+   yourself (this is a store for a client-less repository; yours may have another `<client>`):
+
+   ```sh
+   mkdir -p -m 700 ~/.local/share/agent-layerz/memory/_/billing-api
+   ```
+
+4. **Copy without overwriting.** On macOS and Linux, `cp -n` skips a file that is already there.
+   It may exit with status 1 when it skips one. Ignore that. Then check what it skipped:
+
+   ```sh
+   src=~/.claude/projects/-Users-me-src-my-repo/memory
+   store=~/.local/share/agent-layerz/memory/_/billing-api
+   cp -n "$src"/*.md "$store"/
+   for f in "$src"/*.md; do
+     cmp -s "$f" "$store/$(basename "$f")" || echo "differs: $f"
+   done
+   ```
+
+   - A `differs:` line for a note other than `MEMORY.md` is a name clash with different content.
+     Copy it under a new name, for example `cp "$src/style.md" "$store/style.from-claude.md"`, and
+     add a line for it to the store's `MEMORY.md`.
+   - `MEMORY.md` is the index Claude loads. Do not replace the store's. Add the lines it lacks:
+     `grep -vxFf "$store/MEMORY.md" "$src/MEMORY.md"` prints them. Append what you want to keep.
+   - Keep the originals. Repeat for each account folder, with its own `src`.
+
+   On Windows PowerShell, `Copy-Item` overwrites by default, so never run it alone. For each file,
+   run `Test-Path` on the target and call `Copy-Item` only when that is `False`. Handle clashes and
+   `MEMORY.md` as above. These Windows steps are UNVERIFIED: how Windows expands `~` in the store
+   path has not been checked either (TASK-151.8).
+
+Coming next: `alz memory migrate` will do these steps for you. It will show a dry run first.
+
 ### Commit identity
 
 A person who owns the stack can declare who every commit is made as, in the `layer.yaml` of the
