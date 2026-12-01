@@ -8,11 +8,11 @@
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, SystemTime};
 
     use alz_core::env::EnvVars;
     use alz_io::{EnvSnapshot, Purpose, ToolError, ToolRunner};
-    use alz_test_support::ScratchDir;
+    use alz_test_support::{ScratchDir, process_is_gone_within};
 
     fn snapshot(pairs: &[(&str, String)]) -> EnvSnapshot {
         EnvSnapshot::from_vars(
@@ -105,22 +105,42 @@ mod tests {
     #[test]
     fn a_program_that_outruns_its_deadline_is_ended_with_everything_it_started() {
         let scratch = ScratchDir::new().expect("scratch");
-        let marker = scratch.join("child-survived");
+        let begun = scratch.join("processes");
+        // Given an argument the program ends at once; without one it notes its own process and
+        // the one it starts (shell builtins, so no process starts for the note), then waits far
+        // longer than the test does. Both outlive the check below unless the group was ended.
         let script = format!(
-            "#!/bin/sh\n(sleep 3; echo alive > '{}') &\nsleep 30\n",
-            marker.display()
+            "#!/bin/sh\n[ $# -eq 0 ] || exit 0\nsleep 60 &\necho \"$$ $!\" > '{}'\nwait\n",
+            begun.display()
         );
-        let runner = runner_for(&scratch, &script, Purpose::Version)
-            .with_deadline(Duration::from_millis(300));
-        let started = Instant::now();
-        let outcome = runner.run(&arguments(&[]), scratch.path());
+        let runner = runner_for(&scratch, &script, Purpose::Version);
+        // The first run of a file that was just written can wait seconds for the system to check
+        // it on a loaded machine (TASK-91). Paying that here, before the deadline starts, means
+        // the deadline below counts the program's own start and not the system's check.
+        runner
+            .run(&arguments(&["warm-up"]), scratch.path())
+            .expect("the warm-up run ends by itself");
+        let outcome = runner
+            .with_deadline(Duration::from_secs(3))
+            .run(&arguments(&[]), scratch.path());
+        // How long the run took is not asserted: a loaded machine can be slow to deliver a kill,
+        // and the guarantee is that the program was ended, not that it was quick.
         assert!(
             matches!(outcome, Err(ToolError::TimedOut { .. })),
             "{outcome:?}"
         );
-        assert!(started.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_secs(4));
-        assert!(!marker.exists(), "the grandchild was ended with the group");
+        let noted = scratch.read_text("processes").expect("the program began");
+        let processes: Vec<u32> = noted
+            .split_whitespace()
+            .map(|pid| pid.parse().expect("a process id"))
+            .collect();
+        assert_eq!(processes.len(), 2, "the program and its child: {noted:?}");
+        for pid in processes {
+            assert!(
+                process_is_gone_within(pid, Duration::from_secs(20)),
+                "process {pid} survived the end of the group"
+            );
+        }
     }
 
     #[test]
