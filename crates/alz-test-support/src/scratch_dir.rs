@@ -30,13 +30,17 @@ impl ScratchDir {
     /// The error of creating the directory, or `AlreadyExists` once 1000 names in a
     /// row were taken.
     pub fn new() -> io::Result<Self> {
-        let base = std::env::temp_dir();
+        Self::in_folder(&std::env::temp_dir(), || {
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        })
+    }
+
+    /// Makes the directory in `base`, taking each number from `numbers` in turn until a name is
+    /// free. Separate from [`ScratchDir::new`] so that a test can give it a folder and a counter
+    /// of its own, and so share nothing with the tests that run beside it.
+    fn in_folder(base: &Path, mut numbers: impl FnMut() -> u64) -> io::Result<Self> {
         std::iter::repeat_with(|| {
-            base.join(format!(
-                "alz-test-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ))
+            base.join(format!("alz-test-{}-{}", std::process::id(), numbers()))
         })
         .take(NAME_ATTEMPTS)
         .find_map(|path| match fs::create_dir(&path) {
@@ -274,23 +278,27 @@ impl Drop for ScratchDir {
 mod tests {
     use super::*;
 
-    /// The names the next calls of this process would try.
-    fn next_names(count: u64) -> Vec<PathBuf> {
-        let next = NEXT.load(Ordering::Relaxed);
-        (next..next + count)
-            .map(|n| std::env::temp_dir().join(format!("alz-test-{}-{n}", std::process::id())))
-            .collect()
-    }
-
+    /// The test plants names in a folder of its own and draws numbers from a counter of its own.
+    /// It never reads the process-wide counter, which the other tests of this crate advance while
+    /// they make their directories, so no test can take a name this one has planted.
     #[test]
     fn a_taken_name_is_skipped_and_the_folder_of_that_name_is_left_untouched() {
-        let planted = next_names(3);
+        let base = ScratchDir::new().expect("a folder of its own for the names");
+        let name = |n: u64| base.join(format!("alz-test-{}-{n}", std::process::id()));
+        let planted = (0..3).map(name).collect::<Vec<_>>();
         for path in &planted {
             fs::create_dir(path).expect("planted");
             fs::write(path.join("keep"), "planted").expect("written");
         }
-        let scratch = ScratchDir::new().expect("a scratch directory past the taken names");
-        assert!(!planted.contains(&scratch.path().to_path_buf()));
+        let counter = AtomicU64::new(0);
+        let scratch =
+            ScratchDir::in_folder(base.path(), || counter.fetch_add(1, Ordering::Relaxed))
+                .expect("a scratch directory past the taken names");
+        assert_eq!(
+            scratch.path(),
+            name(3),
+            "the first free name, after the three taken"
+        );
         assert_eq!(
             scratch.list(""),
             Vec::<String>::new(),
@@ -298,7 +306,20 @@ mod tests {
         );
         for path in &planted {
             assert_eq!(fs::read(path.join("keep")).expect("kept"), b"planted");
-            fs::remove_dir_all(path).expect("cleaned up");
         }
+    }
+
+    #[test]
+    fn gives_up_when_every_name_it_tries_is_taken() {
+        let base = ScratchDir::new().expect("a folder of its own for the names");
+        let name = |n: u64| base.join(format!("alz-test-{}-{n}", std::process::id()));
+        (0_u64..)
+            .take(NAME_ATTEMPTS)
+            .map(name)
+            .for_each(|path| fs::create_dir(path).expect("planted"));
+        let counter = AtomicU64::new(0);
+        let error = ScratchDir::in_folder(base.path(), || counter.fetch_add(1, Ordering::Relaxed))
+            .expect_err("no name is free");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     }
 }
