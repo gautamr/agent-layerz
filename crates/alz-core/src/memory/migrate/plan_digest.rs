@@ -20,15 +20,10 @@ pub struct PlanDigestError;
 impl PlanDigest {
     /// The digest of the plan's canonical text.
     pub(super) fn of(canonical: &[u8]) -> Self {
-        let hash = Sha256::digest(canonical);
-        Self(
-            hash.iter()
-                .copied()
-                .take(6)
-                .collect::<Vec<u8>>()
-                .try_into()
-                .unwrap_or_default(),
-        )
+        let hash: [u8; 32] = Sha256::digest(canonical).into();
+        // `hash` is an array of 32, so the pattern always matches: no `Option` to default.
+        let [b0, b1, b2, b3, b4, b5, ..] = hash;
+        Self([b0, b1, b2, b3, b4, b5])
     }
 }
 

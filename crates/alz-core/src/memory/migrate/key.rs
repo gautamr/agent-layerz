@@ -24,22 +24,30 @@ pub enum KeyProblem {
         /// The length the key would have, in characters.
         length: usize,
     },
+    /// The root has a `.` or `..` component, so it is not the path that Claude keys.
+    #[error("the root path has a '.' or '..' component")]
+    NotNormal,
     /// `CLAUDE_CODE_PROJECT_DIR_NAME` is not one path component.
     #[error("the project folder name is not one path component")]
     NotOneComponent,
 }
 
 impl ProjectKey {
-    /// The key of the main worktree's root path: every character other than an ASCII letter or
-    /// digit becomes `-`, one per UTF-16 unit, and case is kept. So the key is not one-to-one:
-    /// `/x/my.repo` and `/x/my-repo` share one.
+    /// The key of the main worktree's root path, taken as its components joined with `/` (empty
+    /// components and a trailing `/` are dropped, so `/x/repo/` and `/x//repo` are `/x/repo`):
+    /// every character other than an ASCII letter or digit becomes `-`, one per UTF-16 unit, and
+    /// case is kept. So the key is not one-to-one: `/x/my.repo` and `/x/my-repo` share one.
     ///
     /// # Errors
     ///
-    /// [`KeyProblem::TooLong`] when the key would be over [`MAX_KEY_LENGTH`] characters.
+    /// [`KeyProblem::NotNormal`] when a component is `.` or `..`; [`KeyProblem::TooLong`] when the
+    /// key would be over [`MAX_KEY_LENGTH`] characters.
     pub fn of_root(root: &AbsolutePath) -> Result<Self, KeyProblem> {
-        let key: String = root
-            .as_str()
+        if root.components().any(|part| part == "." || part == "..") {
+            return Err(KeyProblem::NotNormal);
+        }
+        let normal = format!("/{}", root.components().collect::<Vec<_>>().join("/"));
+        let key: String = normal
             .encode_utf16()
             .map(|unit| {
                 u8::try_from(unit)
@@ -116,6 +124,23 @@ mod tests {
     }
 
     /// Spec §7.14: the key is not one-to-one, so two repositories can share one.
+    #[test]
+    fn a_root_is_taken_by_its_components_so_a_trailing_slash_and_empty_parts_do_not_count() {
+        for same in ["/x/repo/", "/x//repo", "//x/repo//", "/x/repo"] {
+            assert_eq!(key(same), Ok("-x-repo".to_owned()), "{same}");
+        }
+        assert_eq!(key("//"), Ok("-".to_owned()));
+    }
+
+    /// A `.` or `..` component is not the path Claude keys, so the key is refused.
+    #[test]
+    fn a_dot_or_dot_dot_component_is_refused() {
+        for bad in ["/x/./repo", "/x/../repo", "/.", "/..", "/x/repo/."] {
+            assert_eq!(key(bad), Err(KeyProblem::NotNormal), "{bad}");
+        }
+        assert_eq!(key("/x/.hidden/..repo"), Ok("-x--hidden---repo".to_owned()));
+    }
+
     #[test]
     fn different_roots_can_share_a_key() {
         assert_eq!(key("/x/my.repo"), key("/x/my-repo"));

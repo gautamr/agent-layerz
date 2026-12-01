@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use super::note_name::FoldedName;
 use crate::memory::migrate::{
     FolderRead, MergedIndex, NoteDigest, NoteName, PlanDigest, SourceEntry, SourceNote, SourceRead,
     StoreFile, StoreSnapshot, TildePath, Unread, keep_both_line, merge_index, with_provenance,
@@ -32,6 +33,34 @@ impl NewFile {
     }
 }
 
+/// The kinds of token that the secret scan found in a note: at least one, never the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Findings {
+    first: SecretKind,
+    rest: Vec<SecretKind>,
+}
+
+impl Findings {
+    /// The findings `first` and `rest`.
+    #[must_use]
+    pub const fn new(first: SecretKind, rest: Vec<SecretKind>) -> Self {
+        Self { first, rest }
+    }
+
+    /// The findings in `kinds`, or `None` when the scan found nothing.
+    #[must_use]
+    pub fn of(kinds: &[SecretKind]) -> Option<Self> {
+        kinds
+            .split_first()
+            .map(|(first, rest)| Self::new(*first, rest.to_vec()))
+    }
+
+    /// The kinds, in the order of the scan.
+    pub fn kinds(&self) -> impl Iterator<Item = SecretKind> + '_ {
+        std::iter::once(self.first).chain(self.rest.iter().copied())
+    }
+}
+
 /// Why a source entry is skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
@@ -40,7 +69,7 @@ pub enum SkipReason {
     /// The memory folder's real path is outside the account folders.
     OutsideAccounts,
     /// The secret scan (§9.2) found these kinds in the note. Never the text.
-    SecretFinding(Vec<SecretKind>),
+    SecretFinding(Findings),
     /// The name is taken by other content, and so is `<stem>.alz-<h>.md`: nothing is overwritten.
     NameTaken,
 }
@@ -68,7 +97,7 @@ impl fmt::Display for SkipReason {
                 formatter.write_str("the folder's real path is outside the account folders")
             }
             Self::SecretFinding(kinds) => {
-                let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
+                let names: Vec<&str> = kinds.kinds().map(SecretKind::name).collect();
                 write!(formatter, "secret finding: {}", names.join(", "))
             }
             Self::NameTaken => {
@@ -264,8 +293,10 @@ fn index_record(tag: &str, merged: &MergedIndex, record: &impl Fn(&[&str]) -> St
 
 /// The plan state while the source entries are folded in order.
 struct Planning {
-    /// The files the store holds now or will hold when the plan so far is applied.
-    held: BTreeMap<NoteName, StoreFile>,
+    /// The files the store holds now or will hold when the plan so far is applied, by folded
+    /// name: names that differ only in case or normalisation form share an entry, and a file
+    /// system that ignores case holds one of them.
+    held: BTreeMap<FoldedName, Vec<StoreFile>>,
     entries: Vec<PlannedEntry>,
     /// The bytes of each source `MEMORY.md` that passed the scan, in folder order.
     indexes: Vec<Vec<u8>>,
@@ -276,7 +307,15 @@ struct Planning {
 impl Planning {
     fn start(store: &StoreSnapshot) -> Self {
         Self {
-            held: store.files().clone(),
+            held: store
+                .files()
+                .iter()
+                .fold(BTreeMap::new(), |mut held, (name, file)| {
+                    held.entry(name.folded())
+                        .or_insert_with(Vec::new)
+                        .push(*file);
+                    held
+                }),
             entries: Vec::new(),
             indexes: Vec::new(),
             keep_both_lines: Vec::new(),
@@ -320,17 +359,16 @@ impl Planning {
                 Action::Skip(SkipReason::Unread(*why)),
             ),
             SourceEntry::Note(note) => {
-                let kinds = secret::scan(&String::from_utf8_lossy(note.bytes()));
-                if !kinds.is_empty() {
-                    self.record(
+                // The scan reads the bytes as §9.2 reads a file: UTF-16 after its byte order mark,
+                // no NUL, invalid UTF-8 replaced.
+                match Findings::of(&secret::scan_bytes(note.bytes())) {
+                    Some(findings) => self.record(
                         folder,
                         Subject::Note(note.name().clone()),
-                        Action::Skip(SkipReason::SecretFinding(kinds)),
-                    )
-                } else if note.name().is_index() {
-                    self.index(note)
-                } else {
-                    self.note(folder, note)
+                        Action::Skip(SkipReason::SecretFinding(findings)),
+                    ),
+                    None if note.name().is_index() => self.index(note),
+                    None => self.note(folder, note),
                 }
             }
         }
@@ -341,19 +379,23 @@ impl Planning {
         self
     }
 
-    /// Places one note: under its name when the store has none, as the same when the content is
-    /// there, else under `<stem>.alz-<h>.md`.
+    /// Places one note: under its name when the store has none (a case variant counts as the
+    /// name), as the same when the content is there, else under `<stem>.alz-<h>.md`.
     fn note(self, folder: &TildePath, note: &SourceNote) -> Self {
         let digest = NoteDigest::of(note.bytes());
         let name = note.name();
         let kept_as = name.suffixed(&digest);
-        match (self.held.get(name), self.held.get(&kept_as)) {
+        let holds = |files: &Vec<StoreFile>| files.iter().any(|file| file.holds(&digest));
+        match (
+            self.held.get(&name.folded()),
+            self.held.get(&kept_as.folded()),
+        ) {
             (None, _) => self.create(folder, note, name, false),
-            (Some(held), _) if held.holds(&digest) => {
+            (Some(held), _) if holds(held) => {
                 self.record(folder, Subject::Note(name.clone()), Action::Same)
             }
             (Some(_), None) => self.create(folder, note, &kept_as, true),
-            (Some(_), Some(held)) if held.holds(&digest) => {
+            (Some(_), Some(held)) if holds(held) => {
                 self.record(folder, Subject::Note(name.clone()), Action::Same)
             }
             (Some(_), Some(_)) => self.record(
@@ -373,7 +415,10 @@ impl Planning {
         kept: bool,
     ) -> Self {
         let bytes = with_provenance(note.bytes(), &folder.join(note.name()));
-        self.held.insert(target.clone(), StoreFile::of(&bytes));
+        self.held
+            .entry(target.folded())
+            .or_default()
+            .push(StoreFile::of(&bytes));
         let new = NewFile {
             name: target.clone(),
             bytes,

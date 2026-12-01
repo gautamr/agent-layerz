@@ -8,6 +8,9 @@ const MIGRATED_FROM: &str = "alz_migrated_from";
 const SOURCE_SHA256: &str = "alz_source_sha256";
 const FENCE: &[u8] = b"---";
 
+/// The UTF-8 byte order mark, which belongs to the first line of a note.
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
 /// A frontmatter found at the top of a note: an opening `---` line closed by a later `---` line.
 struct Frontmatter<'a> {
     /// The byte offset just after the opening line, where new keys go.
@@ -24,9 +27,24 @@ fn content(line: &[u8]) -> &[u8] {
     without_feed.strip_suffix(b"\r").unwrap_or(without_feed)
 }
 
-/// The frontmatter of `bytes`, when it starts with a `---` line closed by a later `---` line.
-fn frontmatter(bytes: &[u8]) -> Option<Frontmatter<'_>> {
-    let mut lines = bytes.split_inclusive(|byte| *byte == b'\n');
+/// The UTF-8 byte order mark of `bytes`, when it has one, and the rest.
+fn split_bom(bytes: &[u8]) -> (&[u8], &[u8]) {
+    if bytes.starts_with(UTF8_BOM) {
+        bytes.split_at(UTF8_BOM.len())
+    } else {
+        bytes.split_at(0)
+    }
+}
+
+/// Whether `bytes` starts with a UTF-16 byte order mark: such a note is not UTF-8 text.
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])
+}
+
+/// The frontmatter of `text` (a note without its byte order mark), when it starts with a `---`
+/// line closed by a later `---` line.
+fn frontmatter(text: &[u8]) -> Option<Frontmatter<'_>> {
+    let mut lines = text.split_inclusive(|byte| *byte == b'\n');
     let opening = lines.next().filter(|line| content(line) == FENCE)?;
     let rest: Vec<&[u8]> = lines.collect();
     let closing = rest.iter().position(|line| content(line) == FENCE)?;
@@ -55,18 +73,22 @@ impl Frontmatter<'_> {
     }
 }
 
-/// `rest`, the note after its opening line, without the lines of `key` in the frontmatter: the
-/// `key:` line and the indented lines that continue its value. Nothing after the closing fence
-/// is touched.
-fn without_key(rest: &[u8], key: &str) -> Vec<u8> {
-    let prefix = [key.as_bytes(), b":"].concat();
+/// `rest`, the note after its opening line, without the lines of `keys` in the frontmatter: each
+/// `key:` line and the indented lines that continue its value. Nothing after the closing fence is
+/// touched.
+fn without_keys(rest: &[u8], keys: &[&str]) -> Vec<u8> {
+    let prefixes: Vec<Vec<u8>> = keys
+        .iter()
+        .map(|key| [key.as_bytes(), b":"].concat())
+        .collect();
     rest.split_inclusive(|byte| *byte == b'\n')
         .scan((false, false), |(closed, dropping), line| {
             let text = content(line);
             let indented = text
                 .first()
                 .is_some_and(|byte| *byte == b' ' || *byte == b'\t');
-            let drop = !*closed && (text.starts_with(&prefix) || (*dropping && indented));
+            let key_line = prefixes.iter().any(|prefix| text.starts_with(prefix));
+            let drop = !*closed && (key_line || (*dropping && indented));
             *dropping = drop;
             *closed = *closed || text == FENCE;
             Some((!drop).then_some(line))
@@ -78,16 +100,18 @@ fn without_key(rest: &[u8], key: &str) -> Vec<u8> {
 }
 
 /// The digest that `bytes` records in its frontmatter as `alz_source_sha256`, when the note has
-/// the key with 64 lowercase hex digits (optionally quoted).
+/// the key with 64 lowercase hex digits (optionally quoted). A leading UTF-8 byte order mark is
+/// part of the first line and is ignored.
 #[must_use]
 pub fn recorded_hash(bytes: &[u8]) -> Option<NoteDigest> {
-    let fm = frontmatter(bytes)?;
+    let (_, text) = split_bom(bytes);
+    let fm = frontmatter(text)?;
     let value = fm.value_of(SOURCE_SHA256)?;
-    let text = std::str::from_utf8(value).ok()?.trim();
+    let value = std::str::from_utf8(value).ok()?.trim();
     let unquoted = ['\'', '"']
         .into_iter()
-        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
-        .unwrap_or(text);
+        .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(value);
     NoteDigest::try_from(unquoted).ok()
 }
 
@@ -95,11 +119,17 @@ pub fn recorded_hash(bytes: &[u8]) -> Option<NoteDigest> {
 /// `alz_migrated_from` (the path in single quotes, a `'` doubled) and `alz_source_sha256` (the
 /// SHA-256 of `bytes`) go after the opening line of its frontmatter, or before the note as a
 /// frontmatter of their own when it has none. The rest is kept byte for byte, and the inserted
-/// lines use the line ending of the opening line (`\n` for a new frontmatter). A line
-/// `alz_migrated_from` that the frontmatter already has is dropped first, so the key is never
-/// doubled. A note whose frontmatter already holds `alz_source_sha256` is returned unchanged.
+/// lines use the line ending of the opening line (`\n` for a new frontmatter). A leading UTF-8
+/// byte order mark belongs to the opening line: the keys go after it, and a new frontmatter goes
+/// after it too, so the mark stays first. A line of either key that the frontmatter already has
+/// is dropped first, with the indented lines that continue it, so no key is doubled. A note that
+/// already records a valid `alz_source_sha256` ([`recorded_hash`]), and a note that starts with
+/// a UTF-16 byte order mark (it cannot take UTF-8 lines), is returned unchanged.
 #[must_use]
 pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
+    if is_utf16(bytes) || recorded_hash(bytes).is_some() {
+        return bytes.to_vec();
+    }
     let digest = NoteDigest::of(bytes);
     let lines = |ending: &str| {
         format!(
@@ -108,20 +138,21 @@ pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
         )
         .into_bytes()
     };
-    match frontmatter(bytes) {
-        Some(fm) if fm.value_of(SOURCE_SHA256).is_some() => bytes.to_vec(),
+    let (bom, text) = split_bom(bytes);
+    match frontmatter(text) {
         Some(fm) => {
-            let (opening, rest) = bytes
+            let (opening, rest) = text
                 .split_at_checked(fm.after_opening)
-                .unwrap_or((bytes, &[]));
+                .unwrap_or((text, &[]));
             [
+                bom,
                 opening,
                 &lines(fm.line_ending),
-                &without_key(rest, MIGRATED_FROM),
+                &without_keys(rest, &[MIGRATED_FROM, SOURCE_SHA256]),
             ]
             .concat()
         }
-        None => [b"---\n".as_slice(), &lines("\n"), b"---\n", bytes].concat(),
+        None => [bom, b"---\n".as_slice(), &lines("\n"), b"---\n", text].concat(),
     }
 }
 
@@ -175,11 +206,53 @@ mod tests {
         assert_eq!(text(&with_provenance(note, &from())), expected);
     }
 
-    /// Spec §7.14 "Provenance": a note that already holds `alz_source_sha256` is copied unchanged.
+    /// Spec §7.14 "Provenance": a leading UTF-8 byte order mark belongs to the opening line: the
+    /// keys go after it, and a note without frontmatter keeps the mark first.
     #[test]
-    fn a_note_that_already_records_a_source_hash_is_copied_unchanged() {
+    fn a_utf8_byte_order_mark_stays_first_and_the_frontmatter_is_found_after_it() {
+        let with_fm = "\u{feff}---\nname: x\n---\nbody\n";
+        let expected = format!(
+            "\u{feff}---\n{}name: x\n---\nbody\n",
+            header(with_fm.as_bytes(), "\n")
+        );
+        assert_eq!(
+            text(&with_provenance(with_fm.as_bytes(), &from())),
+            expected
+        );
+        let without = "\u{feff}body\n";
+        let expected = format!(
+            "\u{feff}---\n{}---\nbody\n",
+            header(without.as_bytes(), "\n")
+        );
+        assert_eq!(
+            text(&with_provenance(without.as_bytes(), &from())),
+            expected
+        );
         let recorded = NoteDigest::of(b"origin");
-        for value in [recorded.to_hex(), "not a hash".to_owned(), String::new()] {
+        let keyed = format!("\u{feff}---\nalz_source_sha256: {recorded}\n---\n");
+        assert_eq!(recorded_hash(keyed.as_bytes()), Some(recorded));
+        assert_eq!(with_provenance(keyed.as_bytes(), &from()), keyed.as_bytes());
+    }
+
+    /// A note that starts with a UTF-16 byte order mark cannot take UTF-8 lines: it is copied
+    /// unchanged.
+    #[test]
+    fn a_utf16_note_is_copied_unchanged() {
+        for note in [&[0xFF, 0xFE, b'a', 0][..], &[0xFE, 0xFF, 0, b'a']] {
+            assert_eq!(with_provenance(note, &from()), note);
+        }
+    }
+
+    /// Spec §7.14 "Provenance": a note that already records a valid `alz_source_sha256` is copied
+    /// unchanged.
+    #[test]
+    fn a_note_that_already_records_a_valid_source_hash_is_copied_unchanged() {
+        let recorded = NoteDigest::of(b"origin");
+        for value in [
+            recorded.to_hex(),
+            format!("'{recorded}'"),
+            format!("\"{recorded}\""),
+        ] {
             let note = format!("---\nalz_source_sha256: {value}\n---\nbody\n");
             assert_eq!(
                 with_provenance(note.as_bytes(), &from()),
@@ -191,6 +264,19 @@ mod tests {
         assert_eq!(recorded_hash(note.as_bytes()), Some(recorded));
         assert_eq!(recorded_hash(b"---\nalz_source_sha256: nope\n---\n"), None);
         assert_eq!(recorded_hash(b"alz_source_sha256: nothing\n"), None);
+    }
+
+    /// Spec §7.14 "Provenance": an `alz_source_sha256` line that does not hold a hash is replaced
+    /// like `alz_migrated_from`, so no key is doubled.
+    #[test]
+    fn an_invalid_source_hash_line_is_replaced_not_doubled() {
+        for value in ["not a hash", "", "ABCDEF", ">-"] {
+            let note = format!("---\nalz_source_sha256: {value}\n  more\nname: x\n---\nbody\n");
+            let expected = format!("---\n{}name: x\n---\nbody\n", header(note.as_bytes(), "\n"));
+            let out = text(&with_provenance(note.as_bytes(), &from()));
+            assert_eq!(out, expected, "{value}");
+            assert_eq!(out.matches("alz_source_sha256").count(), 1);
+        }
     }
 
     /// Spec §7.14 "Provenance": an `alz_migrated_from` line the note already has is replaced, never

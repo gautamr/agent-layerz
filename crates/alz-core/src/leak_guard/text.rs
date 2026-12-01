@@ -6,7 +6,7 @@
 
 /// The text of `bytes`: decoded as UTF-16 after a byte order mark, as UTF-8 otherwise, with the
 /// mark and every NUL left out and every undecodable unit replaced by U+FFFD.
-pub(super) fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let decoded = match bytes {
         [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),

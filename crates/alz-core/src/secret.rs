@@ -142,5 +142,14 @@ pub fn scan(text: &str) -> Vec<SecretKind> {
         .collect()
 }
 
+/// The kinds of token that the file `bytes` holds, read as the leak guard reads a file (spec
+/// §9.2): a UTF-16 byte order mark makes it UTF-16, anything else is UTF-8 with invalid bytes
+/// replaced, and the mark and every NUL are left out. So a token in a UTF-16 file, or with NULs
+/// between its characters, is found.
+#[must_use]
+pub fn scan_bytes(bytes: &[u8]) -> Vec<SecretKind> {
+    scan(&crate::leak_guard::text::decode(bytes))
+}
+
 #[cfg(test)]
 mod tests;
