@@ -369,4 +369,72 @@ mod tests {
         }
         assert_eq!(counted, [("~/.claude".to_owned(), 1)]);
     }
+
+    /// Spec §7.14 "Sources", §9.1 (S3): a folder named like an account that links to the blocked
+    /// folder is no account, so a note under its `projects/<key>/memory` is not listed.
+    #[test]
+    fn a_link_to_the_blocked_folder_is_no_account_so_its_notes_are_not_listed() {
+        let scratch = scratch_with_repository();
+        let key = key_of(&scratch);
+        scratch
+            .make_dirs(format!("home/.claude-alz-blocked/projects/{key}/memory"))
+            .expect("made");
+        scratch
+            .write(
+                format!("home/.claude-alz-blocked/projects/{key}/memory/a.md"),
+                "x",
+            )
+            .expect("written");
+        scratch
+            .make_link("home/.claude-x", ".claude-alz-blocked")
+            .expect("linked");
+        assert_eq!(found(&env(&scratch, &[]), &scratch), []);
+    }
+
+    /// Spec §7.14 "Sources" (N7): a memory folder whose real path lies within a blocked folder is
+    /// not listed, even through a real account folder's link.
+    #[test]
+    fn a_memory_folder_that_links_into_a_blocked_folder_is_not_listed() {
+        let scratch = scratch_with_repository();
+        let key = key_of(&scratch);
+        scratch
+            .make_dirs("home/.claude-alz-blocked/inner")
+            .expect("made");
+        scratch
+            .write("home/.claude-alz-blocked/inner/a.md", "x")
+            .expect("written");
+        scratch
+            .make_dirs(format!("home/.claude/projects/{key}"))
+            .expect("made");
+        scratch
+            .make_link(
+                format!("home/.claude/projects/{key}/memory"),
+                scratch
+                    .real_path()
+                    .expect("a real path")
+                    .join("home/.claude-alz-blocked/inner"),
+            )
+            .expect("linked");
+        assert_eq!(found(&env(&scratch, &[]), &scratch), []);
+    }
+
+    /// Spec §7.14 "Sources" (TASK-153.9.3, N2): a memory folder whose real path is not inside an
+    /// account folder is not listed, even though the path to it starts in one.
+    #[test]
+    fn a_memory_folder_that_links_out_of_the_account_folders_is_not_listed() {
+        let scratch = scratch_with_repository();
+        let key = key_of(&scratch);
+        scratch.make_dirs("elsewhere").expect("made");
+        scratch.write("elsewhere/a.md", "x").expect("written");
+        scratch
+            .make_dirs(format!("home/.claude/projects/{key}"))
+            .expect("made");
+        scratch
+            .make_link(
+                format!("home/.claude/projects/{key}/memory"),
+                scratch.real_path().expect("a real path").join("elsewhere"),
+            )
+            .expect("linked");
+        assert_eq!(found(&env(&scratch, &[]), &scratch), []);
+    }
 }

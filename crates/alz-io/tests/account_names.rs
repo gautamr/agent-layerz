@@ -76,6 +76,47 @@ mod tests {
         assert_eq!(found, ["<s>/home/.claude", "<s>/home/.claude-work"]);
     }
 
+    /// Spec §9.1 (TASK-153.9.3, N2): blocked folders are compared by real path, so a folder named
+    /// like an account that links to a blocked folder, or to one inside it, is no account.
+    #[test]
+    fn a_folder_that_links_to_a_blocked_folder_is_not_an_account() {
+        let scratch = ScratchDir::new().expect("scratch");
+        for folder in ["home/.claude", "home/.claude-alz-blocked/inner"] {
+            scratch.make_dirs(folder).expect("made");
+        }
+        scratch
+            .make_link("home/.claude-x", ".claude-alz-blocked")
+            .expect("linked");
+        scratch
+            .make_link("home/.claude-y", ".claude-alz-blocked/inner")
+            .expect("linked");
+        let env = snapshot(&scratch.join("home"), None);
+        let prefix = scratch.path().to_string_lossy().into_owned();
+        let found: Vec<String> = claude_account_folders(&env)
+            .iter()
+            .map(|folder| folder.path.as_str().replace(&prefix, "<s>"))
+            .collect();
+        assert_eq!(found, ["<s>/home/.claude"]);
+    }
+
+    /// Spec §7.14 "Sources" (N7): `$HOME` and every folder above it hold the account folders, so a
+    /// folder whose real path is one of them is no account folder, however it is named.
+    #[test]
+    fn a_folder_whose_real_path_is_home_or_above_it_is_not_an_account() {
+        let scratch = ScratchDir::new().expect("scratch");
+        scratch.make_dirs("home/.claude").expect("made");
+        scratch.make_link("home/.claude-up", "..").expect("linked");
+        scratch.make_link("home/.claude-home", ".").expect("linked");
+        let home = scratch.join("home");
+        let env = snapshot(&home, Some(&home));
+        let prefix = scratch.path().to_string_lossy().into_owned();
+        let found: Vec<String> = claude_account_folders(&env)
+            .iter()
+            .map(|folder| folder.path.as_str().replace(&prefix, "<s>"))
+            .collect();
+        assert_eq!(found, ["<s>/home/.claude"]);
+    }
+
     #[test]
     fn each_blocked_folder_that_exists_is_found_by_name_claude_first() {
         let scratch = ScratchDir::new().expect("scratch");

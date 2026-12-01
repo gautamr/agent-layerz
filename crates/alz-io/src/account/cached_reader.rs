@@ -9,11 +9,11 @@
 
 use alz_core::account::{
     AccountFolders, CachedDeclaration, CachedLayer, Miss, MissReason, ReadPlan, decide,
-    has_parent_segment, lies_within, lock_entry, lock_miss, read_plan,
+    has_parent_segment, lies_within, lock_entry, lock_miss, memory_clients, read_plan,
 };
 use alz_core::cache::{DirKey, EntryName};
 use alz_core::git::CloneTransport;
-use alz_core::layer::{LayerContents, LayerMeta, Purpose, scan_verdict};
+use alz_core::layer::{LayerContents, LayerMeta, LayerName, Purpose, scan_verdict};
 use alz_core::lint::parse_document;
 use alz_core::lock::{Integrity, Lock, verify};
 use alz_core::merge::Placement;
@@ -79,6 +79,17 @@ impl<'a> CachedDeclarationReader<'a> {
     pub fn read(&self, manifest: &Manifest) -> CachedDeclaration {
         self.layers(manifest)
             .map_or_else(CachedDeclaration::Miss, |layers| decide(&layers))
+    }
+
+    /// The client layers that name the client segment of the project memory store (spec §7.14
+    /// "The store"), read from the cache as the declaration is: in stack order.
+    ///
+    /// # Errors
+    ///
+    /// The first miss, as for [`read`](Self::read).
+    pub fn memory_clients(&self, manifest: &Manifest) -> Result<Vec<LayerName>, Miss> {
+        self.layers(manifest)
+            .and_then(|layers| memory_clients(&layers).map_err(Miss::of))
     }
 
     fn locator(&self) -> Locator<'a> {

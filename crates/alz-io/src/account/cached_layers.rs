@@ -6,6 +6,7 @@
 use alz_core::account::Stack;
 use alz_core::account::{AccountFolders, AllowedSource, CachedDeclaration, Miss, MissReason};
 use alz_core::cache::CacheLocation;
+use alz_core::layer::LayerName;
 use alz_core::path::AbsolutePath;
 use alz_core::stack::Manifest;
 
@@ -66,6 +67,24 @@ impl<'a> CachedLayers<'a> {
             .map_err(|_unreadable| MissReason::Unreadable)?;
         let reader = CachedDeclarationReader::new(&repository, root, self.folders, &view)?;
         Ok(ask(&reader, manifest))
+    }
+}
+
+impl CachedLayers<'_> {
+    /// The client layers that name the client segment of the project memory store (spec §7.14
+    /// "The store"), read from the layer cache only: nothing is fetched.
+    ///
+    /// # Errors
+    ///
+    /// The miss that stopped the read, for instance a layer that is not in the cache.
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "`reading` hands the closure a reader of any lifetime, which the method path cannot name"
+    )]
+    pub fn memory_clients(&self) -> Result<Vec<LayerName>, Miss> {
+        self.reading(|reader, manifest| reader.memory_clients(manifest))
+            .map_err(Miss::of)
+            .and_then(|clients| clients)
     }
 }
 

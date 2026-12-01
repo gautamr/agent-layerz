@@ -6,8 +6,11 @@ mod account_names;
 mod env;
 mod fs;
 mod git;
+mod memory_key;
 mod memory_names;
+mod memory_sources;
 mod memory_store;
+mod memory_store_dir;
 mod resolve;
 mod surroundings;
 mod terminal;
@@ -30,8 +33,14 @@ pub use git::{
     Deadlines, GitFailure, GitRunner, GitRunnerError, KeyWrite, Launcher, PlaceChecks, ReadScope,
     RepositoryGit, SetupResult, Stopped, run_if_requested,
 };
+pub use memory_key::{KeyRefusal, migration_key};
 pub use memory_names::{UnmigratedFolder, unmigrated_memory};
+pub use memory_sources::{MemorySources, Unusable, UnusableFolder, read_memory_sources};
 pub use memory_store::observe_memory_store;
+pub use memory_store_dir::{
+    ApplyError, ApplyFailure, MemoryStoreDir, StoreError, StorePlace, StoreRead, StoreWriter,
+    Written,
+};
 pub use resolve::{
     FetchedLayer, Fetcher, GitLayer, PinnedLayer, PinnedRead, PinnedTreeReader, ReadHow,
     StackResolver, locate_git_source, placement_of_directory, placement_of_source,

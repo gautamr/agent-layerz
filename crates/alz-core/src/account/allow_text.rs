@@ -160,6 +160,15 @@ pub struct PersonRefusal {
 /// The refusal of `command` for `reason`: every reason that applies, the markers by name only.
 #[must_use]
 pub fn not_a_person(command: AllowCommand, reason: &NotAPerson) -> PersonRefusal {
+    person_refusal(command.text(), "alz account allow", reason)
+}
+
+/// The refusal of the command `text`, which only a person at a terminal may run, for `reason`:
+/// every reason that applies, the markers by name only. `rerun_in` is the command the note about
+/// an IDE's terminal tells the person to run in a terminal window. `alz account allow` and
+/// `alz memory migrate` are refused alike.
+#[must_use]
+pub fn person_refusal(text: &str, rerun_in: &str, reason: &NotAPerson) -> PersonRefusal {
     let terminal = reason
         .terminal_fault()
         .map(|fault| Message::new(fault.reason()));
@@ -181,7 +190,8 @@ pub fn not_a_person(command: AllowCommand, reason: &NotAPerson) -> PersonRefusal
             .then(" set)")
     });
     let headline = terminal.into_iter().chain(session).enumerate().fold(
-        Message::new(command.text()).then(" must be run by a person at a terminal: "),
+        Message::new(Stripped::from_untrusted(text))
+            .then(" must be run by a person at a terminal: "),
         |message, (index, why)| {
             let separated = if index == 0 {
                 message
@@ -195,9 +205,9 @@ pub fn not_a_person(command: AllowCommand, reason: &NotAPerson) -> PersonRefusal
         .agent_session()
         .is_some_and(crate::account::AgentSession::includes_claude_code)
         .then(|| {
-            Message::new(
-                "Claude Code also sets CLAUDECODE in an IDE's integrated terminal; run alz account allow in a terminal window outside the IDE",
-            )
+            Message::new("Claude Code also sets CLAUDECODE in an IDE's integrated terminal; run ")
+                .then(Stripped::from_untrusted(rerun_in))
+                .then(" in a terminal window outside the IDE")
         });
     PersonRefusal {
         headline,

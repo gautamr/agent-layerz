@@ -88,6 +88,33 @@ pub enum CachedDeclaration {
     },
 }
 
+/// The client layers that name the client segment of the project memory store (spec §7.14 "The
+/// store") among layers read from the cache: a layer after the first, of `kind: client`, private
+/// or confidential and outside the repository, in stack order. The stack must be valid as for
+/// [`decide`].
+///
+/// # Errors
+///
+/// [`MissReason::StackInvalid`] when the layers outside the repository do not make a valid stack.
+pub fn memory_clients(layers: &[CachedLayer]) -> Result<Vec<LayerName>, MissReason> {
+    let outside = layers
+        .iter()
+        .filter(|layer| layer.placement == Placement::Outside)
+        .map(|layer| layer.layer.clone())
+        .collect();
+    ResolvedStack::validate(outside).map_err(|_invalid| MissReason::StackInvalid)?;
+    Ok(layers
+        .iter()
+        .filter(|layer| {
+            let meta = layer.layer.meta();
+            layer.position != 0
+                && refusal_reasons(false, meta.kind(), meta.visibility(), layer.placement)
+                    .is_empty()
+        })
+        .map(|layer| layer.layer.meta().name().clone())
+        .collect())
+}
+
 /// The declaration of layers in stack order. The layers outside the repository must make a valid
 /// stack (§6 step 2: no name twice, visibility only grows), or the miss is
 /// [`MissReason::StackInvalid`]; layers inside the repository are not validated, so editing

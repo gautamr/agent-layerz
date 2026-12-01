@@ -15,6 +15,8 @@ mod note_name;
 mod plan;
 mod plan_digest;
 mod provenance;
+mod refusal;
+mod report;
 mod snapshot;
 mod source;
 mod tilde_path;
@@ -33,6 +35,10 @@ pub use plan::{
 };
 pub use plan_digest::{PlanDigest, PlanDigestError};
 pub use provenance::{recorded_hash, with_provenance};
+pub use refusal::Refusal;
+pub use report::{
+    INDEX_LINES_LOADED, Run, backup_folder_name, ledger, line_count, long_index_warning, plan_lines,
+};
 pub use snapshot::{SnapshotError, StoreFile, StoreSnapshot};
 pub use source::{FolderRead, MAX_NOTE_BYTES, SourceEntry, SourceNote, SourceRead, Unread};
 pub use tilde_path::{TildePath, TildePathError};

@@ -87,6 +87,7 @@ impl SkipReason {
             Self::Unread(Unread::NotARegularFile) => "not-a-regular-file",
             Self::Unread(Unread::NotANoteName) => "not-a-note-name",
             Self::Unread(Unread::TooLarge) => "too-large",
+            Self::Unread(Unread::Unreadable) => "unreadable",
             Self::OutsideAccounts => "outside-accounts",
             Self::SecretFinding(_) => "secret-finding",
             Self::NameTaken => "name-taken",
@@ -298,6 +299,15 @@ impl MigrationPlan {
             Action::Copy(file) | Action::KeepBoth(file) => Some(file),
             Action::Same | Action::Skip(_) => None,
         })
+    }
+
+    /// Whether a note was skipped because the secret scan found something in it. The command
+    /// exits 1 then, after it has done the rest (decision-51 (c)).
+    #[must_use]
+    pub fn has_secret_findings(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry.action, Action::Skip(SkipReason::SecretFinding(_))))
     }
 
     /// Whether the plan writes nothing: no file to create and no index to write. Skipped entries

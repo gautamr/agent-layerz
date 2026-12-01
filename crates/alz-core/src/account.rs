@@ -27,11 +27,12 @@ pub use allow_hint::{AllowHint, HintFacts, allow_hint};
 pub use allow_state::{AllowEntry, AllowFile, AllowState, AllowedSource, AllowedSourceError};
 pub use allow_text::{
     AllowCommand, PersonRefusal, Refusal, allowed_lines, already_allowed, not_a_person,
-    nothing_to_remove, offer_lines, prompt, remove_offer_lines, removed, unwritable,
+    nothing_to_remove, offer_lines, person_refusal, prompt, remove_offer_lines, removed,
+    unwritable,
 };
 pub use cached::{
     CachedDeclaration, CachedLayer, DeclaredAccount, Ignored, IndexEntry, Miss, MissReason,
-    ReadPlan, decide, has_parent_segment, lock_entry, lock_miss, read_plan,
+    ReadPlan, decide, has_parent_segment, lock_entry, lock_miss, memory_clients, read_plan,
 };
 pub use confirmation::{Answer, Confirmation};
 pub use declaration::{

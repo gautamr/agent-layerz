@@ -24,6 +24,9 @@ pub enum Unread {
     /// Larger than [`MAX_NOTE_BYTES`].
     #[error("larger than 1 MiB")]
     TooLarge,
+    /// A regular file that could not be opened or read (a permission, a failing disk).
+    #[error("cannot be read")]
+    Unreadable,
 }
 
 /// A regular file read from a memory folder: a valid name and at most [`MAX_NOTE_BYTES`] bytes.
