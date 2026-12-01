@@ -18,6 +18,9 @@ The output is ordinary committed files. Teammates, CI and every Claude Code acco
 machine see the same setup. Teammates never need `alz` installed: only whoever maintains the
 layers does, and CI if it runs `alz check`.
 
+**On a team and new to Claude Code?** Read the [teammate guide](docs/teammate-guide.md): working in
+a repository built by `alz`, Windows first.
+
 ## Why this exists
 
 I work for several clients at once. Each has its own repositories, its own rules, often its own
