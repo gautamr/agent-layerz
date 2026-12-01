@@ -1,0 +1,175 @@
+//! Provenance (spec §7.14 "Provenance"): where a copied note came from, as two frontmatter keys.
+//! The frontmatter is never parsed as YAML: it is found and extended line by line, so a hostile
+//! note cannot reach a YAML parser and the rest of the note is kept byte for byte.
+
+use crate::memory::migrate::{NoteDigest, TildePath};
+
+const MIGRATED_FROM: &str = "alz_migrated_from";
+const SOURCE_SHA256: &str = "alz_source_sha256";
+const FENCE: &[u8] = b"---";
+
+/// A frontmatter found at the top of a note: an opening `---` line closed by a later `---` line.
+struct Frontmatter<'a> {
+    /// The byte offset just after the opening line, where new keys go.
+    after_opening: usize,
+    /// The line ending of the opening line, which the inserted lines copy.
+    line_ending: &'static str,
+    /// The lines between the fences, without their line endings.
+    inner: Vec<&'a [u8]>,
+}
+
+/// A line without its `\n` or `\r\n`.
+fn content(line: &[u8]) -> &[u8] {
+    let without_feed = line.strip_suffix(b"\n").unwrap_or(line);
+    without_feed.strip_suffix(b"\r").unwrap_or(without_feed)
+}
+
+/// The frontmatter of `bytes`, when it starts with a `---` line closed by a later `---` line.
+fn frontmatter(bytes: &[u8]) -> Option<Frontmatter<'_>> {
+    let mut lines = bytes.split_inclusive(|byte| *byte == b'\n');
+    let opening = lines.next().filter(|line| content(line) == FENCE)?;
+    let rest: Vec<&[u8]> = lines.collect();
+    let closing = rest.iter().position(|line| content(line) == FENCE)?;
+    Some(Frontmatter {
+        after_opening: opening.len(),
+        line_ending: if opening.ends_with(b"\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        },
+        inner: rest
+            .iter()
+            .take(closing)
+            .map(|line| content(line))
+            .collect(),
+    })
+}
+
+impl Frontmatter<'_> {
+    /// The value written after `key:` in the first line that has the key.
+    fn value_of(&self, key: &str) -> Option<&[u8]> {
+        let prefix = [key.as_bytes(), b":"].concat();
+        self.inner
+            .iter()
+            .find_map(|line| line.strip_prefix(prefix.as_slice()))
+    }
+}
+
+/// The digest that `bytes` records in its frontmatter as `alz_source_sha256`, when the note has
+/// the key with 64 lowercase hex digits (optionally quoted).
+#[must_use]
+pub fn recorded_hash(bytes: &[u8]) -> Option<NoteDigest> {
+    let fm = frontmatter(bytes)?;
+    let value = fm.value_of(SOURCE_SHA256)?;
+    let text = std::str::from_utf8(value).ok()?.trim();
+    let unquoted = ['\'', '"']
+        .into_iter()
+        .find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(text);
+    NoteDigest::try_from(unquoted).ok()
+}
+
+/// The note `bytes` as it is copied into the store, recording that it came from `from`: the keys
+/// `alz_migrated_from` (the path in single quotes, a `'` doubled) and `alz_source_sha256` (the
+/// SHA-256 of `bytes`) go after the opening line of its frontmatter, or before the note as a
+/// frontmatter of their own when it has none. The rest is kept byte for byte, and the inserted
+/// lines use the line ending of the opening line (`\n` for a new frontmatter). A note whose
+/// frontmatter already holds `alz_source_sha256` is returned unchanged.
+#[must_use]
+pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
+    let digest = NoteDigest::of(bytes);
+    let lines = |ending: &str| {
+        format!(
+            "{MIGRATED_FROM}: '{}'{ending}{SOURCE_SHA256}: {digest}{ending}",
+            from.as_str().replace('\'', "''")
+        )
+        .into_bytes()
+    };
+    match frontmatter(bytes) {
+        Some(fm) if fm.value_of(SOURCE_SHA256).is_some() => bytes.to_vec(),
+        Some(fm) => {
+            let (opening, rest) = bytes
+                .split_at_checked(fm.after_opening)
+                .unwrap_or((bytes, &[]));
+            [opening, &lines(fm.line_ending), rest].concat()
+        }
+        None => [b"---\n".as_slice(), &lines("\n"), b"---\n", bytes].concat(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{recorded_hash, with_provenance};
+    use crate::memory::migrate::{NoteDigest, TildePath};
+
+    fn from() -> TildePath {
+        TildePath::try_from("~/.claude/projects/-x/memory/a.md").expect("a path from home")
+    }
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8(bytes.to_vec()).expect("utf-8")
+    }
+
+    fn header(source: &[u8], ending: &str) -> String {
+        format!(
+            "alz_migrated_from: '~/.claude/projects/-x/memory/a.md'{ending}alz_source_sha256: {}{ending}",
+            NoteDigest::of(source)
+        )
+    }
+
+    /// Spec §7.14 "Provenance": the two keys go after the opening line of an existing frontmatter.
+    #[test]
+    fn the_keys_go_after_the_opening_line_of_an_existing_frontmatter() {
+        let note = b"---\nname: x\n---\nbody\n";
+        let expected = format!("---\n{}name: x\n---\nbody\n", header(note, "\n"));
+        assert_eq!(text(&with_provenance(note, &from())), expected);
+    }
+
+    /// Spec §7.14 "Provenance": a note without frontmatter gets one of its own, before the note.
+    #[test]
+    fn a_note_without_frontmatter_gets_a_frontmatter_of_its_own() {
+        for note in [
+            &b"body\n"[..],
+            b"",
+            b"--- not a fence\nx\n",
+            b"---\nunclosed\n",
+        ] {
+            let expected = format!("---\n{}---\n{}", header(note, "\n"), text(note));
+            assert_eq!(text(&with_provenance(note, &from())), expected, "{note:?}");
+        }
+    }
+
+    /// The inserted lines use the line ending of the opening line, so a CRLF note stays CRLF.
+    #[test]
+    fn the_inserted_lines_use_the_line_ending_of_the_opening_line() {
+        let note = b"---\r\nname: x\r\n---\r\nbody\r\n";
+        let expected = format!("---\r\n{}name: x\r\n---\r\nbody\r\n", header(note, "\r\n"));
+        assert_eq!(text(&with_provenance(note, &from())), expected);
+    }
+
+    /// Spec §7.14 "Provenance": a note that already holds `alz_source_sha256` is copied unchanged.
+    #[test]
+    fn a_note_that_already_records_a_source_hash_is_copied_unchanged() {
+        let recorded = NoteDigest::of(b"origin");
+        for value in [recorded.to_hex(), "not a hash".to_owned(), String::new()] {
+            let note = format!("---\nalz_source_sha256: {value}\n---\nbody\n");
+            assert_eq!(
+                with_provenance(note.as_bytes(), &from()),
+                note.as_bytes(),
+                "{value}"
+            );
+        }
+        let note = format!("---\nalz_source_sha256: '{recorded}'\n---\n");
+        assert_eq!(recorded_hash(note.as_bytes()), Some(recorded));
+        assert_eq!(recorded_hash(b"---\nalz_source_sha256: nope\n---\n"), None);
+        assert_eq!(recorded_hash(b"alz_source_sha256: nothing\n"), None);
+    }
+
+    /// The path is written as a YAML single-quoted string, a `'` doubled (§10.2).
+    #[test]
+    fn a_quote_in_the_path_is_doubled() {
+        let path = TildePath::try_from("~/it's/a.md").expect("a path from home");
+        let out = text(&with_provenance(b"x", &path));
+        assert!(out.contains("alz_migrated_from: '~/it''s/a.md'\n"), "{out}");
+    }
+}
