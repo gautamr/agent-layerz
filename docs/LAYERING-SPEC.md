@@ -2902,7 +2902,10 @@ store itself is created with mode `0700`.
 **Migrating existing memory.** *(Planned, TASK-153.9, decision-51; nothing here is built.)* Before a
 repository sets `memory`, Claude keeps a developer's auto memory in each account folder, at
 `<account>/projects/<key>/memory/`. `<key>` is the main worktree's root path with every character
-other than an ASCII letter or digit written as `-` (target-facts §19.1), or the value of
+other than an ASCII letter or digit written as `-`, one `-` per UTF-16 unit, so a character outside
+the Basic Multilingual Plane gives two (target-facts §19.1; the non-BMP count is UNVERIFIED there).
+The path is taken as its components joined with `/`: empty components and a trailing `/` are
+dropped, and a `.` or `..` component refuses the key. Or `<key>` is the value of
 `CLAUDE_CODE_PROJECT_DIR_NAME` when that is set to a single path component. Once the build writes
 `autoMemoryDirectory`, that memory is no longer loaded. Nothing deletes it; `alz memory migrate`
 copies it into the store, and a person who never runs alz copies it by hand (the README's Project
@@ -2933,8 +2936,12 @@ longer than 200 characters gets a hash from Claude that alz does not compute (§
 command refuses and names the manual procedure.
 
 *The plan.* The command first plans; the plan is a pure function of the source notes and the
-store's files, so the same inputs always give the same plan, whatever the order of the folders on
-disk. For each source note, in folder order and then name order, exactly one of:
+store's files, so the same inputs always give the same plan, whatever the order in which the
+entries of a folder are listed on disk. The order of the folders does matter: it is the order of
+the account folders above. Names are compared as a file system that ignores case sees them, after
+Unicode normalisation form C and lower-casing (macOS and Windows file systems are case-insensitive,
+and APFS also ignores the normalisation form): `Foo.md` and `foo.md` are one name here. For each
+source note, in folder order and then name order, exactly one of:
 - *copy*: the store has no file of that name, and no earlier source note of that name was planned;
 - *same*: the store, or an earlier source note, already holds that content under that name: its
   bytes are equal, or its `alz_source_sha256` (below) is the note's SHA-256. Identical notes are
@@ -2947,22 +2954,31 @@ disk. For each source note, in folder order and then name order, exactly one of:
 - *skip*: it is not a source note, the secret scan below finds something in it, or both names
   hold other content.
 
-`MEMORY.md` is the index and is merged instead: when the store has none, the first source's
-`MEMORY.md` is taken byte for byte; then each later `MEMORY.md` adds, in its order, each line that
-is not already in the result (trailing white space ignored), and a blank line only as the
-separator before a line that is added, and not when the result already ends with one. Each *keep both* note adds the line `- [<name> (migrated
-copy)](<stem>.alz-<h>.md)` when the index lacks it. A merged index longer than 200 lines gets the
-warning `MEMORY.md has <n> lines; Claude loads the first 200`.
+`MEMORY.md`, and every name that is the same name by the comparison above (`memory.md`), is the
+index and is merged instead; a store file with such a name is the store's index, never a note, so
+no note is copied over it. When the store has no index, the first source's is taken byte for byte;
+then each later one adds, in its order, each line that is not already in the result (a leading
+UTF-8 byte order mark and trailing white space ignored, and an added line never carries a mark),
+and a blank line only as the separator before a line that is added, and not when the result
+already ends with one. Each *keep both* note adds the line
+`- [<name> (migrated copy)](<<stem>.alz-<h>.md>)` when the index lacks it, the target in `<...>`
+so a name with a space or a `)` is still one link; `\`, `[` and `]` are escaped in the text, and
+`\`, `<` and `>` in the target. A merged index longer than 200 lines gets the warning
+`MEMORY.md has <n> lines; Claude loads the first 200`; the command that prints the plan (TASK-153.9.3)
+produces it.
 
 *Provenance.* Each copied note other than `MEMORY.md` records where it came from: two keys,
 `alz_migrated_from` (the source path written from `~/`, in single quotes as §10.2 writes strings)
 and `alz_source_sha256` (64 lowercase hex digits), are inserted after the opening line of its
 frontmatter when it starts with a `---` line closed by a later `---` line, and otherwise put
 before it as a frontmatter of their own. The rest of the note is kept byte for byte, and the
-inserted lines end as the opening line does (`\n` or `\r\n`). An `alz_migrated_from` line the
-frontmatter already has, with the indented lines that continue it, is dropped first, so the key
-is never doubled. A note whose
-frontmatter already holds `alz_source_sha256` is copied unchanged.
+inserted lines end as the opening line does (`\n` or `\r\n`). A leading UTF-8 byte order mark
+belongs to the opening line: the frontmatter is looked for after it, the keys go after it, and a
+new frontmatter goes after it too, so the mark stays first. A line of either key that the
+frontmatter already has, with the indented lines that continue it, is dropped first, so no key is
+doubled. A note whose frontmatter already holds `alz_source_sha256` with 64 lowercase hex digits
+(in single or double quotes or none) is copied unchanged, and so is a note that starts with a
+UTF-16 byte order mark, which cannot take UTF-8 lines.
 
 *Dry run, then apply.* `alz memory migrate` prints the plan and changes nothing; it ends with
 `to apply: alz memory migrate --apply <plan>`, `<plan>` the first 12 hex digits of the plan's
@@ -2984,8 +3000,10 @@ It never writes, renames or deletes anything in an account folder, and never ove
 file other than `MEMORY.md`. A plan with nothing to copy, keep or merge prints `nothing to
 migrate`, writes nothing and takes no backup, so a second run changes nothing.
 
-*Secrets.* Every source note is scanned with the built-in secret scan of §9.2 before it is
-planned. A note with a finding is skipped, reported with the scan's rule and never its text, and
+*Secrets.* Every source note, `MEMORY.md` included, is scanned with the built-in secret scan of
+§9.2 before it is planned, after it is turned into text as the leak guard turns a file (§9.2: UTF-16
+after a byte order mark, otherwise UTF-8 with invalid bytes replaced, the mark and every NUL
+removed). A note with a finding is skipped, reported with the scan's rule and never its text, and
 the rest of the plan still applies. Copying it would put it in the store that every account and
 every later exit reads (**Secrets** above).
 

@@ -3,6 +3,7 @@
 use std::fmt;
 
 use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::memory::migrate::NoteDigest;
 
@@ -13,6 +14,21 @@ pub const MAX_NOTE_NAME_BYTES: usize = 255;
 pub const INDEX_NAME: &str = "MEMORY.md";
 
 const EXTENSION: &str = ".md";
+
+/// A note name as a file system that ignores case and normalisation form sees it: NFC, lower
+/// case, NFC again. Two names with one folded form can be one file on macOS (APFS) or Windows
+/// (NTFS), so the plan treats them as one name: a case variant of a held name is a clash. The fold
+/// is not exhaustive (a file system may fold more); a clash it misses is still refused by the
+/// writer's exclusive create, and it never joins names that no file system joins.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct FoldedName(String);
+
+impl FoldedName {
+    fn of(text: &str) -> Self {
+        let composed: String = text.nfc().collect();
+        Self(composed.to_lowercase().nfc().collect())
+    }
+}
 
 /// A name that a note in a memory folder may have: ends in `.md`, does not start with `.`, has no
 /// `/` or control character and is at most [`MAX_NOTE_NAME_BYTES`] bytes.
@@ -52,10 +68,16 @@ impl NoteName {
         self.0.strip_suffix(EXTENSION).unwrap_or(&self.0)
     }
 
-    /// Whether this is `MEMORY.md`, the index.
+    /// Whether this is the index: `MEMORY.md`, or a name that folds to it (`memory.md`), which on
+    /// a file system that ignores case is the same file.
     #[must_use]
     pub fn is_index(&self) -> bool {
-        self.0 == INDEX_NAME
+        self.folded() == FoldedName::of(INDEX_NAME)
+    }
+
+    /// The name as a file system that ignores case sees it.
+    pub(super) fn folded(&self) -> FoldedName {
+        FoldedName::of(&self.0)
     }
 
     /// The name of a note kept next to a different one of the same name: `<stem>.alz-<h>.md`, `<h>`
@@ -178,10 +200,22 @@ mod tests {
         }
     }
 
+    /// Spec §7.14 "The plan": `MEMORY.md` and every case variant of it is the index.
     #[test]
-    fn only_memory_md_is_the_index() {
-        assert!(name("MEMORY.md").is_index());
-        assert!(!name("memory.md").is_index());
+    fn memory_md_and_its_case_variants_are_the_index() {
+        for index in ["MEMORY.md", "memory.md", "Memory.md", "MeMoRy.md"] {
+            assert!(name(index).is_index(), "{index}");
+        }
         assert!(!name("MEMORY.alz-ba7816bf.md").is_index());
+        assert!(!name("MEMORY2.md").is_index());
+    }
+
+    /// Spec §7.14 "The plan": names that differ only in case or normalisation form are one name.
+    #[test]
+    fn names_fold_by_case_and_normalisation_form() {
+        assert_eq!(name("Foo.md").folded(), name("foo.md").folded());
+        assert_eq!(name("\u{e9}.md").folded(), name("e\u{301}.md").folded());
+        assert_eq!(name("\u{c9}.md").folded(), name("e\u{301}.md").folded());
+        assert_ne!(name("foo.md").folded(), name("fo.md").folded());
     }
 }

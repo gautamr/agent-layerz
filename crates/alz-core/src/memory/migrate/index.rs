@@ -26,11 +26,30 @@ impl MergedIndex {
     }
 }
 
+/// `text` with a backslash before each character of `special`, as `CommonMark` escapes them.
+fn escaped(text: &str, special: &[char]) -> String {
+    text.chars()
+        .flat_map(|character| {
+            special
+                .contains(&character)
+                .then_some('\\')
+                .into_iter()
+                .chain([character])
+        })
+        .collect()
+}
+
 /// The index line of a note kept under another name:
-/// `- [<name> (migrated copy)](<stem>.alz-<h>.md)`.
+/// `- [<name> (migrated copy)](<<stem>.alz-<h>.md>)`. The link target is written in `<...>`, so a
+/// name with a space or a `)` is still one `CommonMark` link; `\`, `[` and `]` are escaped in the
+/// text, `\`, `<` and `>` in the target.
 #[must_use]
 pub fn keep_both_line(original: &NoteName, kept_as: &NoteName) -> String {
-    format!("- [{original} (migrated copy)]({kept_as})")
+    format!(
+        "- [{} (migrated copy)](<{}>)",
+        escaped(original.as_str(), &['\\', '[', ']']),
+        escaped(kept_as.as_str(), &['\\', '<', '>'])
+    )
 }
 
 fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -39,9 +58,15 @@ fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
         .map(|line| line.strip_suffix(b"\n").unwrap_or(line))
 }
 
-/// A line without its trailing white space: the form in which lines are compared.
+/// A line without a leading UTF-8 byte order mark, which is part of no line's text.
+fn without_bom(line: &[u8]) -> &[u8] {
+    line.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(line)
+}
+
+/// A line without a byte order mark and its trailing white space: the form in which lines are
+/// compared.
 fn trimmed(line: &[u8]) -> &[u8] {
-    line.trim_ascii_end()
+    without_bom(line).trim_ascii_end()
 }
 
 fn non_blank(bytes: &[u8]) -> usize {
@@ -82,7 +107,7 @@ impl Merging {
         if after_blank && !self.bytes.is_empty() && !self.ends_with_blank_line() {
             self.bytes.push(b'\n');
         }
-        self.bytes.extend_from_slice(line);
+        self.bytes.extend_from_slice(without_bom(line));
         self.bytes.push(b'\n');
         self.seen.insert(trimmed(line).to_vec());
         self

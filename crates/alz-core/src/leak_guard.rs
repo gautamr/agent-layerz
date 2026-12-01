@@ -13,7 +13,7 @@
 mod forbid;
 mod heuristics;
 mod layer_yaml;
-mod text;
+pub(crate) mod text;
 
 use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message, Where};
 use crate::layer::{LayerContents, LayerMeta, Visibility};

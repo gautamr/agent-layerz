@@ -26,7 +26,7 @@ pub use index::{MergedIndex, keep_both_line, merge_index};
 pub use key::{KeyProblem, MAX_KEY_LENGTH, ProjectKey};
 pub use note_name::{INDEX_NAME, MAX_NOTE_NAME_BYTES, NoteName, NoteNameError};
 pub use plan::{
-    Action, IndexChange, MigrationPlan, NewFile, PlannedEntry, SkipReason, Subject, plan,
+    Action, Findings, IndexChange, MigrationPlan, NewFile, PlannedEntry, SkipReason, Subject, plan,
 };
 pub use plan_digest::{PlanDigest, PlanDigestError};
 pub use provenance::{recorded_hash, with_provenance};

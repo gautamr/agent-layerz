@@ -2,15 +2,15 @@
 //! plan, and the seven laws of TASK-153.9 (nothing lost, no overwrite, idempotence, order
 //! independence, the index, provenance, the key) as properties.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::{Strategy, any, prop, prop_assert, prop_assert_eq, proptest};
 
 use super::{
-    Action, FolderRead, IndexChange, MAX_KEY_LENGTH, MigrationPlan, NoteDigest, NoteName,
-    PlanDigest, ProjectKey, SkipReason, SourceEntry, SourceNote, SourceRead, StoreFile,
-    StoreSnapshot, Subject, TildePath, Unread, keep_both_line, merge_index, plan, recorded_hash,
-    with_provenance,
+    Action, Findings, FolderRead, IndexChange, KeyProblem, MAX_KEY_LENGTH, MigrationPlan,
+    NoteDigest, NoteName, PlanDigest, ProjectKey, SkipReason, SourceEntry, SourceNote, SourceRead,
+    StoreFile, StoreSnapshot, Subject, TildePath, Unread, keep_both_line, merge_index, plan,
+    recorded_hash, with_provenance,
 };
 use crate::path::AbsolutePath;
 use crate::secret::{self, SecretKind};
@@ -25,10 +25,12 @@ fn folder(text: &str) -> TildePath {
     TildePath::try_from(text).expect("a path from home")
 }
 
+fn note_of_bytes(name_text: &str, bytes: Vec<u8>) -> SourceEntry {
+    SourceEntry::Note(SourceNote::new(name(name_text), bytes).expect("a note"))
+}
+
 fn note(name_text: &str, content: &str) -> SourceEntry {
-    SourceEntry::Note(
-        SourceNote::new(name(name_text), content.as_bytes().to_vec()).expect("a note"),
-    )
+    note_of_bytes(name_text, content.as_bytes().to_vec())
 }
 
 fn read(folder_text: &str, entries: Vec<SourceEntry>) -> SourceRead {
@@ -41,14 +43,24 @@ fn read(folder_text: &str, entries: Vec<SourceEntry>) -> SourceRead {
 const ACCOUNT_A: &str = "~/.claude/projects/-x/memory/";
 const ACCOUNT_B: &str = "~/.claude-work/projects/-x/memory/";
 
-/// The store as files on disk: what the plan is applied to in the laws.
+/// The store as files on disk, on a file system that ignores case: what the plan is applied to in
+/// the laws. A file created under a name that folds to a held one counts as an overwrite.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Disk {
     files: BTreeMap<NoteName, Vec<u8>>,
     index: Option<Vec<u8>>,
+    overwrites: usize,
 }
 
 impl Disk {
+    fn new(files: BTreeMap<NoteName, Vec<u8>>, index: Option<Vec<u8>>) -> Self {
+        Self {
+            files,
+            index,
+            overwrites: 0,
+        }
+    }
+
     fn snapshot(&self) -> StoreSnapshot {
         StoreSnapshot::new(
             self.files
@@ -60,17 +72,30 @@ impl Disk {
 
     /// What the store's writer does with a plan: create each new file, replace the index.
     fn applied(&self, plan: &MigrationPlan) -> Self {
-        let files = plan.new_files().fold(self.files.clone(), |mut files, new| {
-            files.insert(new.name().clone(), new.bytes().to_vec());
-            files
-        });
+        let (files, overwrites) = plan.new_files().fold(
+            (self.files.clone(), self.overwrites),
+            |(files, over), new| {
+                let clash = files
+                    .keys()
+                    .any(|held| held.folded() == new.name().folded());
+                let files = files
+                    .into_iter()
+                    .chain([(new.name().clone(), new.bytes().to_vec())])
+                    .collect();
+                (files, over + usize::from(clash))
+            },
+        );
         let index = match plan.index() {
             IndexChange::Unchanged => self.index.clone(),
             IndexChange::Create(merged) | IndexChange::Merge(merged) => {
                 Some(merged.bytes().to_vec())
             }
         };
-        Self { files, index }
+        Self {
+            files,
+            index,
+            overwrites,
+        }
     }
 }
 
@@ -79,6 +104,23 @@ fn action_of<'a>(plan: &'a MigrationPlan, from: &str, subject: &str) -> Option<&
         .iter()
         .find(|entry| entry.from().as_str() == from && entry.subject().name() == Some(subject))
         .map(super::plan::PlannedEntry::action)
+}
+
+fn is_copy(action: Option<&Action>) -> bool {
+    matches!(action, Some(Action::Copy(_)))
+}
+
+fn aws() -> Action {
+    Action::Skip(SkipReason::SecretFinding(Findings::new(
+        SecretKind::AwsAccessKeyId,
+        vec![],
+    )))
+}
+
+fn utf16(text: &str, mark: [u8; 2], unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
+    mark.into_iter()
+        .chain(text.encode_utf16().flat_map(unit))
+        .collect()
 }
 
 // ---- Examples of the plan -------------------------------------------------------------------
@@ -103,10 +145,10 @@ fn a_note_the_store_lacks_is_copied_with_its_provenance() {
 /// source folder.
 #[test]
 fn identical_content_is_kept_once() {
-    let store = Disk {
-        files: BTreeMap::from([(name("held.md"), b"same\n".to_vec())]),
-        index: None,
-    };
+    let store = Disk::new(
+        BTreeMap::from([(name("held.md"), b"same\n".to_vec())]),
+        None,
+    );
     let plan = plan(
         &[
             read(
@@ -122,10 +164,7 @@ fn identical_content_is_kept_once() {
     );
     assert_eq!(action_of(&plan, ACCOUNT_A, "held.md"), Some(&Action::Same));
     assert_eq!(action_of(&plan, ACCOUNT_B, "held.md"), Some(&Action::Same));
-    assert!(matches!(
-        action_of(&plan, ACCOUNT_A, "new.md"),
-        Some(Action::Copy(_))
-    ));
+    assert!(is_copy(action_of(&plan, ACCOUNT_A, "new.md")));
     assert_eq!(action_of(&plan, ACCOUNT_B, "new.md"), Some(&Action::Same));
     assert_eq!(plan.new_files().count(), 1);
 }
@@ -134,10 +173,10 @@ fn identical_content_is_kept_once() {
 /// `<stem>.alz-<h>.md` and the index gets one line for it.
 #[test]
 fn a_name_clash_keeps_both_under_a_suffixed_name_with_one_index_line() {
-    let store = Disk {
-        files: BTreeMap::from([(name("a.md"), b"mine\n".to_vec())]),
-        index: Some(b"- [a](a.md)\n".to_vec()),
-    };
+    let store = Disk::new(
+        BTreeMap::from([(name("a.md"), b"mine\n".to_vec())]),
+        Some(b"- [a](a.md)\n".to_vec()),
+    );
     let plan = plan(
         &[read(ACCOUNT_A, vec![note("a.md", "theirs\n")])],
         &store.snapshot(),
@@ -151,7 +190,7 @@ fn a_name_clash_keeps_both_under_a_suffixed_name_with_one_index_line() {
     };
     assert_eq!(
         String::from_utf8_lossy(merged.bytes()),
-        format!("- [a](a.md)\n- [a.md (migrated copy)]({suffixed})\n")
+        format!("- [a](a.md)\n- [a.md (migrated copy)](<{suffixed}>)\n")
     );
     assert_eq!(merged.added(), 1);
 }
@@ -162,12 +201,14 @@ fn a_name_clash_keeps_both_under_a_suffixed_name_with_one_index_line() {
 fn a_suffixed_name_that_holds_the_content_is_same_and_one_that_holds_other_content_is_skipped() {
     let theirs = "theirs\n";
     let suffixed = name("a.md").suffixed(&NoteDigest::of(theirs.as_bytes()));
-    let with = |content: &str| Disk {
-        files: BTreeMap::from([
-            (name("a.md"), b"mine\n".to_vec()),
-            (suffixed.clone(), content.as_bytes().to_vec()),
-        ]),
-        index: None,
+    let with = |content: &str| {
+        Disk::new(
+            BTreeMap::from([
+                (name("a.md"), b"mine\n".to_vec()),
+                (suffixed.clone(), content.as_bytes().to_vec()),
+            ]),
+            None,
+        )
     };
     let sources = [read(ACCOUNT_A, vec![note("a.md", theirs)])];
     let same = plan(&sources, &with(theirs).snapshot());
@@ -177,6 +218,111 @@ fn a_suffixed_name_that_holds_the_content_is_same_and_one_that_holds_other_conte
         action_of(&taken, ACCOUNT_A, "a.md"),
         Some(&Action::Skip(SkipReason::NameTaken))
     );
+}
+
+/// Spec §7.14 "The plan": a case variant of a held name is a clash, so a note `foo.md` next to a
+/// store file `Foo.md` with other content is kept under the suffixed name, with the same content
+/// it is *same*, and when a case variant of the suffixed name is held it is skipped.
+#[test]
+fn a_case_variant_of_a_held_name_is_a_clash() {
+    let theirs = "theirs\n";
+    let sources = [read(ACCOUNT_A, vec![note("foo.md", theirs)])];
+    let suffixed = format!("foo.alz-{}.md", NoteDigest::of(theirs.as_bytes()).short());
+    let held = |files: &[(&str, &str)]| {
+        Disk::new(
+            files
+                .iter()
+                .map(|(n, c)| (name(n), c.as_bytes().to_vec()))
+                .collect(),
+            None,
+        )
+    };
+    let clash = plan(&sources, &held(&[("Foo.md", "mine\n")]).snapshot());
+    assert!(
+        matches!(action_of(&clash, ACCOUNT_A, "foo.md"), Some(Action::KeepBoth(new)) if new.name().as_str() == suffixed)
+    );
+    let same = plan(&sources, &held(&[("FOO.md", theirs)]).snapshot());
+    assert_eq!(action_of(&same, ACCOUNT_A, "foo.md"), Some(&Action::Same));
+    let variant = suffixed.to_uppercase().replace(".MD", ".md");
+    let taken = plan(
+        &sources,
+        &held(&[("Foo.md", "mine\n"), (variant.as_str(), "other\n")]).snapshot(),
+    );
+    assert_eq!(
+        action_of(&taken, ACCOUNT_A, "foo.md"),
+        Some(&Action::Skip(SkipReason::NameTaken))
+    );
+}
+
+/// Spec §7.14 "The plan": two source notes whose names differ only in case never both plan a
+/// plain copy, in one folder or in two; and a second plan against the applied store is quiet.
+#[test]
+fn two_sources_that_differ_only_in_case_never_both_copy() {
+    let one_folder = [read(
+        ACCOUNT_A,
+        vec![note("Foo.md", "upper\n"), note("foo.md", "lower\n")],
+    )];
+    let two_folders = [
+        read(ACCOUNT_A, vec![note("foo.md", "lower\n")]),
+        read(ACCOUNT_B, vec![note("Foo.md", "upper\n")]),
+    ];
+    for sources in [&one_folder[..], &two_folders[..]] {
+        let planned = plan(sources, &StoreSnapshot::default());
+        let kinds: Vec<&Action> = planned
+            .entries()
+            .iter()
+            .map(super::plan::PlannedEntry::action)
+            .collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|action| matches!(action, Action::Copy(_)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|action| matches!(action, Action::KeepBoth(_)))
+                .count(),
+            1
+        );
+        let after = Disk::default().applied(&planned);
+        assert_eq!(after.overwrites, 0);
+        assert!(plan(sources, &after.snapshot()).is_nothing_to_migrate());
+    }
+    let same_content = [read(
+        ACCOUNT_A,
+        vec![note("Foo.md", "same\n"), note("foo.md", "same\n")],
+    )];
+    let planned = plan(&same_content, &StoreSnapshot::default());
+    assert_eq!(planned.new_files().count(), 1);
+}
+
+/// Spec §7.14 "The plan": every case variant of `MEMORY.md` is the index. A source note
+/// `memory.md` is merged and never copied as a plain note, and a store file `memory.md` is the
+/// store's index, never a note that a new `MEMORY.md` could overwrite.
+#[test]
+fn a_case_variant_of_memory_md_is_the_index_and_never_a_plain_note() {
+    let planned = plan(
+        &[read(
+            ACCOUNT_A,
+            vec![
+                note("memory.md", "- [a](a.md)\n"),
+                note("Memory.md", "- [b](b.md)\n"),
+            ],
+        )],
+        &StoreSnapshot::default(),
+    );
+    assert_eq!(planned.new_files().count(), 0);
+    let IndexChange::Create(merged) = planned.index() else {
+        panic!("the index is created: {:?}", planned.index());
+    };
+    assert_eq!(merged.bytes(), b"- [b](b.md)\n- [a](a.md)\n");
+    let snapshot = StoreSnapshot::new([(name("memory.md"), StoreFile::of(b"- [z](z.md)\n"))], None);
+    let planned = plan(&[read(ACCOUNT_A, vec![note("a.md", "x\n")])], &snapshot);
+    assert_eq!(planned.new_files().count(), 1);
+    assert!(is_copy(action_of(&planned, ACCOUNT_A, "a.md")));
 }
 
 /// Spec §7.14 "Secrets": a note with a finding is skipped by rule, the rest of the plan stands,
@@ -194,15 +340,39 @@ fn a_note_with_a_secret_is_skipped_by_rule_and_the_rest_is_planned() {
         )],
         &StoreSnapshot::default(),
     );
-    let skipped = Action::Skip(SkipReason::SecretFinding(vec![SecretKind::AwsAccessKeyId]));
-    assert_eq!(action_of(&plan, ACCOUNT_A, "bad.md"), Some(&skipped));
-    assert_eq!(action_of(&plan, ACCOUNT_A, "MEMORY.md"), Some(&skipped));
-    assert!(matches!(
-        action_of(&plan, ACCOUNT_A, "ok.md"),
-        Some(Action::Copy(_))
-    ));
+    assert_eq!(action_of(&plan, ACCOUNT_A, "bad.md"), Some(&aws()));
+    assert_eq!(action_of(&plan, ACCOUNT_A, "MEMORY.md"), Some(&aws()));
+    assert!(is_copy(action_of(&plan, ACCOUNT_A, "ok.md")));
     assert_eq!(plan.index(), &IndexChange::Unchanged);
     assert!(!format!("{plan:?}").contains("AKIA"));
+}
+
+/// Spec §7.14 "Secrets" and §9.2: the scan decodes a note as the leak guard does, so a key in a
+/// UTF-16 note (either byte order, with its byte order mark) and a key with NUL bytes inside it
+/// are found, and a plain UTF-8 note with a leading byte order mark is read as UTF-8.
+#[test]
+fn the_secret_scan_reads_a_note_as_the_leak_guard_does() {
+    let key = "AKIAIOSFODNN7EXAMPLE";
+    let sources = [read(
+        ACCOUNT_A,
+        vec![
+            note_of_bytes("le.md", utf16(key, [0xFF, 0xFE], u16::to_le_bytes)),
+            note_of_bytes("be.md", utf16(key, [0xFE, 0xFF], u16::to_be_bytes)),
+            note("nul.md", "AKIAIOSFODNN7EX\0AMPLE"),
+            note("bom.md", &format!("\u{feff}token {key}")),
+            note_of_bytes("clean.md", utf16("fine", [0xFF, 0xFE], u16::to_le_bytes)),
+        ],
+    )];
+    let planned = plan(&sources, &StoreSnapshot::default());
+    for skipped in ["le.md", "be.md", "nul.md", "bom.md"] {
+        assert_eq!(
+            action_of(&planned, ACCOUNT_A, skipped),
+            Some(&aws()),
+            "{skipped}"
+        );
+    }
+    assert!(is_copy(action_of(&planned, ACCOUNT_A, "clean.md")));
+    assert_eq!(planned.new_files().count(), 1);
 }
 
 /// Spec §7.14 "Sources": entries that were not read and folders outside the account folders are
@@ -282,10 +452,7 @@ fn the_plan_digest_changes_with_what_is_planned_and_not_otherwise() {
         base.digest(),
         plan(&sources("two\n"), &StoreSnapshot::default()).digest()
     );
-    let held = Disk {
-        files: BTreeMap::from([(name("a.md"), b"x".to_vec())]),
-        index: None,
-    };
+    let held = Disk::new(BTreeMap::from([(name("a.md"), b"x".to_vec())]), None);
     assert_ne!(
         base.digest(),
         plan(&sources("one\n"), &held.snapshot()).digest()
@@ -304,10 +471,7 @@ fn a_store_note_is_the_same_by_its_recorded_hash_when_its_bytes_changed() {
     let source = b"body\n";
     let migrated = with_provenance(source, &folder(ACCOUNT_A).join(&name("a.md")));
     let edited = [migrated.as_slice(), b"more\n"].concat();
-    let store = Disk {
-        files: BTreeMap::from([(name("a.md"), edited)]),
-        index: None,
-    };
+    let store = Disk::new(BTreeMap::from([(name("a.md"), edited)]), None);
     let plan = plan(
         &[read(ACCOUNT_A, vec![note("a.md", "body\n")])],
         &store.snapshot(),
@@ -315,19 +479,36 @@ fn a_store_note_is_the_same_by_its_recorded_hash_when_its_bytes_changed() {
     assert_eq!(action_of(&plan, ACCOUNT_A, "a.md"), Some(&Action::Same));
 }
 
-/// The index line of a kept-both note names the original and links the suffixed copy.
+/// The index line of a kept-both note names the original and links the suffixed copy, the target
+/// in `<...>` so a name with a space or a parenthesis is still one link.
 #[test]
 fn the_keep_both_line_names_the_original_and_links_the_copy() {
     assert_eq!(
         keep_both_line(&name("a.md"), &name("a.alz-ba7816bf.md")),
-        "- [a.md (migrated copy)](a.alz-ba7816bf.md)"
+        "- [a.md (migrated copy)](<a.alz-ba7816bf.md>)"
+    );
+    assert_eq!(
+        keep_both_line(&name("a [b] (c).md"), &name("a [b] (c).alz-ba7816bf.md")),
+        "- [a \\[b\\] (c).md (migrated copy)](<a [b] (c).alz-ba7816bf.md>)"
+    );
+    assert_eq!(
+        keep_both_line(&name("x<y>\\z).md"), &name("x<y>\\z).alz-ba7816bf.md")),
+        "- [x<y>\\\\z).md (migrated copy)](<x\\<y\\>\\\\z).alz-ba7816bf.md>)"
     );
 }
 
 // ---- Generators -----------------------------------------------------------------------------
 
 fn note_names() -> impl Strategy<Value = &'static str> {
-    prop::sample::select(vec!["a.md", "b.md", "c.md", "MEMORY.md"])
+    prop::sample::select(vec![
+        "a.md",
+        "b.md",
+        "c.md",
+        "A.md",
+        "B.md",
+        "MEMORY.md",
+        "memory.md",
+    ])
 }
 
 fn contents() -> impl Strategy<Value = String> {
@@ -338,9 +519,12 @@ fn contents() -> impl Strategy<Value = String> {
         "y\n".to_owned(),
         "---\nname: x\n---\nbody\n".to_owned(),
         "---\nname: y\n---\nbody\n".to_owned(),
+        "---\r\nname: x\r\n---\r\nbody\r\n".to_owned(),
+        "\u{feff}---\nname: x\n---\nbody\n".to_owned(),
         "no front\n".to_owned(),
         "- [a](a.md)\n\n- [b](b.md)\n".to_owned(),
         "- [b](b.md)  \n- [c](c.md)".to_owned(),
+        "\u{feff}- [a](a.md)\n- [z](z.md)\n".to_owned(),
         keyed,
         SECRET.to_owned(),
     ])
@@ -386,25 +570,61 @@ fn sources() -> impl Strategy<Value = Vec<SourceRead>> {
         "~/.claude-alt/projects/-x/memory/",
     ]);
     prop::collection::vec((folders, entries()), 0..4).prop_map(|folders| {
-        let mut seen = std::collections::BTreeSet::new();
         folders
             .into_iter()
-            .filter(|(folder, _)| seen.insert(*folder))
+            .fold(
+                Vec::new(),
+                |kept: Vec<(&str, Vec<SourceEntry>)>, (folder, entries)| {
+                    if kept.iter().any(|(seen, _)| *seen == folder) {
+                        kept
+                    } else {
+                        kept.into_iter().chain([(folder, entries)]).collect()
+                    }
+                },
+            )
+            .into_iter()
             .map(|(folder, entries)| read(folder, entries))
             .collect()
     })
 }
 
+/// The files of a store: plain notes with case variants, and notes named `<stem>.alz-<h>.md` that
+/// hold the content `<h>` was taken from or other content, so the suffixed-name branches of the
+/// plan (same, and name taken) are reached.
+fn disk_files() -> impl Strategy<Value = BTreeMap<NoteName, Vec<u8>>> {
+    let plain = prop::collection::btree_map(
+        prop::sample::select(vec!["a.md", "b.md", "c.md", "A.md", "B.md"]).prop_map(name),
+        contents().prop_map(String::into_bytes),
+        0..4,
+    );
+    let suffixed = prop::collection::vec(
+        (
+            prop::sample::select(vec!["a.md", "b.md", "c.md", "A.md"]),
+            contents(),
+            contents(),
+        ),
+        0..3,
+    )
+    .prop_map(|files| {
+        files
+            .into_iter()
+            .map(|(stem, taken_from, held)| {
+                (
+                    name(stem).suffixed(&NoteDigest::of(taken_from.as_bytes())),
+                    held.into_bytes(),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    (plain, suffixed).prop_map(|(plain, suffixed)| plain.into_iter().chain(suffixed).collect())
+}
+
 fn disks() -> impl Strategy<Value = Disk> {
     (
-        prop::collection::btree_map(
-            prop::sample::select(vec!["a.md", "b.md", "c.md"]).prop_map(name),
-            contents().prop_map(String::into_bytes),
-            0..3,
-        ),
+        disk_files(),
         proptest::option::of(contents().prop_map(String::into_bytes)),
     )
-        .prop_map(|(files, index)| Disk { files, index })
+        .prop_map(|(files, index)| Disk::new(files, index))
 }
 
 fn notes_of(sources: &[SourceRead]) -> Vec<(&TildePath, &SourceNote)> {
@@ -424,13 +644,20 @@ fn notes_of(sources: &[SourceRead]) -> Vec<(&TildePath, &SourceNote)> {
 }
 
 fn has_finding(note: &SourceNote) -> bool {
-    !secret::scan(&String::from_utf8_lossy(note.bytes())).is_empty()
+    !secret::scan_bytes(note.bytes()).is_empty()
 }
 
+/// The lines of an index that are not blank, each without a byte order mark and trailing white
+/// space: the form in which the merge compares lines.
 fn non_blank_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
     bytes
         .split(|byte| *byte == b'\n')
-        .map(|line| line.trim_ascii_end().to_vec())
+        .map(|line| {
+            line.strip_prefix(&[0xEF, 0xBB, 0xBF][..])
+                .unwrap_or(line)
+                .trim_ascii_end()
+                .to_vec()
+        })
         .filter(|line| !line.is_empty())
         .collect()
 }
@@ -465,29 +692,35 @@ proptest! {
                 prop_assert!(held || skipped, "{:?} from {from}", note.name());
             }
         }
-        for entry in sources.iter().filter_map(|s| match &s.read { FolderRead::Entries(e) => Some((&s.folder, e)), FolderRead::OutsideAccounts => None }) {
-            for unread in entry.1.iter().filter(|e| matches!(e, SourceEntry::Unread { .. })) {
+        for (from, entries) in sources.iter().filter_map(|s| match &s.read {
+            FolderRead::Entries(e) => Some((&s.folder, e)),
+            FolderRead::OutsideAccounts => None,
+        }) {
+            for unread in entries.iter().filter(|e| matches!(e, SourceEntry::Unread { .. })) {
                 prop_assert!(matches!(
-                    action_of(&planned, entry.0.as_str(), unread.name()),
+                    action_of(&planned, from.as_str(), unread.name()),
                     Some(Action::Skip(SkipReason::Unread(_)))
                 ));
             }
         }
     }
 
-    /// Law 2, no overwrite: every store file is byte-identical after apply, and no file the plan
-    /// creates exists before or is created twice.
+    /// Law 2, no overwrite: every store file is byte-identical after apply, no file the plan
+    /// creates has the name, or a case variant of the name, of a file that exists or that the plan
+    /// creates earlier, and no file is created as the index.
     #[test]
     fn no_store_file_is_overwritten(sources in sources(), before in disks()) {
         let planned = plan(&sources, &before.snapshot());
         let after = before.applied(&planned);
+        prop_assert_eq!(after.overwrites, 0);
         for (file, bytes) in &before.files {
             prop_assert_eq!(after.files.get(file), Some(bytes));
         }
         let targets: Vec<&NoteName> = planned.new_files().map(super::NewFile::name).collect();
-        prop_assert_eq!(targets.iter().collect::<std::collections::BTreeSet<_>>().len(), targets.len());
+        let folded: BTreeSet<_> = targets.iter().map(|target| target.folded()).collect();
+        prop_assert_eq!(folded.len(), targets.len());
         for target in targets {
-            prop_assert!(!before.files.contains_key(target), "{target}");
+            prop_assert!(before.files.keys().all(|held| held.folded() != target.folded()), "{target}");
             prop_assert!(!target.is_index());
         }
         if let Some(old) = &before.index {
@@ -508,7 +741,8 @@ proptest! {
     }
 
     /// Law 4, order independence: the plan, its digest included, does not depend on the order in
-    /// which the entries of a folder are listed.
+    /// which the entries of a folder are listed. (The order of the folders does matter, and is
+    /// the order of the account folders.)
     #[test]
     fn the_order_of_entries_within_a_folder_does_not_matter(
         sources in sources(),
@@ -542,7 +776,17 @@ proptest! {
 fn index_texts() -> impl Strategy<Value = Vec<u8>> {
     (
         prop::collection::vec(
-            prop::sample::select(vec!["a", "b", "c", "", "  ", "a  ", "- [x](x.md)"]),
+            prop::sample::select(vec![
+                "a",
+                "b",
+                "c",
+                "",
+                "  ",
+                "a  ",
+                "\u{feff}a",
+                "\u{feff}",
+                "- [x](x.md)",
+            ]),
             0..7,
         ),
         any::<bool>(),
@@ -562,7 +806,7 @@ fn doubled_blank_lines(bytes: &[u8]) -> usize {
         .strip_suffix(b"\n")
         .unwrap_or(bytes)
         .split(|byte| *byte == b'\n')
-        .map(|line| line.trim_ascii_end().is_empty())
+        .map(|line| non_blank_lines(line).is_empty())
         .collect();
     lines
         .windows(2)
@@ -572,13 +816,13 @@ fn doubled_blank_lines(bytes: &[u8]) -> usize {
 
 proptest! {
     /// Law 5, the index: the store's index is a prefix of the result; each source line and each
-    /// extra line is in it (trailing white space ignored); merging twice equals merging once; no
-    /// blank line is doubled.
+    /// extra line is in it (a byte order mark and trailing white space ignored); merging twice
+    /// equals merging once; no blank line is doubled.
     #[test]
     fn the_index_merge_keeps_the_store_adds_each_line_once_and_is_idempotent(
         store in proptest::option::of(index_texts()),
         sources in prop::collection::vec(index_texts(), 0..4),
-        extra in prop::collection::vec(prop::sample::select(vec!["- [k](k.alz-12345678.md)".to_owned(), "a".to_owned()]), 0..3),
+        extra in prop::collection::vec(prop::sample::select(vec!["- [k](<k.alz-12345678.md>)".to_owned(), "a".to_owned()]), 0..3),
     ) {
         let refs: Vec<&[u8]> = sources.iter().map(Vec::as_slice).collect();
         let merged = merge_index(store.as_deref(), &refs, &extra);
@@ -618,86 +862,256 @@ fn an_index_without_a_final_line_feed_gets_one_before_an_added_line() {
     assert_eq!(merged.added(), 1);
 }
 
+/// Spec §7.14 "The plan": a UTF-8 byte order mark is ignored when index lines are compared, and an
+/// added line never carries one into the middle of the index.
+#[test]
+fn a_byte_order_mark_is_ignored_when_index_lines_are_compared() {
+    let bom = "\u{feff}";
+    let store = format!("{bom}- [a](a.md)\n");
+    let same = merge_index(Some(store.as_bytes()), &[b"- [a](a.md)\n".as_slice()], &[]);
+    assert_eq!(same.bytes(), store.as_bytes());
+    let source = format!("{bom}- [a](a.md)\n{bom}- [b](b.md)\n");
+    let added = merge_index(Some(b"- [a](a.md)\n"), &[source.as_bytes()], &[]);
+    assert_eq!(added.bytes(), b"- [a](a.md)\n- [b](b.md)\n");
+}
+
 // ---- Law 6: provenance ---------------------------------------------------------------------
 
-proptest! {
-    /// Law 6, provenance: the recorded hash of `with_provenance(b)` is the SHA-256 of `b`, the
-    /// rest of the note is byte for byte what it was, and a second pass changes nothing.
-    #[test]
-    fn provenance_records_the_source_hash_and_keeps_the_rest(
-        note in "(---\n([a-z]{1,3}: [a-z]{1,3}\n){0,2}---\n)?[a-z \n]{0,12}",
-        quote in any::<bool>(),
-    ) {
-        let from = folder(if quote { "~/it's/a/" } else { ACCOUNT_A }).join(&name("a.md"));
-        let out = with_provenance(note.as_bytes(), &from);
-        prop_assert_eq!(recorded_hash(&out), Some(NoteDigest::of(note.as_bytes())));
-        let out_text = String::from_utf8(out.clone()).expect("utf-8");
-        let inserted = format!(
-            "alz_migrated_from: '{}'\nalz_source_sha256: {}\n",
-            from.as_str().replace('\'', "''"),
-            NoteDigest::of(note.as_bytes())
-        );
-        let in_existing = out_text.replacen(&inserted, "", 1) == note;
-        let own = out_text == format!("---\n{inserted}---\n{note}");
-        prop_assert!(in_existing ^ own, "{out_text:?}");
-        prop_assert_eq!(with_provenance(&out, &from), out);
+/// The shape of a note for the provenance laws: an optional UTF-8 byte order mark, a line ending,
+/// and a frontmatter that is absent, closed or left open, then a body.
+#[derive(Debug, Clone)]
+struct Shape {
+    bom: bool,
+    eol: &'static str,
+    front: Option<(Vec<&'static str>, bool)>,
+    body: &'static str,
+}
+
+impl Shape {
+    fn bom(&self) -> &'static str {
+        if self.bom { "\u{feff}" } else { "" }
+    }
+
+    fn opening(&self) -> String {
+        format!("---{}", self.eol)
+    }
+
+    fn fields(&self, fields: &[&str]) -> String {
+        fields
+            .iter()
+            .map(|field| [field, self.eol].concat())
+            .collect()
+    }
+
+    /// The note, with `extra` lines among the fields of a closed frontmatter.
+    fn note(&self, extra: &[&str]) -> String {
+        let front = self
+            .front
+            .as_ref()
+            .map_or_else(String::new, |(fields, closed)| {
+                let all: Vec<&str> = fields.iter().chain(extra).copied().collect();
+                let closing = if *closed {
+                    self.opening()
+                } else {
+                    String::new()
+                };
+                format!("{}{}{closing}", self.opening(), self.fields(&all))
+            });
+        format!("{}{front}{}", self.bom(), self.body)
+    }
+
+    /// What §7.14 "Provenance" says the copy of the note is, given the two lines to insert (for
+    /// the line ending it is given): after the opening line of a closed frontmatter, with the
+    /// byte order mark first; otherwise a frontmatter of its own after the mark, then the note.
+    fn expected(&self, inserted: impl Fn(&str) -> String) -> String {
+        match &self.front {
+            Some((fields, true)) => format!(
+                "{}{}{}{}{}{}",
+                self.bom(),
+                self.opening(),
+                inserted(self.eol),
+                self.fields(fields),
+                self.opening(),
+                self.body
+            ),
+            Some((_, false)) | None => format!(
+                "{}---\n{}---\n{}",
+                self.bom(),
+                inserted("\n"),
+                self.note(&[]).strip_prefix(self.bom()).unwrap_or_default()
+            ),
+        }
     }
 }
 
+/// Bodies after a closed frontmatter: anything, fences included.
+const BODIES_AFTER_CLOSED: [&str; 6] = [
+    "",
+    "text\n",
+    "text\n---\nmore\n",
+    "---\nin the body\n---\n",
+    "--- not a fence\nx\n",
+    "no final newline",
+];
+/// Bodies of a note with no frontmatter: the first line is not a fence, a later one may be.
+const BODIES_WITHOUT_FRONT: [&str; 5] = [
+    "",
+    "text\n",
+    "text\n---\nmore\n",
+    "--- not a fence\nx\n",
+    "no final newline",
+];
+/// Bodies of a note whose frontmatter is left open: no fence line at all.
+const BODIES_AFTER_OPEN: [&str; 4] = ["", "text\n", "--- not a fence\nx\n", "no final newline"];
+
+fn shapes() -> impl Strategy<Value = Shape> {
+    let fields = prop::collection::vec(
+        prop::sample::select(vec!["name: x", "k: v", "tags: [a, b]", "description: it's"]),
+        0..3,
+    );
+    (
+        any::<bool>(),
+        prop::sample::select(vec!["\n", "\r\n"]),
+        proptest::option::of((fields, any::<bool>())),
+    )
+        .prop_flat_map(|(bom, eol, front)| {
+            let bodies = match &front {
+                Some((_, true)) => BODIES_AFTER_CLOSED.to_vec(),
+                Some((_, false)) => BODIES_AFTER_OPEN.to_vec(),
+                None => BODIES_WITHOUT_FRONT.to_vec(),
+            };
+            prop::sample::select(bodies).prop_map(move |body| Shape {
+                bom,
+                eol,
+                front: front.clone(),
+                body,
+            })
+        })
+}
+
 proptest! {
-    /// Law 6, no doubled key: a note that already has `alz_migrated_from` gets exactly one, the
-    /// new one, at the top of its frontmatter; the other lines and the body are unchanged.
+    /// Law 6, provenance: the recorded hash of `with_provenance(b)` is the SHA-256 of `b`, the
+    /// copy is the note with the two keys inserted as §7.14 says (after the opening line of a
+    /// closed frontmatter, else in a frontmatter of its own, a leading byte order mark first, the
+    /// line ending of the opening line), and a second pass changes nothing.
     #[test]
-    fn an_existing_migrated_from_key_is_replaced_and_the_rest_kept(
-        before in prop::collection::vec("[a-z]{1,3}: [a-z]{1,3}\n", 0..3),
-        old in "[a-z]{1,3}",
-        after in prop::collection::vec("[a-z]{1,3}: [a-z]{1,3}\n", 0..3),
-        body in "[a-z \n]{0,12}",
-    ) {
-        let others = format!("{}{}", before.concat(), after.concat());
-        let note = format!("---\n{}alz_migrated_from: {old}\n{}---\n{body}", before.concat(), after.concat());
-        let from = folder(ACCOUNT_A).join(&name("a.md"));
-        let out = String::from_utf8(with_provenance(note.as_bytes(), &from)).expect("utf-8");
-        let inserted = format!(
-            "alz_migrated_from: '{from}'\nalz_source_sha256: {}\n",
-            NoteDigest::of(note.as_bytes())
+    fn provenance_records_the_source_hash_and_keeps_the_rest(shape in shapes(), quote in any::<bool>()) {
+        let note = shape.note(&[]);
+        let from = folder(if quote { "~/it's/a/" } else { ACCOUNT_A }).join(&name("a.md"));
+        let digest = NoteDigest::of(note.as_bytes());
+        let inserted = |ending: &str| format!(
+            "alz_migrated_from: '{}'{ending}alz_source_sha256: {digest}{ending}",
+            from.as_str().replace('\'', "''")
         );
-        prop_assert_eq!(&out, &format!("---\n{inserted}{others}---\n{body}"));
-        prop_assert_eq!(out.matches("alz_migrated_from").count(), 1);
-        prop_assert_eq!(recorded_hash(out.as_bytes()), Some(NoteDigest::of(note.as_bytes())));
+        let out = with_provenance(note.as_bytes(), &from);
+        prop_assert_eq!(recorded_hash(&out), Some(digest));
+        prop_assert_eq!(String::from_utf8(out.clone()).expect("utf-8"), shape.expected(inserted));
+        prop_assert_eq!(with_provenance(&out, &from), out);
+    }
+
+    /// Law 6, no doubled key: a note whose closed frontmatter already has `alz_migrated_from` or
+    /// an `alz_source_sha256` that is not a hash (with continuation lines) gets each key once,
+    /// the new ones, at the top; the other lines and the body are unchanged.
+    #[test]
+    fn an_existing_key_without_a_valid_hash_is_replaced_and_the_rest_kept(
+        mut shape in shapes(),
+        stray in prop::collection::vec(
+            prop::sample::select(vec![
+                "alz_migrated_from: old",
+                "alz_migrated_from: >-\n  folded\n  more",
+                "alz_source_sha256: nope",
+                "alz_source_sha256:\n  continued",
+                "alz_source_sha256: ABCDEF",
+            ]),
+            1..4,
+        ),
+    ) {
+        shape.front = Some((shape.front.map_or_else(Vec::new, |(fields, _)| fields), true));
+        let note = shape.note(&stray);
+        let from = folder(ACCOUNT_A).join(&name("a.md"));
+        let digest = NoteDigest::of(note.as_bytes());
+        let inserted = |ending: &str| format!(
+            "alz_migrated_from: '{from}'{ending}alz_source_sha256: {digest}{ending}"
+        );
+        let out = String::from_utf8(with_provenance(note.as_bytes(), &from)).expect("utf-8");
+        prop_assert_eq!(&out, &shape.expected(inserted));
+        prop_assert_eq!(out.matches("alz_migrated_from:").count(), 1);
+        prop_assert_eq!(out.matches("alz_source_sha256:").count(), 1);
+    }
+}
+
+/// Spec §7.14 "Provenance": a note that already records a valid `alz_source_sha256` is copied
+/// unchanged, whatever its other lines.
+#[test]
+fn a_note_that_records_a_valid_hash_is_unchanged_in_every_shape() {
+    let recorded = NoteDigest::of(b"origin");
+    for eol in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            let note = format!(
+                "{bom}---{eol}name: x{eol}alz_source_sha256: {recorded}{eol}alz_migrated_from: 'x'{eol}---{eol}body"
+            );
+            let from = folder(ACCOUNT_A).join(&name("a.md"));
+            assert_eq!(with_provenance(note.as_bytes(), &from), note.as_bytes());
+        }
     }
 }
 
 // ---- Law 7: the key ------------------------------------------------------------------------
 
+/// The components of a root path: any characters but `/` and NUL, and never `.` or `..`.
+fn root_components() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec(
+        prop::collection::vec(any::<char>(), 1..8).prop_map(|chars| {
+            let component: String = chars
+                .into_iter()
+                .map(|c| if c == '/' || c == '\0' { 'x' } else { c })
+                .collect();
+            if component == "." || component == ".." {
+                format!("{component}x")
+            } else {
+                component
+            }
+        }),
+        0..40,
+    )
+}
+
 proptest! {
-    /// Law 7, the key: only `[A-Za-z0-9-]`; up to 200 characters, the same length as the input in
-    /// UTF-16 units; longer refuses.
+    /// Law 7, the key: built from the components of the root joined with `/` (empty parts and a
+    /// trailing `/` do not count); only `[A-Za-z0-9-]`; up to 200 characters, the same length as
+    /// that path in UTF-16 units; longer refuses.
     #[test]
     fn the_key_has_only_letters_digits_and_dashes_and_the_length_of_the_root(
-        root in prop::collection::vec(any::<char>(), 0..260).prop_map(|chars| chars.into_iter().filter(|c| *c != '\0').collect::<String>()),
+        components in root_components(),
+        doubled in any::<bool>(),
+        trailing in prop::sample::select(vec!["", "/", "//"]),
     ) {
-        let absolute = AbsolutePath::try_from(format!("/{root}").as_str()).expect("an absolute path");
-        let units = absolute.as_str().encode_utf16().count();
+        let separator = if doubled { "//" } else { "/" };
+        let written = format!("/{}{trailing}", components.join(separator));
+        let normal = format!("/{}", components.join("/"));
+        let units = normal.encode_utf16().count();
+        let absolute = AbsolutePath::try_from(written.as_str()).expect("an absolute path");
         match ProjectKey::of_root(&absolute) {
             Ok(key) => {
                 prop_assert!(units <= MAX_KEY_LENGTH);
                 prop_assert!(key.as_str().chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
                 prop_assert_eq!(key.as_str().len(), units);
+                let plain = AbsolutePath::try_from(normal.as_str()).expect("an absolute path");
+                prop_assert_eq!(Ok(key), ProjectKey::of_root(&plain));
             }
-            Err(super::KeyProblem::TooLong { length }) => {
+            Err(KeyProblem::TooLong { length }) => {
                 prop_assert!(units > MAX_KEY_LENGTH);
                 prop_assert_eq!(length, units);
             }
-            Err(super::KeyProblem::NotOneComponent) => prop_assert!(false, "of_root never says this"),
+            Err(problem) => prop_assert!(false, "of_root said {problem:?} for a normal path"),
         }
     }
 
     /// The key keeps every letter and digit where it was, so two roots share a key only when
     /// they differ in characters that become `-`.
     #[test]
-    fn letters_and_digits_stay_where_they_were(root in "[A-Za-z0-9./_ -]{1,40}") {
-        let absolute = AbsolutePath::try_from(format!("/{root}").as_str()).expect("an absolute path");
+    fn letters_and_digits_stay_where_they_were(root in "(/[A-Za-z0-9_ -]{1,8}){1,5}") {
+        let absolute = AbsolutePath::try_from(root.as_str()).expect("an absolute path");
         let key = ProjectKey::of_root(&absolute).expect("a short key");
         for (from, to) in absolute.as_str().chars().zip(key.as_str().chars()) {
             prop_assert_eq!(to, if from.is_ascii_alphanumeric() { from } else { '-' });
@@ -717,8 +1131,11 @@ proptest! {
 /// Spec §7.14 "Secrets": a finding is reported by rule and never by its text.
 #[test]
 fn a_secret_finding_prints_the_rule_and_never_the_text() {
-    let finding = SkipReason::SecretFinding(secret::scan(SECRET));
+    let finding = SkipReason::SecretFinding(
+        Findings::of(&secret::scan(SECRET)).expect("the scan finds the key"),
+    );
     let printed = format!("{finding:?} {finding}");
     assert!(printed.contains("AWS access key id"), "{printed}");
     assert!(!printed.contains("AKIA"), "{printed}");
+    assert_eq!(Findings::of(&[]), None);
 }
