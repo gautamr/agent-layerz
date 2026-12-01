@@ -1,8 +1,10 @@
 //! The merge of the `MEMORY.md` indexes (spec §7.14 "The plan"). Lines are bytes: an index is
 //! never required to be UTF-8, and a line is added as it was written.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use crate::leak_guard::text::{MalformedUtf16, strict_utf16};
 use crate::memory::migrate::NoteName;
 
 /// The result of merging indexes.
@@ -50,6 +52,21 @@ pub fn keep_both_line(original: &NoteName, kept_as: &NoteName) -> String {
         escaped(original.as_str(), &['\\', '[', ']']),
         escaped(kept_as.as_str(), &['\\', '<', '>'])
     )
+}
+
+/// An index that starts with a UTF-16 byte order mark but is not well-formed UTF-16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct UndecodableIndex;
+
+/// The index `bytes` as UTF-8 bytes: unchanged when it is not UTF-16, and the text of a
+/// well-formed UTF-16 index (the byte order mark left out) otherwise. A merge works on lines of
+/// bytes split at `0x0A`, which are not lines in UTF-16, so a UTF-16 index is converted first.
+pub(super) fn utf8_index(bytes: &[u8]) -> Result<Cow<'_, [u8]>, UndecodableIndex> {
+    match strict_utf16(bytes) {
+        None => Ok(Cow::Borrowed(bytes)),
+        Some(Ok(text)) => Ok(Cow::Owned(text.into_bytes())),
+        Some(Err(MalformedUtf16)) => Err(UndecodableIndex),
+    }
 }
 
 fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
