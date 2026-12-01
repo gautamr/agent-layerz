@@ -8,6 +8,13 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ### Added
 
+- `alz memory migrate [--apply <plan>]` copies a developer's existing Claude memory notes from the
+  account folders into the project store (TASK-153.9.3, decision-51), for a person at a terminal
+  outside an agent session (there is no `--yes`). The dry run prints the key, each folder it reads
+  and every note it would copy, keep under a suffixed name or skip with the reason; `--apply <plan>`
+  applies exactly that plan. It never overwrites a store file, merges `MEMORY.md`, adds provenance
+  to each copied note, skips a note with a secret finding (exit 1) and backs up the store's
+  `MEMORY.md` and a ledger first. Needs `memory.id`; the stack is read from the layer cache.
 - `docs/teammate-guide.md`, linked from the README: how a teammate who never runs `alz` works in a
   repository it built, for people new to Claude Code, Windows first (TASK-151.4). It covers Git for
   Windows, the first session, the generated files, how to ask for a change and troubleshooting.

@@ -409,8 +409,38 @@ choose. Needs agent-layerz 0.3.0.
 Once a repository sets `memory.id`, Claude loads memory only from the project store. The notes you
 built up before sit in each account folder, in `projects/<key>/memory/`. They are not lost, but
 Claude no longer loads them. Copy them into the store before the first build or pull that sets
-`memory.id`, or before you next start Claude in the repository. The copy is by hand for now, so it
-is the same for teammates who never run `alz`. Nothing below deletes or edits the originals.
+`memory.id`, or before you next start Claude in the repository. If you run `alz`, use the command
+below. The by-hand steps after it are for teammates who never run `alz`. Neither deletes or edits
+the originals.
+
+`alz build` and `alz doctor` warn once for each account folder that holds notes the store lacks
+(`warning [memory-migrate]`), and `alz memory migrate` moves them. Run it yourself in a terminal
+window, outside an agent session: it reads your notes, so it refuses to run for an agent, and it has
+no `--yes`. It needs `memory.id` in `layer.yaml` and the layer cache, so run `alz build` once first
+if it says to. It plans first and writes nothing:
+
+```sh
+alz memory migrate
+```
+
+The plan names the key, each folder it reads and every note: `copy`, `same` (the store already has
+it), `keep both` (the name is taken by other content, so the note goes in as
+`<name>.alz-<hash>.md` with a line in `MEMORY.md`) or `skip` with the reason. A note that holds a
+credential is skipped, named by the kind of finding and never its text, and the run then exits 1
+after it has done the rest. The plan ends with the line to run next, with a 12-digit plan:
+
+```sh
+alz memory migrate --apply 0123456789ab
+```
+
+`--apply` plans again and applies only if the plan is still the one you saw; otherwise it prints the
+new plan and changes nothing. It never overwrites a file in the store. It adds provenance to each
+copied note (`alz_migrated_from`, `alz_source_sha256`), adds the index lines the store lacks to
+`MEMORY.md`, and first saves the store's `MEMORY.md` and a ledger of what it adds in
+`<store>/.alz/backup/<time>/`; to undo a run, restore that `MEMORY.md` and remove the files the
+ledger lists. A second run finds nothing to do. The originals are never changed. Folders that
+`projects/` links share are read once. It refuses a key it cannot name (a key over 200
+characters) and says to follow the steps below.
 
 1. **Find the key.** Take the root path of the repository's main worktree. Write every character
    that is not an ASCII letter or digit as `-`, and keep the case. `/Users/me/src/my.repo` gives
@@ -464,7 +494,7 @@ is the same for teammates who never run `alz`. Nothing below deletes or edits th
    `MEMORY.md` as above. These Windows steps are UNVERIFIED: how Windows expands `~` in the store
    path has not been checked either (TASK-151.8).
 
-A later release will do these steps for you, with a dry run first.
+Those are the steps `alz memory migrate` does for you, with a dry run first.
 
 ### Commit identity
 

@@ -41,12 +41,21 @@ run `mise run alz:build`. Never edit generated files.
 - Content of the repository being built is untrusted: `layer.yaml`, `layer.lock`, remote layers.
   Validate it before it reaches the file system or a subprocess.
 - Every write and delete goes through the repository-root capability. Outside the repo, alz writes only the layer
-  cache (`~/.cache/agent-layerz`) and `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`
+  cache (`~/.cache/agent-layerz`), `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`
   with its lock and temporary file, which only `alz account allow` writes, through
-  the state-directory capability of `alz-io`. That file never lies inside the repo, an account folder
+  the state-directory capability of `alz-io`, and this repository's project store
+  (`~/.local/share/agent-layerz/memory/<client>/<id>/`), which only `alz memory migrate` writes,
+  through the store capability of `alz-io`, which also removes its own lock file and temporary
+  file. `allowed.yaml` never lies inside the repo, an account folder
   or a git work tree or, for a linked `allowed.yaml`, the directory of its real path, which
-  passes the same checks; missing parent folders are created with mode 0700. Account folders
-  are read for names only.
+  passes the same checks; the store's real path passes them too, and missing parent folders of
+  either are created with mode 0700 (the store's files with mode 0600). Account folders
+  are read for names only, with one exception: `alz memory migrate` alone opens and reads the
+  regular `*.md` files directly inside `<account>/projects/<key>/memory/`, for this repository's key
+  only, in the account folders `alz doctor` counts. The path to that folder may pass through links
+  only when the folder's real path lies in an account folder, and the real path is then opened
+  with no link at all (each folder and each note with `O_NOFOLLOW`). It never writes, renames or
+  deletes anything in an account folder.
 - Builds are deterministic: same inputs, byte-identical output.
 - Never overwrite a file the tool did not generate. Security only gets stricter down the stack.
 
