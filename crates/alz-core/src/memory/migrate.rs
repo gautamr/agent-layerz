@@ -26,10 +26,11 @@ pub use index::{MergedIndex, keep_both_line, merge_index};
 pub use key::{KeyProblem, MAX_KEY_LENGTH, ProjectKey};
 pub use note_name::{INDEX_NAME, MAX_NOTE_NAME_BYTES, NoteName, NoteNameError};
 pub use plan::{
-    Action, Findings, IndexChange, MigrationPlan, NewFile, PlannedEntry, SkipReason, Subject, plan,
+    Action, Findings, IndexChange, IndexRefusal, IndexWrite, MigrationPlan, NewFile, PlannedEntry,
+    SkipReason, Subject, plan,
 };
 pub use plan_digest::{PlanDigest, PlanDigestError};
 pub use provenance::{recorded_hash, with_provenance};
-pub use snapshot::{StoreFile, StoreSnapshot};
+pub use snapshot::{SnapshotError, StoreFile, StoreSnapshot};
 pub use source::{FolderRead, MAX_NOTE_BYTES, SourceEntry, SourceNote, SourceRead, Unread};
 pub use tilde_path::{TildePath, TildePathError};

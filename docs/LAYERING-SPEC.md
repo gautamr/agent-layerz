@@ -274,7 +274,9 @@ and protected paths (§4.5) are compared after case folding: two paths are the s
 forms are equal after ASCII lower-casing, as on a file system that ignores case (APFS, NTFS). So
 `É` and `é` fold together (NFD splits off the accent), while letters with no ASCII base, such as
 Greek sigma, stay apart. Two outputs of one build whose paths fold to the same path are an
-error: a passthrough file is the error `passthrough` (§7.11), and the generated file is kept.
+error: a passthrough file is the error `passthrough` (§7.11), and the generated file is kept. This
+is the fold of build outputs only: `alz memory migrate` compares note names with a wider fold of its
+own (§7.14 "Migrating existing memory"), and the two are not to be merged.
 
 **What the writer compares.** A file is read for the comparison up to 1 MiB (1048576 bytes); an
 entry that is longer is a collision with the message `is larger than 1048576 bytes, which alz does
@@ -2940,7 +2942,12 @@ store's files, so the same inputs always give the same plan, whatever the order 
 entries of a folder are listed on disk. The order of the folders does matter: it is the order of
 the account folders above. Names are compared as a file system that ignores case sees them, after
 Unicode normalisation form C and lower-casing (macOS and Windows file systems are case-insensitive,
-and APFS also ignores the normalisation form): `Foo.md` and `foo.md` are one name here. For each
+and APFS also ignores the normalisation form): `Foo.md` and `foo.md` are one name here. This is
+not the fold of §4.3 (NFD, then ASCII lower case), and the two stay apart on purpose: §4.3 decides
+which paths of a build collide or are protected, so a wrong join refuses a build or hides a file
+and the narrow rule is part of what a build writes; here a wrong join only keeps a second copy,
+while a missed one could let a write replace a note on a case-insensitive file system, so the rule
+errs wide. For each
 source note, in folder order and then name order, exactly one of:
 - *copy*: the store has no file of that name, and no earlier source note of that name was planned;
 - *same*: the store, or an earlier source note, already holds that content under that name: its
@@ -2956,7 +2963,14 @@ source note, in folder order and then name order, exactly one of:
 
 `MEMORY.md`, and every name that is the same name by the comparison above (`memory.md`), is the
 index and is merged instead; a store file with such a name is the store's index, never a note, so
-no note is copied over it. When the store has no index, the first source's is taken byte for byte;
+no note is copied over it. The store's index keeps the name it has: a store whose index is
+`memory.md` is merged into `memory.md` and no `MEMORY.md` is created beside it (a new index is
+`MEMORY.md`), and a store folder in which two files have such names is refused, because the
+index could not be told from the other. A source index that starts with a UTF-16 byte order mark
+is converted to UTF-8 text before it is merged, and one that is not well-formed UTF-16 is skipped,
+with that reason; an index in the store that starts with a UTF-16 byte order mark is left as it is,
+the plan says that no line can be added, and the notes are copied all the same. When the store has
+no index, the first source's is taken byte for byte (as UTF-8 text, when it was UTF-16);
 then each later one adds, in its order, each line that is not already in the result (a leading
 UTF-8 byte order mark and trailing white space ignored, and an added line never carries a mark),
 and a blank line only as the separator before a line that is added, and not when the result
