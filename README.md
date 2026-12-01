@@ -433,10 +433,11 @@ is the same for teammates who never run `alz`. Nothing below deletes or edits th
 
 3. **Find the store.** It is the path `alz ls` shows under `memory`, or the one in the Project
    memory line of `AGENTS.md`. Both name it from `~/`. `alz build` never creates it, so create it
-   yourself (this is a store for a client-less repository; yours may have another `<client>`):
+   yourself. Here `memory.id` is `my-repo` and the repository has no client layer, so the client
+   part is `_`; yours may differ:
 
    ```sh
-   mkdir -p -m 700 ~/.local/share/agent-layerz/memory/_/billing-api
+   mkdir -p -m 700 ~/.local/share/agent-layerz/memory/_/my-repo
    ```
 
 4. **Copy without overwriting.** On macOS and Linux, `cp -n` skips a file that is already there.
@@ -444,7 +445,7 @@ is the same for teammates who never run `alz`. Nothing below deletes or edits th
 
    ```sh
    src=~/.claude/projects/-Users-me-src-my-repo/memory
-   store=~/.local/share/agent-layerz/memory/_/billing-api
+   store=~/.local/share/agent-layerz/memory/_/my-repo
    cp -n "$src"/*.md "$store"/
    for f in "$src"/*.md; do
      cmp -s "$f" "$store/$(basename "$f")" || echo "differs: $f"
