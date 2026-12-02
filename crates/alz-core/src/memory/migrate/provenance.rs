@@ -111,14 +111,50 @@ pub fn recorded_hash(bytes: &[u8]) -> Option<NoteDigest> {
     NoteDigest::try_from(unquoted).ok()
 }
 
+/// The path that a copy's `alz_migrated_from` line records, when the line is exactly what
+/// [`with_provenance`] writes: the path in single quotes, a `'` doubled, from `~/`.
+fn recorded_path(line: &[u8]) -> Option<TildePath> {
+    let value = std::str::from_utf8(content(line))
+        .ok()?
+        .strip_prefix(MIGRATED_FROM)?
+        .strip_prefix(": '")?
+        .strip_suffix('\'')?;
+    TildePath::try_from(value.replace("''", "'").as_str()).ok()
+}
+
+/// `bytes` without the lines of alz's two provenance keys, with the indented lines that continue
+/// them, in its frontmatter; the note unchanged when it has no closed frontmatter or starts with
+/// a UTF-16 byte order mark. [`with_provenance`] drops the lines of those keys that the note
+/// already had, so a note and its copy have the same stripped bytes whatever the keys said
+/// before; this is what the "same" rule compares once the copy's recorded hash names the note
+/// (spec §7.14 "Round trips").
+#[must_use]
+pub(super) fn provenance_stripped(bytes: &[u8]) -> Vec<u8> {
+    if has_utf16_mark(bytes) {
+        return bytes.to_vec();
+    }
+    let (bom, text) = split_bom(bytes);
+    match frontmatter(text).and_then(|fm| text.split_at_checked(fm.after_opening)) {
+        Some((opening, rest)) => [
+            bom,
+            opening,
+            &without_keys(rest, &[MIGRATED_FROM, SOURCE_SHA256]),
+        ]
+        .concat(),
+        None => bytes.to_vec(),
+    }
+}
+
 /// The digest of the note that `bytes` is an unedited copy of: `Some(h)` only when `bytes` is
-/// exactly what [`with_provenance`] writes for a note whose SHA-256 is `h`, that is the note plus
-/// alz's two provenance keys and nothing else. The two key lines must follow the opening line
-/// directly, and removing them (with the frontmatter that `with_provenance` adds to a note that had
-/// none) must give bytes whose SHA-256 is the recorded `alz_source_sha256`. So a copy that was
-/// edited anywhere, in the body or in another frontmatter line, is not an unedited copy, whatever
-/// hash it records; and neither is a note that already recorded a hash of its own, which
-/// [`with_provenance`] leaves as it is (spec §7.14 "Provenance", "Round trips").
+/// exactly what [`with_provenance`] writes, for the path that its `alz_migrated_from` line
+/// records, for a note whose SHA-256 is `h`: the note plus alz's two provenance keys and nothing
+/// else. The two key lines must follow the opening line directly, and removing them (with the
+/// frontmatter that `with_provenance` adds to a note that had none) must give a note that
+/// provenance turns back into `bytes` byte for byte. So a copy that was edited anywhere, in the
+/// body or in another frontmatter line, is not an unedited copy, whatever hash it records; and
+/// neither is a note that already recorded a hash of its own, which [`with_provenance`] leaves as
+/// it is (spec §7.14 "Provenance", "Round trips"). A note whose original had key lines of its
+/// own, which provenance drops, is matched through `provenance_stripped` instead.
 #[must_use]
 pub fn unedited_copy_of(bytes: &[u8]) -> Option<NoteDigest> {
     if has_utf16_mark(bytes) {
@@ -134,6 +170,7 @@ pub fn unedited_copy_of(bytes: &[u8]) -> Option<NoteDigest> {
     let hashed = lines
         .next()
         .filter(|line| content(line).starts_with(format!("{SOURCE_SHA256}:").as_bytes()))?;
+    let from = recorded_path(migrated)?;
     let (_, rest) = text.split_at_checked(opening.len() + migrated.len() + hashed.len())?;
     // The frontmatter was the note's own, or `with_provenance` added one: drop its closing fence
     // and the opening line as well.
@@ -147,7 +184,9 @@ pub fn unedited_copy_of(bytes: &[u8]) -> Option<NoteDigest> {
     [Some(with_own_frontmatter), without_frontmatter]
         .into_iter()
         .flatten()
-        .any(|original| NoteDigest::of(&original) == recorded)
+        .any(|original| {
+            NoteDigest::of(&original) == recorded && with_provenance(&original, &from) == bytes
+        })
         .then_some(recorded)
 }
 
@@ -194,7 +233,7 @@ pub fn with_provenance(bytes: &[u8], from: &TildePath) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{recorded_hash, unedited_copy_of, with_provenance};
+    use super::{provenance_stripped, recorded_hash, unedited_copy_of, with_provenance};
     use crate::memory::migrate::{NoteDigest, TildePath};
 
     fn from() -> TildePath {
@@ -376,6 +415,48 @@ mod tests {
         assert_eq!(unedited_copy_of(own.as_bytes()), None);
         let utf16 = [0xFF, 0xFE, b'a', 0];
         assert_eq!(unedited_copy_of(&with_provenance(&utf16, &from())), None);
+    }
+
+    /// Spec §7.14 "Round trips": an unedited copy records a path from `~/` in the form provenance
+    /// writes, and rebuilding the copy from it gives the same bytes; any other `alz_migrated_from`
+    /// value, or one with a quote that is not doubled, is no unedited copy.
+    #[test]
+    fn a_copy_must_be_rebuilt_exactly_from_the_path_it_records() {
+        let note = b"---\nname: x\n---\nbody\n";
+        let quoted = with_provenance(note, &TildePath::try_from("~/it's/a.md").expect("a path"));
+        assert_eq!(unedited_copy_of(&quoted), Some(NoteDigest::of(note)));
+        let copy = text(&with_provenance(note, &from()));
+        for forged in [
+            "alz_migrated_from: '/abs/a.md'",
+            "alz_migrated_from: \"~/a.md\"",
+            "alz_migrated_from: '~/it's/a.md'",
+            "alz_migrated_from: ''",
+            "alz_migrated_from:   '~/a.md'",
+        ] {
+            let line = "alz_migrated_from: '~/.claude/projects/-x/memory/a.md'";
+            let bytes = copy.replacen(line, forged, 1).into_bytes();
+            assert_eq!(unedited_copy_of(&bytes), None, "{forged}");
+        }
+    }
+
+    /// The stripped bytes of a note leave out alz's two key lines and their continuation lines,
+    /// and nothing after the closing fence; a note with no closed frontmatter is as it was.
+    #[test]
+    fn stripping_provenance_drops_only_the_key_lines_of_the_frontmatter() {
+        let note = b"---\nalz_migrated_from: >-\n  old\nname: x\nalz_source_sha256: nope\n---\nalz_migrated_from: body\n";
+        assert_eq!(
+            text(&provenance_stripped(note)),
+            "---\nname: x\n---\nalz_migrated_from: body\n"
+        );
+        for plain in [
+            &b"alz_migrated_from: x\n"[..],
+            b"---\nalz_migrated_from: x\n",
+            &[0xFF, 0xFE, b'a', 0],
+        ] {
+            assert_eq!(provenance_stripped(plain), plain);
+        }
+        let copy = with_provenance(note, &from());
+        assert_eq!(provenance_stripped(&copy), provenance_stripped(note));
     }
 
     /// The path is written as a YAML single-quoted string, a `'` doubled (§10.2).

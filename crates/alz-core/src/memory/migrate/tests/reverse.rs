@@ -165,6 +165,144 @@ fn a_note_edited_since_it_was_copied_is_kept_both_ways() {
     ));
 }
 
+/// The two directions of a plan, with the folder each reads from.
+fn directions() -> [(Target, &'static str); 2] {
+    [(Target::Store, ACCOUNT_A), (to_account(), STORE)]
+}
+
+/// The action for note `a.md` when `source` is read from the folder of the direction and the
+/// target holds `held`.
+fn action_for(target: Target, from: &str, source: &[u8], held: &[u8]) -> Option<Action> {
+    let planned = plan_to(
+        target,
+        &from_disk(from, &disk_of(&[("a.md", source)])),
+        &disk_of(&[("a.md", held)]).snapshot(),
+    );
+    action_of(&planned, from, "a.md").cloned()
+}
+
+/// Spec §7.14 "Round trips": two unedited copies of one note, made from different paths (the
+/// store's and an account folder's, or two account folders'), are the same note in both
+/// directions: they differ in the provenance path and nothing else. A copy edited since is kept
+/// both ways, and an edited target copy keeps the version it has.
+#[test]
+fn two_copies_of_one_note_from_different_paths_are_the_same_note() {
+    let original = b"---\nname: x\n---\nbody\n".as_slice();
+    let from_claude = with_provenance(
+        original,
+        &folder("~/.claude/projects/-x/memory/").join(&name("a.md")),
+    );
+    let from_work = with_provenance(
+        original,
+        &folder("~/.claude-work/projects/-x/memory/").join(&name("a.md")),
+    );
+    assert_ne!(from_claude, from_work);
+    for (source, held) in [(&from_claude, &from_work), (&from_work, &from_claude)] {
+        for (target, from) in directions() {
+            assert_eq!(
+                action_for(target, from, source, held),
+                Some(Action::Same),
+                "{}",
+                String::from_utf8_lossy(source)
+            );
+        }
+    }
+    // The target's copy was edited since: it keeps what it has and the plan adds nothing.
+    let edited_held = [from_work.as_slice(), b"edit\n"].concat();
+    for (target, from) in directions() {
+        assert_eq!(
+            action_for(target, from, &from_claude, &edited_held),
+            Some(Action::Same)
+        );
+    }
+    // The source's copy was edited since: it is a different note, so both are kept.
+    let edited_source = [from_claude.as_slice(), b"edit\n"].concat();
+    for (target, from) in directions() {
+        assert!(matches!(
+            action_for(target, from, &edited_source, &from_work),
+            Some(Action::KeepBoth(_))
+        ));
+    }
+}
+
+/// Spec §7.14 "Round trips": a note that has key lines of its own, which provenance drops, and
+/// its copy are the same note in both directions; a copy edited since is kept both ways.
+#[test]
+fn a_note_with_provenance_keys_of_its_own_and_its_copy_are_the_same_note() {
+    let notes = [
+        b"---\nalz_migrated_from: 'old'\nname: x\n---\nbody\n".as_slice(),
+        b"---\nname: x\nalz_source_sha256: not a hash\n---\nbody\n",
+        b"---\nalz_migrated_from: >-\n  old\n  more\nname: x\n---\n",
+    ];
+    for original in notes {
+        let copy = with_provenance(original, &folder(STORE).join(&name("a.md")));
+        assert_ne!(copy, original);
+        assert_eq!(
+            unedited_copy_of(&copy),
+            None,
+            "it is not original plus keys"
+        );
+        for (source, held) in [(copy.as_slice(), original), (original, copy.as_slice())] {
+            for (target, from) in directions() {
+                assert_eq!(
+                    action_for(target, from, source, held),
+                    Some(Action::Same),
+                    "{}",
+                    String::from_utf8_lossy(source)
+                );
+            }
+        }
+        let edited = [copy.as_slice(), b"edit\n"].concat();
+        for (target, from) in directions() {
+            assert!(matches!(
+                action_for(target, from, &edited, original),
+                Some(Action::KeepBoth(_))
+            ));
+        }
+    }
+}
+
+/// Spec §7.14 "Dry run, then apply": a plan to the store has the digest it had before the reverse
+/// direction existed (the value was taken from the plan of `main` at c60f44d for the same inputs).
+#[test]
+fn a_plan_to_the_store_has_the_digest_it_always_had() {
+    let sources = [read(
+        ACCOUNT_A,
+        vec![
+            note("a.md", "body\n"),
+            note("b.md", "other\n"),
+            note("MEMORY.md", "- [a](a.md)\n"),
+        ],
+    )];
+    let held = disk_of(&[("b.md", b"mine\n")]);
+    assert_eq!(
+        plan(&sources, &held.snapshot()).digest().to_string(),
+        "86eb80651a09"
+    );
+}
+
+/// Spec §7.14 "Moving memory back to an account": a finding in the account's `MEMORY.md` leaves
+/// it as it is, and the text says so also when no line would have been added.
+#[test]
+fn the_refusal_text_for_an_index_with_a_secret_does_not_promise_lines_that_were_never_coming() {
+    let account = Disk::new(BTreeMap::new(), Some(SECRET.as_bytes().to_vec()));
+    let nothing_to_add = plan_to(
+        to_account(),
+        &from_disk(STORE, &disk_of(&[("a.md", b"body\n")])),
+        &account.snapshot(),
+    );
+    let IndexChange::Refused(why) = nothing_to_add.index() else {
+        panic!("expected a refusal: {:?}", nothing_to_add.index());
+    };
+    let text = why.to_string();
+    assert!(
+        text.contains("left as it is") && text.contains("AWS access key id"),
+        "{text}"
+    );
+    assert!(!text.contains("AKIA"), "{text}");
+    assert!(nothing_to_add.has_secret_findings());
+}
+
 /// Spec §7.14 "Dry run, then apply": the digest covers the direction and the real path of the
 /// account folder, so a plan for one account never applies to another, nor to the store.
 #[test]
@@ -406,7 +544,10 @@ proptest! {
         let (plain, copied) = (StoreFile::of(&original), StoreFile::of(&copy));
         prop_assert!(plain.is_same_as(&copied));
         prop_assert!(copied.is_same_as(&plain));
-        prop_assert_eq!(unedited_copy_of(&copy).is_some(), copy != original);
+        // Only a note with no key lines of its own is exactly an original plus keys: provenance
+        // drops the lines it had, and the stripped rule covers those.
+        let keyless = !String::from_utf8_lossy(&original).contains("alz_");
+        prop_assert_eq!(unedited_copy_of(&copy).is_some(), copy != original && keyless);
     }
 
     /// A copy edited since is not the same as its original from the source side: an edit is never

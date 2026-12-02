@@ -3,10 +3,14 @@
 //! values of the local, project and user settings scopes. A pure decision over parsed values; the
 //! capability layer reads the files and the environment and hands the values in.
 //!
-//! The rules are those of target-facts §19.1 (Claude Code 2.1.326): the highest scope that sets
-//! the key wins (local, then project, then user); a `null` or absent key is not set; a value that
-//! is not an absolute or `~/` path makes Claude use the account's default folder, it does not fall
-//! through to a lower scope.
+//! The rules are what target-facts §19.1 records Claude Code 2.1.326 doing, on macOS, in the SMOKE
+//! rows: the highest scope that sets a key wins (local, then project, then user), for
+//! `autoMemoryEnabled` as for `autoMemoryDirectory`; a `null` or absent key is not set; a value
+//! that is not a POSIX absolute or `~/` path makes Claude use the account's default folder, it
+//! does not fall through to a lower scope. The vendor documents the scopes' order but not these
+//! fallbacks, so the decision pins the observed behaviour, and the tests below pin it too: when a
+//! Claude version changes it, the rows and the tests change together. The user scope is an input for a caller that knows
+//! it; alz itself reads only the repository's files. Windows forms are not covered.
 
 use crate::memory::MemoryStore;
 use crate::path::AbsolutePath;
@@ -35,9 +39,21 @@ impl Folder {
         &self.0
     }
 
-    fn trimmed(&self) -> &str {
-        self.0.trim_end_matches('/')
+    /// The path with empty and `.` components dropped, so a trailing `/`, `//` and `/./` do not
+    /// matter. Claude does the same (target-facts §19.1, SMOKE on 2.1.326); `..` is not resolved,
+    /// so a spelling with `..` is a different folder here, which reports *pinned*.
+    fn lexical(&self) -> String {
+        lexical(&self.0)
     }
+}
+
+fn lexical(path: &str) -> String {
+    let root = if path.starts_with('/') { "/" } else { "" };
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    format!("{root}{}", parts.join("/"))
 }
 
 /// A value of `autoMemoryDirectory`, as one scope has it.
@@ -52,6 +68,9 @@ pub enum DirectoryValue {
 
 impl DirectoryValue {
     /// The classification of a string value. Total: every string is either a folder or unusable.
+    /// A folder is a POSIX absolute path or one that starts with `~/`; a Windows form (`C:\x`,
+    /// `\\host\x`) is unusable here, because how Claude reads one on Windows is not verified
+    /// (target-facts §19.1).
     #[must_use]
     pub fn parse(text: &str) -> Self {
         if (text.starts_with('/') || text.starts_with("~/")) && !text.contains('\0') {
@@ -108,17 +127,17 @@ impl StoreFolder {
         let tilde = store.path();
         let rest = tilde.strip_prefix("~/").unwrap_or(&tilde);
         Self {
-            absolute: format!("{}/{rest}", home.as_str().trim_end_matches('/'))
-                .trim_end_matches('/')
-                .to_owned(),
-            tilde: tilde.trim_end_matches('/').to_owned(),
+            absolute: lexical(&format!("{}/{rest}", home.as_str())),
+            tilde: lexical(&tilde),
         }
     }
 
-    /// Whether `folder` is the store, in either spelling.
+    /// Whether `folder` is the store, in either spelling. Empty and `.` components and a trailing
+    /// `/` are ignored ([`Folder`] values are compared lexically); `..` is not resolved.
     #[must_use]
     pub fn is(&self, folder: &Folder) -> bool {
-        folder.trimmed() == self.tilde || folder.trimmed() == self.absolute
+        let spelled = folder.lexical();
+        spelled == self.tilde || spelled == self.absolute
     }
 }
 
@@ -275,6 +294,8 @@ mod tests {
 
     /// Spec §7.14 "Memory mode": an empty local value is account mode, and so is every value
     /// Claude does not use: it falls back to the default folder, not to the project's value.
+    /// Pins an assumption: observed on Claude Code 2.1.326, not documented (target-facts §19.1).
+    /// The Windows forms are unusable here because only POSIX paths were observed.
     #[test]
     fn an_empty_or_unusable_local_value_is_account_mode_and_names_the_local_scope() {
         for text in [
@@ -287,6 +308,8 @@ mod tests {
             "~x/y",
             "~",
             "C:\\x",
+            "\\\\host\\share\\x",
+            "/has\0nul",
         ] {
             assert_eq!(
                 decide(&with_local(directory(text))),
@@ -302,11 +325,15 @@ mod tests {
     /// or without the final `/`, is still project mode, and the scope that said so is reported.
     #[test]
     fn the_stores_own_path_in_the_local_file_is_project_mode_in_either_spelling() {
+        // Empty and `.` components are dropped by Claude too (target-facts §19.1, SMOKE).
         for text in [
             STORE,
             STORE.trim_end_matches('/'),
             STORE_ABSOLUTE,
             STORE_ABSOLUTE.trim_end_matches('/'),
+            "~/.local/share//agent-layerz/memory/_/billing/",
+            "~/./.local/share/agent-layerz/memory/_/./billing//",
+            "/home/p//.local/share/agent-layerz/memory/_/billing/./",
         ] {
             assert_eq!(
                 decide(&with_local(directory(text))),
@@ -328,6 +355,8 @@ mod tests {
             "~/.claude-work/projects/-x/memory/",
             "~/.local/share/agent-layerz/memory/_/billing-api/",
             "/home/p/.local/share/agent-layerz/memory/_/billing/sub/",
+            // `..` is not resolved, so this spelling of the store reports as another folder.
+            "~/.local/share/agent-layerz/memory/_/x/../billing/",
         ] {
             let mode = decide(&with_local(directory(text)));
             assert!(
@@ -374,6 +403,51 @@ mod tests {
         ));
     }
 
+    /// Spec §7.14 "Memory mode": an unusable value in the project or user scope is the default
+    /// folder too, and it does not fall through to a lower scope's folder. Pins an assumption:
+    /// observed on Claude Code 2.1.326, not documented (target-facts §19.1, SMOKE 2026-12-02).
+    #[test]
+    fn an_unusable_project_or_user_value_is_account_mode_and_does_not_fall_through() {
+        for text in ["", "relative/x"] {
+            let project_over_user = ScopeSettings {
+                project: directory(text),
+                user: directory("~/user-folder/"),
+                ..ScopeSettings::default()
+            };
+            assert_eq!(
+                decide(&project_over_user),
+                MemoryMode::Account {
+                    source: Some(Scope::Project)
+                },
+                "{text:?}"
+            );
+            let user_alone = ScopeSettings {
+                user: directory(text),
+                ..ScopeSettings::default()
+            };
+            assert_eq!(
+                decide(&user_alone),
+                MemoryMode::Account {
+                    source: Some(Scope::User)
+                },
+                "{text:?}"
+            );
+        }
+        // A usable project folder beats a user folder.
+        let both = ScopeSettings {
+            project: directory("~/project-folder/"),
+            user: directory("~/user-folder/"),
+            ..ScopeSettings::default()
+        };
+        assert!(matches!(
+            decide(&both),
+            MemoryMode::Pinned {
+                source: Scope::Project,
+                ..
+            }
+        ));
+    }
+
     /// Spec §7.14 "Memory mode": with nothing set, Claude uses the default folder, which is
     /// account mode and has no source.
     #[test]
@@ -385,7 +459,9 @@ mod tests {
     }
 
     /// Spec §7.14 "Memory mode": `autoMemoryEnabled: false` turns memory off, the highest scope
-    /// that sets the key decides, and the environment variable outranks every key.
+    /// that sets the key decides, and the environment variable outranks every key. Pins an
+    /// assumption: the order of the scopes for `autoMemoryEnabled` was observed on Claude Code
+    /// 2.1.326 (target-facts §19.1, SMOKE 2026-12-02), and the variable's rank is DOCS only.
     #[test]
     fn auto_memory_off_comes_from_the_highest_scope_or_the_environment() {
         assert_eq!(
