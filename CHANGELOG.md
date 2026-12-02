@@ -6,6 +6,17 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `alz memory use account|project` prints the line to add to, or the key to remove from, your
+  `.claude/settings.local.json` so that Claude's memory for a repository with `memory.id` is your
+  account's own folder or the project store, and writes nothing. `alz doctor` and `alz ls` show
+  `memory mode: <mode> (<source>)`; in account mode they warn that switching accounts starts from
+  that account's notes, `alz build` and `alz doctor` no longer give `memory-migrate`, and doctor
+  notes the store's notes the active account lacks. Doctor warns when git tracks a
+  `.claude/settings.local.json` that sets a memory key. The error `memory-use` is new (spec §7.14
+  "Memory mode", TASK-153.9.5.2, decision-52). `alz ls` now lists `memory (2)` with a `mode` row.
+
 ### Changed
 
 - `alz memory migrate` recognises more notes as already in the store, so they are not copied twice: a note

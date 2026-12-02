@@ -3082,9 +3082,8 @@ already exists names what it wrote, leaves it, and names the ledger. Exit 0 when
 was printed or applied in full, or there is nothing to migrate; 1 when it refuses, when the digest
 differs, when a note was skipped for a secret finding, or when a write fails; 2 for a usage error.
 
-**Memory mode.** *(Planned, TASK-153.9.5, decision-52. The pure decision below is built in the core,
-TASK-153.9.5.1; `alz memory use` and the lines in `alz doctor` and `alz ls` are TASK-153.9.5.2.)*
-Claude loads one auto memory folder per session, so each person chooses one of two modes for each
+**Memory mode.** *(Built, TASK-153.9.5.1 and TASK-153.9.5.2, decision-52; `alz memory migrate --to
+account`, which brings the notes along, is TASK-153.9.5.3.)* Claude loads one auto memory folder per session, so each person chooses one of two modes for each
 clone. In *project* mode Claude's auto memory is the project store; in *account* mode it is Claude's
 default folder `<account>/projects/<key>/memory/` of the account Claude runs on. A repository's
 `memory.id` makes project mode the default for everyone; without it account mode is the only mode and
@@ -3116,12 +3115,62 @@ none of this applies. Account mode moves only Claude's auto memory: the store, t
   source. The result carries the scope that decided. alz reads only the repository's own files for
   this (never user or managed settings, never `--settings`), so a result is what the repository
   decides for this clone; `alz ls --live` compares it with the folder Claude reports.
-- Planned for TASK-153.9.5.2: `alz memory use account|project` prints the file's path, the key to add
-  or remove, whether the file has it, a reminder to keep the file out of git and the command that
-  brings the notes along (`alz memory migrate --to account` before switching to account mode,
-  `alz memory migrate` before switching back), and writes nothing; `alz doctor` and `alz ls` show
-  `memory mode: <mode> (<source>)` and, in account mode, warn that switching accounts starts from
-  that account's notes; `alz build` and `alz doctor` do not give `memory-migrate` in account mode.
+- `alz memory use account|project` prints, and writes nothing (§4.5 stays as it is): the file's path
+  and whether it exists and whether git tracks it, the mode today, the line to add
+  (`"autoMemoryDirectory": ""` for account mode) or the key to remove (for project mode), whether the
+  file already has the key, a reminder to keep the file out of git, and what happens to the notes (they
+  stay where they are; in project mode, `alz memory migrate` copies the account's notes into the store).
+  It needs `memory.id`; without it, or without a repository or a usable `layer.yaml`, it is the error
+  `memory-use` (exit 1) with nothing on standard output. When it cannot read the local file it says why
+  and still prints the line. It reads no account folder, so anyone may run it, an agent included.
+- `alz doctor` shows `memory mode: <mode> (<source>)` after the `memory store:` line, and `alz ls` the
+  same text as the `mode` row of its `memory` section (§10.3). The text is `project (memory.id)`,
+  `project (<file>)` when the local file names the store itself, `account (<file>)` for the file whose
+  value Claude does not use, `account (no autoMemoryDirectory is set)`, `other folder <folder>
+  (<file>)`, `off (<file>)`, `off (CLAUDE_CODE_DISABLE_AUTO_MEMORY in this shell)` or `unknown
+  (<reason>)`. In account mode both add the warning `warning: memory mode is account: Claude keeps
+  this repository's memory in the folder of the account it runs on, so switching accounts starts from
+  that account's notes; alz memory use project`, and doctor adds `note: <n> notes in the project store
+  are not in <folder>` for the notes the store holds and the active account's memory folder lacks
+  (`<folder>` that of the account `alz account which` resolves for Claude, written from `~/`; names
+  only, §9.1). The note does not yet say which command carries them over: `alz memory migrate --to
+  account` is TASK-153.9.5.3, and the sentence gains its suggestion when that command exists. `alz
+  doctor` also warns `warning: .claude/settings.local.json is tracked by git, so its memory setting
+  applies to every clone` when git tracks the file and it sets either key. None of these lines is a
+  problem, and none changes an exit code.
+- In account mode `alz build` and `alz doctor` do not give `memory-migrate` (above): the account
+  folder holds the live memory. So `alz build` reads `.claude/settings.local.json` too, for that
+  decision alone. `alz check` never reads it, because the Stop hook runs `check`.
+
+**Reading the settings files.** The mode reads two files of the repository, through the
+repository-root capability, and one variable. Each file is opened one component at a time without
+following a link (and without blocking on a pipe), must be a regular file, and is read to at most 1
+MiB; a link, a folder, a pipe or a longer file is not read, and for `.claude/settings.local.json`
+the mode is then `unknown (<file> <reason>)`, never a guess. The user settings of an account lie in an
+account folder, where alz reads names only (§9.1), so they are not read: the mode does not see a
+user-scope `autoMemoryEnabled` or `autoMemoryDirectory`, and `alz ls --live` is how to see what Claude
+reports. Managed settings and `--settings` are not read either.
+- The content is untrusted and parsed strictly: one JSON document (a leading UTF-8 byte order mark is
+  dropped; comments and a trailing comma are not JSON), whose top level is an object, and only the
+  top-level keys `autoMemoryDirectory` (a string) and `autoMemoryEnabled` (a boolean) are looked at.
+  Of a key repeated in the object the last counts.
+- Claude Code 2.1.326 ignores a whole settings file that is not valid, and applies the lower scopes
+  (target-facts §19.1, SMOKE 2026-12-02). alz does the same for what it can see: a file that is not
+  JSON, whose top level is not an object, or that has either key with a value of the wrong type
+  (a number, an object, an array, a string for the boolean, and `null`) contributes no values, so the
+  mode is what the other scopes say, and doctor, `alz ls` and `alz memory use` add `note: <file> <why>;
+  Claude ignores the whole file, so it sets no memory key`. alz checks only these two keys, so a file
+  that Claude ignores for another key's value is not seen.
+- The project scope holds the store unless the committed `.claude/settings.json` sets
+  `autoMemoryDirectory` itself: the build writes that key from `memory.id`, and a committed file that
+  lacks it or is out of date is for `alz build` and `alz check` to say. The committed file's
+  `autoMemoryEnabled` counts.
+- `CLAUDE_CODE_DISABLE_AUTO_MEMORY` counts only as `1`; the docs name that value, other values are
+  not observed.
+- In a linked worktree Claude reads `settings.local.json` at the main checkout's root
+  (target-facts §19.1), which alz does not open from the worktree: the mode there is `unknown`.
+- `alz doctor` and `alz memory use` ask git (`git ls-files --error-unmatch`, no shell) whether the
+  local file is tracked; no git, no repository or no answer is *not known*, never a warning.
 
 **Moving memory back to an account.** *(Planned, TASK-153.9.5, decision-52. The plan, the widened
 *same* rule and the round-trip law below are built in the core, TASK-153.9.5.1; the command
@@ -3510,6 +3559,10 @@ selection (§7.13). The only read operations allowed there are:
   repository's key alone, and the project store's folder for its names (§7.14 "Detecting unmigrated
   memory"). No file is opened; a link is not followed.
 
+The memory mode (§7.14) reads the repository's `.claude/settings.local.json` and `.claude/settings.json`
+through the repository-root capability, which is not an account folder, and never the `settings.json` of
+an account folder.
+
 Apart from the exception below, alz never opens or reads any other file there, so it never learns a login or whether a
 repository is trusted (§7.13 "Trust is per account"). The only writes there are the planned
 ones of `alz account init`, listed below.
@@ -3748,6 +3801,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz account allow [--remove]` | Show the account this repository's layers name per target, the declaring layer, its source, `ref` and revision, and ask the person to confirm by typing each distinct account name; then, under a lock file, record the repository's real root, the per-target map and the source in `allowed.yaml`, replacing any entry for that root (§7.13, §9.1). `--remove` shows the recorded entry, asks for its names the same way, and removes this root's entry under the same lock file. Both refuse and change nothing without a terminal (standard input and standard error the same terminal) or inside an agent session, checked before any file system call; there is no `--yes`, and `--yes`, `-y` or any other option or argument is a usage error. They refuse, changing nothing, in every state of `allowed.yaml` that the reader ignores, and never repair it. On a cache miss `allow` changes nothing and says to run `alz build`. Until it runs, and after the map or the source changes, a layer-named account does not apply. Exits 0 when done, when it is already allowed or when there is nothing to remove, 1 when it refuses or the person does not confirm, 2 for a usage error. |
 | `alz account init <name> [--share <item>]… [--dry-run]` | *Planned (TASK-50.5).* Create the account folders for `<name>` with mode `0700`; by default nothing else (decision-17). Each `--share <item>` links that item to the default folder's copy, if it exists there, with a warning that names its limits; it accepts only the items listed in §7.13 (`agents`, `commands`, `CLAUDE.md`, `skills`, `plugins`, `settings.json`, `projects`, `AGENTS.md`, `sessions`, `memories`) and rejects any other before planning. Claude's `skills/` and `plugins/` are linked entry by entry, keeping `synced/` and `.trash/` per account. Refuses the names `default`, `alz-blocked` and the configured `default_name`. `--dry-run` lists every folder it would create, every item it would link and every existing item it would move aside (rename in the same folder to `<item>.alz-backup-<UTC timestamp>`), and changes nothing. Otherwise it plans everything first, stops on any problem, and prints each backup's path. Rerunning it with the same arguments changes nothing, except to link entries added since to a shared `skills/` or `plugins/`. |
 | `alz memory migrate [--apply <plan>]` | *Built (TASK-153.9.3, decision-51).* Copy this repository's Claude auto memory from every account folder into the project store (§7.14 "Migrating existing memory"). Without `--apply`, print the plan (each note to copy, keep under a suffixed name, skip with its reason, and the `MEMORY.md` lines to add) and change nothing; `--apply <plan>` applies it only when the plan is still the one printed. Never overwrites a store file other than `MEMORY.md`, which it backs up first and merges, and never changes an account folder. Needs `memory` in the repo manifest; never fetches. Refuses and changes nothing without a terminal or inside an agent session, as `alz account allow` does; there is no `--yes`. Exits 0 when done or when there is nothing to migrate, 1 when it refuses, the plan changed, a note was skipped for a secret finding or a write failed, 2 for a usage error. |
+| `alz memory use account\|project` | *Built (TASK-153.9.5.2, decision-52).* Print the line to add to, or the key to remove from, your `.claude/settings.local.json` so that Claude's memory for this repository is your account's own folder (account mode) or the project store (project mode); alz never writes that file (§4.5). Prints the file's state (whether it exists and whether git tracks it), the mode today and a reminder to keep the file out of git, and writes nothing. Needs `memory.id`. Reads no account folder, so an agent may run it. Exits 0 when it printed, 1 when it refuses (`memory-use`: no repository, a `layer.yaml` it cannot use, no `memory.id`), 2 for a usage error (§7.14 "Memory mode"). |
 
 **Planned commands.** These two are not built yet; the table above lists the commands that are (and the other planned ones, each marked in its row).
 
@@ -3890,6 +3944,7 @@ How values print in these messages:
 | `claude-agent` | error | an agent with an empty tools list, whose model is not a Claude model value, or with a native whole number beyond 64 bits, which alz cannot write (§8.1) |
 | `memory-migrate` | warning | with `memory.id` set, an account folder whose `projects/<key>/memory/` for this repository holds `*.md` names that the project store lacks; in `alz build` and `alz doctor`, never `alz check` (§7.14 "Detecting unmigrated memory") |
 | `memory-migrate` | error | `alz memory migrate` refuses (no person at a terminal, no `memory.id`, a cache miss, a key or store it cannot use, a plan that changed) or stops after a write failed (§7.14 "Moving existing memory") |
+| `memory-use` | error | `alz memory use` refuses: no repository here, a `layer.yaml` that cannot be used, or no `memory.id`, so there is no project store (§7.14 "Memory mode") |
 | `claude-memory` | warning | a layer that sets `block_reads_outside` while the manifest sets `memory`: Claude then neither loads nor saves memory in the project store (§7.14) |
 | `tool-scope` | warning | an agent tool with a scope, which Claude cannot keep (§8.1) |
 | `hook-on-fail` | warning | `on_fail: deny` on an event where Claude cannot block, or cannot block on a crash (§8.1); from TASK-127 for unlocked hooks only, and a locked one is the error `target` (§8.0) |
@@ -4176,8 +4231,11 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
 - Items are in name order, hooks in stack and file order, and servers in `mcp.enable` order. The
   slot stubs are listed with the skills, with `slot stub` for their layer (TASK-55.6).
 - When the manifest sets `memory` (§7.14; built, TASK-153.3) a seventh section follows, `memory
-  (1)`, with one line in the same shape: `  store` padded to 28 characters, then the project
-  store's path written from `~/`. Without `memory` the output is the six sections only.
+  (2)`, with two lines in the same shape: `  store` padded to 28 characters, then the project
+  store's path written from `~/`, and `  mode` padded the same, then the memory mode and its source as
+  `<mode> (<source>)` (§7.14 "Memory mode"; built, TASK-153.9.5.2). Notes for a settings file that
+  Claude ignores and, in account mode, the account-mode warning follow the section on standard
+  output, one line each. Without `memory` the output is the six sections only.
 - `--live` needs the `claude` target, else `error [ls] --live needs the claude target`. It prints
   a blank line and `asking <bin> what it loads here (one short model call)…`, then runs `<bin>`
   (`ALZ_CLAUDE_BIN`, else `claude`) once in the repository. The arguments are `-p "Reply with
@@ -4280,8 +4338,14 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
   the path written from `~/`; `warning: memory store <store> exists and is not a folder`; or
   `memory store: <store> (HOME is not an absolute path, so it was not looked at)`. Doctor looks at
   the store's folder with `lstat` and opens nothing in it. None of these lines is a problem.
+- With `memory` set, after the `memory store:` line (§7.14 "Memory mode"; built, TASK-153.9.5.2):
+  `memory mode: <mode> (<source>)`; a `note:` for each settings file Claude ignores; in account mode
+  the account-mode warning and `note: <n> notes in the project store are not in <folder>`; and
+  `warning: .claude/settings.local.json is tracked by git, so its memory setting applies to every
+  clone` when git tracks it and it sets a memory key. None of these lines is a problem.
 - The warning `memory-migrate` (§7.14 "Detecting unmigrated memory"; built, TASK-153.9.2) is one of
-  the build's diagnostics, shown in the `build:` block below; it is not a problem.
+  the build's diagnostics, shown in the `build:` block below; it is not a problem. In account mode
+  it is not given (§7.14 "Memory mode").
 - For each folder above the repository except the client root, `warning: <folder>/CLAUDE.md is
   loaded too (ancestor directory)`, and `warning: <folder> is a git repo with .claude/; its skills
   or agents may load in this repo`.
