@@ -519,6 +519,15 @@ mod tests {
                 ],
             ),
             running(
+                "memory-use",
+                "error",
+                &["memory", "use", "account"],
+                &[(
+                    "repo/layer.yaml",
+                    "stack:\n  - source: path:./.layer\ntargets: [claude]\n",
+                )],
+            ),
+            running(
                 "adopt",
                 "error",
                 &["build", "--adopt"],
