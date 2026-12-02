@@ -411,6 +411,35 @@ mod tests {
         assert!(!world.alz(&["doctor"], &[]).stdout.contains(warning));
     }
 
+    /// Spec §9.4 "Git subprocesses" (index-reading calls): the repository's `.git/config` is
+    /// untrusted, and git runs `core.fsmonitor` when it reads the index, so the call that asks
+    /// whether the local file is tracked turns it off. A hook that writes a marker never runs, in
+    /// `alz doctor` or in `alz memory use`, and the answer is still right.
+    #[test]
+    fn asking_whether_the_local_file_is_tracked_never_runs_the_fsmonitor_of_the_repository() {
+        let world = World::new();
+        world.with_git();
+        world.git(&["init", "-q"]);
+        world.local(r#"{"autoMemoryDirectory": ""}"#);
+        world.git(&["add", "-f", ".claude/settings.local.json"]);
+        let marker = world.scratch.real_path().expect("a real path").join("fsmonitor-ran");
+        world
+            .scratch
+            .write_executable(
+                "hook.sh",
+                format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+            )
+            .expect("written");
+        let hook = world.scratch.real_path().expect("a real path").join("hook.sh");
+        world.git(&["config", "core.fsmonitor", &hook.display().to_string()]);
+        let warning = "is tracked by git, so its memory setting applies to every clone";
+        let doctor = world.alz(&["doctor"], &[]);
+        assert!(doctor.stdout.contains(warning), "{}", doctor.stdout);
+        let used = world.alz(&["memory", "use", "account"], &[]);
+        assert!(used.stdout.contains("(exists, tracked by git)"), "{}", used.stdout);
+        assert!(!marker.exists(), "git ran the fsmonitor hook of the repository");
+    }
+
     /// Spec §7.14 "Reading the settings files": a local file that is not JSON, or that sets a key
     /// with a value of the wrong type, is ignored whole as Claude ignores it: the mode is what the
     /// rest says, doctor and `memory use` say so, and nothing fails.

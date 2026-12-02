@@ -3714,6 +3714,13 @@ With a named `commit_identity` (§7.12; `each-person` runs none of this):
   config keys `author.*` or `committer.*`, then `user.*`, each located with
   `git config --show-scope --show-origin --get <key>`; then the `EMAIL` variable; otherwise
   "not set, git guessed it from the host".
+- **Calls that read the index turn off `core.fsmonitor`.** The repository's `.git/config` is
+  untrusted, and git runs the hook named by `core.fsmonitor` whenever it reads the index. The one
+  call that does, `git ls-files --error-unmatch` (is `.claude/settings.local.json` tracked, §7.14
+  "Memory mode"), is run as `git -c core.fsmonitor=false --literal-pathspecs ls-files
+  --error-unmatch -- <path>`; the command-line value outranks every config file. Every other call
+  alz makes (`rev-parse`, `var`, `config`, `clone --no-checkout`, `ls-tree`, `cat-file`, `tag`)
+  does not read the index, and a new call that does has to turn it off the same way.
 - **Reports never echo the wrong value** (name or email). They name the layer that declared
   the identity, the key, the scope
   (`system`, `global`, `local`, `worktree`, `command`, or `environment`) and the source file,
