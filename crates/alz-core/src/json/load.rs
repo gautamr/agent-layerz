@@ -5,11 +5,13 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::iter::Peekable;
+use std::str::Chars;
 
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
 use crate::diagnostic::Position;
-use crate::json::error::{JsonError, JsonErrorKind};
+use crate::json::error::{Beyond, JsonError, JsonErrorKind};
 use crate::json::tree::{JsonNumber, JsonObject, JsonValue};
 use crate::untrusted_text::QuotedKey;
 
@@ -44,7 +46,90 @@ pub fn parse(bytes: &[u8]) -> Result<JsonValue, JsonError> {
             u32::try_from(characters_before(text, error.line(), error.column()))
                 .unwrap_or(u32::MAX),
         );
-        JsonError::new(failure.take().unwrap_or(JsonErrorKind::Syntax), at)
+        let kind = failure
+            .take()
+            .unwrap_or_else(|| beyond(text).map_or(JsonErrorKind::Syntax, JsonErrorKind::Beyond));
+        JsonError::new(kind, at)
+    })
+}
+
+/// What in a document that `serde_json` refused is something JavaScript's `JSON.parse` accepts:
+/// nesting beyond [`MAX_DEPTH`], an unpaired surrogate escape, or a number that overflows a
+/// float. A lexical scan that follows strings and escapes; it does not judge the rest of the
+/// syntax. When the document has one of these and also a plain syntax error, the first is
+/// reported, which is the safe side for a caller that guesses what Claude does.
+fn beyond(text: &str) -> Option<Beyond> {
+    let mut depth = 0_usize;
+    let mut number = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if let Some(found) = string_hazard(&mut chars) {
+                    return Some(found);
+                }
+            }
+            '[' | '{' => {
+                depth = depth.saturating_add(1);
+                if depth > MAX_DEPTH {
+                    return Some(Beyond::Nesting);
+                }
+            }
+            ']' | '}' => depth = depth.saturating_sub(1),
+            '0'..='9' | '+' | '-' | '.' | 'e' | 'E' => {
+                number.push(c);
+                if !chars.peek().is_some_and(|next| is_number_char(*next)) {
+                    if number.parse::<f64>().is_ok_and(f64::is_infinite) {
+                        return Some(Beyond::NumberOutOfRange);
+                    }
+                    number.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+const fn is_number_char(c: char) -> bool {
+    matches!(c, '0'..='9' | '+' | '-' | '.' | 'e' | 'E')
+}
+
+/// Reads the rest of one string, after its opening quote, and says whether it holds an escape of
+/// a surrogate without its partner.
+fn string_hazard(chars: &mut Peekable<Chars<'_>>) -> Option<Beyond> {
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            return None;
+        }
+        if c == '\\' && chars.next() == Some('u') && !surrogates_are_paired(chars) {
+            return Some(Beyond::LoneSurrogate);
+        }
+    }
+    None
+}
+
+/// Whether the `\u` escape that was just opened is no surrogate, or a high one followed by a low
+/// one. A malformed escape is for `serde_json` to refuse: it counts as fine here.
+fn surrogates_are_paired(chars: &mut Peekable<Chars<'_>>) -> bool {
+    match hex4(chars) {
+        Some(0xD800..=0xDBFF) => {
+            chars.next() == Some('\\')
+                && chars.next() == Some('u')
+                && hex4(chars).is_some_and(|low| (0xDC00..=0xDFFF).contains(&low))
+        }
+        Some(0xDC00..=0xDFFF) => false,
+        Some(_) | None => true,
+    }
+}
+
+/// The four hexadecimal digits that follow `\u`, or `None` when they are not four of them.
+fn hex4(chars: &mut Peekable<Chars<'_>>) -> Option<u32> {
+    (0..4).try_fold(0_u32, |code, _| {
+        chars
+            .next()
+            .and_then(|digit| digit.to_digit(16))
+            .map(|digit| code * 16 + digit)
     })
 }
 

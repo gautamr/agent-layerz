@@ -10,8 +10,12 @@ use alz_core::Stripped;
 use alz_core::account::AccountFamily;
 use alz_core::account::{Applied, Verdict, folder_name, resolve};
 use alz_core::doctor::{AccountGap, ModeFacts};
-use alz_core::memory::{LOCAL_FILE, MemoryStore, ModeReport, ScopeFile, SettingsFile, Tracking};
+use alz_core::memory::{
+    FileSettings, LOCAL_FILE, MemoryStore, ModeReport, ScopeFile, SettingsFile, Tracking,
+    Unreadable,
+};
 use alz_core::path::{AbsolutePath, SafeRelPath};
+use alz_core::render::rendered::Rendered;
 use alz_io::{
     CachedLayers, Deadlines, GitRunner, RepoRoot, RepositoryGit, read_settings_file,
     store_notes_missing_from,
@@ -39,8 +43,22 @@ pub fn find(
     root: &AbsolutePath,
     store: &MemoryStore,
 ) -> Found {
-    let local = read_settings_file(repository, root, SettingsFile::Local);
     let project = read_settings_file(repository, root, SettingsFile::Project);
+    find_with(surroundings, repository, root, store, &project)
+}
+
+/// [`find`] with the committed settings file given. `alz build` and `alz doctor` decide whether
+/// `memory-migrate` applies with the file the build writes (`rendered_project`), not with the one
+/// on disk before the write.
+#[must_use]
+pub fn find_with(
+    surroundings: Surroundings<'_>,
+    repository: &RepoRoot,
+    root: &AbsolutePath,
+    store: &MemoryStore,
+    project: &ScopeFile,
+) -> Found {
+    let local = read_settings_file(repository, root, SettingsFile::Local);
     let home = surroundings
         .env
         .home()
@@ -50,10 +68,28 @@ pub fn find(
         store,
         home.as_ref(),
         &local,
-        &project,
+        project,
         surroundings.env.auto_memory_disabled(),
     );
     Found { local, report }
+}
+
+/// The committed `.claude/settings.json` as the build writes it, or absent when the build writes
+/// none (it does not build for Claude, or has an error).
+#[must_use]
+pub fn rendered_project(rendered: &Rendered) -> ScopeFile {
+    rendered
+        .to_write()
+        .and_then(|tree| {
+            tree.iter()
+                .find(|(path, _)| path.as_str() == SettingsFile::Project.path())
+        })
+        .map_or(ScopeFile::Absent, |(_, file)| {
+            FileSettings::parse(&file.bytes).map_or(
+                ScopeFile::Unreadable(Unreadable::NotObserved),
+                ScopeFile::Read,
+            )
+        })
 }
 
 /// Whether git tracks `.claude/settings.local.json`. A file that is not there is not tracked;

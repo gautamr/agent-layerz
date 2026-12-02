@@ -284,7 +284,7 @@ fn the_memory_mode_follows_the_store_line_with_its_warnings_and_is_no_problem() 
         .expect("a store");
     let home = AbsolutePath::try_from("/home/me").expect("absolute");
     let local = ScopeFile::Read(
-        FileSettings::parse(br#"{"autoMemoryDirectory": ""}"#).expect("no repeated key"),
+        FileSettings::parse(br#"{"autoMemoryDirectory": ""}"#).expect("a file alz reads"),
     );
     let report =
         |local: &ScopeFile| ModeReport::find(&store, Some(&home), local, &ScopeFile::Absent, false);

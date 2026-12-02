@@ -3151,28 +3151,41 @@ account folder, where alz reads names only (§9.1), so they are not read: the mo
 user-scope `autoMemoryEnabled` or `autoMemoryDirectory`, and `alz ls --live` is how to see what Claude
 reports. Managed settings and `--settings` are not read either.
 - The content is untrusted and parsed strictly: one JSON document (a leading UTF-8 byte order mark is
-  dropped; comments and a trailing comma are not JSON), whose top level is an object, and only the
-  top-level keys `autoMemoryDirectory` (a string) and `autoMemoryEnabled` (a boolean) are looked at.
-  alz reads it with its strict JSON reading (§5.3 "Reading the lock"), which refuses a key repeated
-  in an object: Claude takes the last (target-facts §19.1), but alz does not choose, so the local file is
-  then unreadable and the mode `unknown (<file> repeats a key, which alz does not accept)`.
+  dropped), whose top level is an object, and only the top-level keys `autoMemoryDirectory` (a
+  string) and `autoMemoryEnabled` (a boolean) are looked at. alz reads it with its strict JSON
+  reading (§5.3 "Reading the lock").
 - Claude Code 2.1.326 ignores a whole settings file that is not valid, and applies the lower scopes
-  (target-facts §19.1, SMOKE 2026-12-02). alz does the same for what it can see: a file that is not
-  JSON, whose top level is not an object, or that has either key with a value of the wrong type
-  (a number, an object, an array, a string for the boolean, and `null`) contributes no values, so the
-  mode is what the other scopes say, and doctor, `alz ls` and `alz memory use` add `note: <file> <why>;
-  Claude ignores the whole file, so it sets no memory key`. alz checks only these two keys, so a file
-  that Claude ignores for another key's value is not seen.
-- The project scope holds the store unless the committed `.claude/settings.json` sets
-  `autoMemoryDirectory` itself: the build writes that key from `memory.id`, and a committed file that
-  lacks it or is out of date is for `alz build` and `alz check` to say. The committed file's
-  `autoMemoryEnabled` counts.
+  (target-facts §19.1, SMOKE 2026-12-02). alz does the same, and only, for what was observed: text
+  that is not JSON by plain syntax (truncated text, a comment, a trailing comma), a top level that
+  is not an object, and either key with a value of the wrong type (a number, an object, an array, a
+  string for the boolean, and `null`). Such a file contributes no values, so the mode is what the
+  other scopes say, and doctor, `alz ls` and `alz memory use` add `note: <file> <why>; Claude ignores
+  the whole file, so it sets no memory key`. alz checks only these two keys, so a file that Claude
+  ignores for another key's value is not seen.
+- A file that alz's strict reading refuses although Claude's `JSON.parse` may read it is not called
+  ignored, because what Claude does with it was not observed. That is a key repeated in an object
+  (Claude takes the last, alz does not choose), an escape of a surrogate without its partner, a
+  number that overflows a float (`1e400`), nesting beyond 127 levels, and bytes that are not UTF-8.
+  The file is then unreadable, as a link is: the mode is `unknown (<file> <reason>)`, with the reason
+  `repeats a key, which alz does not accept` or `holds something alz's strict JSON reading refuses and
+  Claude may accept`.
+- A committed `.claude/settings.json` whose content was not read, for any of these reasons or because
+  it is a link, leaves the mode `unknown` too: the store is not assumed. One that Claude ignores
+  whole holds nothing, so Claude uses no store and the mode is what the local file and the default
+  say (with the note). When the committed file is absent (the build has not written it) or does not
+  set `autoMemoryDirectory`, the project scope holds the store, because the build writes that key
+  from `memory.id`. The committed file's `autoMemoryEnabled` counts. `alz build`, which decides
+  `memory-migrate` before it writes, takes the committed file from the build it has rendered, not
+  from the disk.
 - `CLAUDE_CODE_DISABLE_AUTO_MEMORY` counts only as `1`; the docs name that value, other values are
   not observed.
 - In a linked worktree Claude reads `settings.local.json` at the main checkout's root
-  (target-facts §19.1), which alz does not open from the worktree: the mode there is `unknown`.
-- `alz doctor` and `alz memory use` ask git (`git ls-files --error-unmatch`, no shell) whether the
-  local file is tracked; no git, no repository or no answer is *not known*, never a warning.
+  (target-facts §19.1), which alz does not open from the worktree: the mode there is `unknown`, and
+  `alz memory use` says that the file to edit is the one at the root of the main checkout, not the
+  worktree's, and that alz does not look there.
+- `alz doctor` and `alz memory use` ask git (`git ls-files --error-unmatch`, no shell, with
+  `core.fsmonitor` off and literal pathspecs, §9.4) whether the local file is tracked; no git, no
+  repository or no answer is *not known*, never a warning.
 
 **Moving memory back to an account.** *(Planned, TASK-153.9.5, decision-52. The plan, the widened
 *same* rule and the round-trip law below are built in the core, TASK-153.9.5.1; the command

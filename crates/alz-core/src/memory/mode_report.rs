@@ -4,7 +4,7 @@
 //! variable arrive as values.
 
 use crate::Stripped;
-use crate::memory::settings::{Ignored, ScopeFile, Unreadable};
+use crate::memory::settings::{FileSettings, Ignored, ScopeFile, Unreadable};
 use crate::memory::{
     DirectoryValue, Disabled, MemoryMode, MemoryStore, Scope, ScopeSetting, ScopeSettings,
     StoreFolder,
@@ -49,6 +49,8 @@ pub enum Unknown {
     HomeNotAbsolute,
     /// The local settings file exists but its content was not read.
     LocalUnreadable(Unreadable),
+    /// The committed settings file exists but its content was not read: the store is not assumed.
+    ProjectUnreadable(Unreadable),
 }
 
 /// The memory mode of one clone for the person running alz, or why it is not known, with the
@@ -64,9 +66,10 @@ impl ModeReport {
     /// `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` is set in this shell. alz never reads user or managed
     /// settings, so the user scope is empty.
     ///
-    /// The project scope holds the store unless the committed file sets `autoMemoryDirectory`
-    /// itself: the build writes that key, and a committed file that lacks it, that Claude ignores
-    /// or that alz cannot read is for `alz check` and `alz build` to report.
+    /// The project scope holds the store when the committed file is absent (the build has not
+    /// written it yet) or does not set `autoMemoryDirectory`, and what the file says when it does.
+    /// A committed file that Claude ignores whole holds nothing, and one whose content was not read
+    /// leaves the mode unknown: the store is not assumed.
     #[must_use]
     pub fn find(
         store: &MemoryStore,
@@ -81,24 +84,28 @@ impl ModeReport {
         ]
         .into_iter()
         .filter_map(|(file, scope)| match scope {
-            ScopeFile::Read(crate::memory::settings::FileSettings::Ignored(why)) => {
-                Some((file, *why))
-            }
+            ScopeFile::Read(FileSettings::Ignored(why)) => Some((file, *why)),
             ScopeFile::Read(_) | ScopeFile::Absent | ScopeFile::Unreadable(_) => None,
         })
         .collect();
-        let mode = match (home, local) {
-            (_, ScopeFile::Unreadable(why)) => Err(Unknown::LocalUnreadable(*why)),
-            (None, _) => Err(Unknown::HomeNotAbsolute),
-            (Some(home), _) => {
+        let mode = match (home, local, project) {
+            (_, ScopeFile::Unreadable(why), _) => Err(Unknown::LocalUnreadable(*why)),
+            (_, _, ScopeFile::Unreadable(why)) => Err(Unknown::ProjectUnreadable(*why)),
+            (None, _, _) => Err(Unknown::HomeNotAbsolute),
+            (Some(home), _, _) => {
                 let committed = project.setting();
                 let settings = ScopeSettings {
                     local: local.setting(),
-                    project: ScopeSetting {
-                        directory: committed
-                            .directory
-                            .or_else(|| Some(DirectoryValue::parse(&store.path()))),
-                        enabled: committed.enabled,
+                    project: match project {
+                        ScopeFile::Read(FileSettings::Ignored(_)) => ScopeSetting::default(),
+                        ScopeFile::Read(FileSettings::Used(_))
+                        | ScopeFile::Absent
+                        | ScopeFile::Unreadable(_) => ScopeSetting {
+                            directory: committed
+                                .directory
+                                .or_else(|| Some(DirectoryValue::parse(&store.path()))),
+                            enabled: committed.enabled,
+                        },
                     },
                     user: ScopeSetting::default(),
                 };
@@ -134,6 +141,7 @@ impl ModeReport {
             Ok(mode) => mode_text(mode),
             Err(Unknown::HomeNotAbsolute) => "unknown (HOME is not an absolute path)".to_owned(),
             Err(Unknown::LocalUnreadable(why)) => format!("unknown ({LOCAL_FILE} {why})"),
+            Err(Unknown::ProjectUnreadable(why)) => format!("unknown ({PROJECT_FILE} {why})"),
         }
     }
 
@@ -222,7 +230,7 @@ mod tests {
     }
 
     fn file(text: &str) -> ScopeFile {
-        ScopeFile::Read(FileSettings::parse(text.as_bytes()).expect("no repeated key"))
+        ScopeFile::Read(FileSettings::parse(text.as_bytes()).expect("a file alz reads"))
     }
 
     fn find(local: &ScopeFile, project: &ScopeFile, environment: bool) -> ModeReport {
@@ -330,8 +338,7 @@ mod tests {
     }
 
     /// Spec §7.14 "Reading the settings files": a local file whose content was not read leaves
-    /// the mode unknown, with the reason; an unreadable committed file does not, because the
-    /// build owns it.
+    /// the mode unknown, with the reason, and so does an unreadable committed file.
     #[test]
     fn an_unreadable_local_file_leaves_the_mode_unknown() {
         for (why, text) in [
@@ -349,12 +356,21 @@ mod tests {
             assert_eq!(report.mode(), None);
             assert!(!report.is_account());
         }
+        // A committed file whose content was not read leaves the mode unknown: the store is not
+        // assumed (spec §7.14 "Reading the settings files").
         let committed_link = find(
             &ScopeFile::Absent,
             &ScopeFile::Unreadable(Unreadable::Link),
             false,
         );
-        assert_eq!(committed_link.text(), "project (memory.id)");
+        assert_eq!(
+            committed_link.text(),
+            "unknown (.claude/settings.json is a link, which alz does not follow)"
+        );
+        // A committed file that Claude ignores whole holds nothing: Claude uses no store.
+        let ignored = find(&ScopeFile::Absent, &file("{"), false);
+        assert_eq!(ignored.text(), "account (no autoMemoryDirectory is set)");
+        assert_eq!(ignored.following_lines().len(), 2);
     }
 
     /// Without an absolute `HOME` the store's absolute spelling cannot be compared, so the mode is

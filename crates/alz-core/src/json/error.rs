@@ -9,6 +9,19 @@ use thiserror::Error;
 use crate::diagnostic::{Code, Diagnostic, Message, Position, Where};
 use crate::untrusted_text::QuotedKey;
 
+/// What alz's strict reading refuses although JavaScript's `JSON.parse`, which Claude Code uses,
+/// accepts it. A caller that must guess what Claude does with a file tells these apart from a
+/// plain syntax error, which both refuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beyond {
+    /// Arrays or objects nested more than 127 levels deep.
+    Nesting,
+    /// A `\u` escape of a surrogate that has no partner, which has no UTF-8 form.
+    LoneSurrogate,
+    /// A number too large for a finite 64-bit float, such as `1e400`.
+    NumberOutOfRange,
+}
+
 /// The kind of problem. Each kind has a fixed message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonErrorKind {
@@ -16,8 +29,10 @@ pub enum JsonErrorKind {
     TooLarge,
     /// The file is not valid UTF-8.
     InvalidUtf8,
-    /// Text that is not one JSON document, or one nested more than 128 levels deep.
+    /// Text that is not one JSON document: JavaScript's `JSON.parse` refuses it too.
     Syntax,
+    /// A document that alz refuses and JavaScript's `JSON.parse` accepts.
+    Beyond(Beyond),
     /// Two equal keys in one object.
     DuplicateKey(QuotedKey),
 }
@@ -29,7 +44,7 @@ impl JsonErrorKind {
         match self {
             Self::TooLarge => Message::new("the file is larger than 1 MiB"),
             Self::InvalidUtf8 => Message::new("the file is not valid UTF-8"),
-            Self::Syntax => {
+            Self::Syntax | Self::Beyond(_) => {
                 Message::new("the file is not one JSON document nested at most 128 levels deep")
             }
             Self::DuplicateKey(key) => Message::new("duplicate key ").then(key.clone()),
