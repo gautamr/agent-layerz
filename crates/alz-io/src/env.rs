@@ -76,6 +76,16 @@ impl EnvSnapshot {
         self.0.get("CLAUDE_CODE_PROJECT_DIR_NAME")
     }
 
+    /// Whether `CLAUDE_CODE_DISABLE_AUTO_MEMORY` is `1` in this shell, which turns Claude's auto
+    /// memory off whatever the settings say (spec §7.14 "Memory mode"). Any other value, an
+    /// empty one included, leaves it as the settings decide.
+    #[must_use]
+    pub fn auto_memory_disabled(&self) -> bool {
+        self.0
+            .get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")
+            .is_some_and(|value| value == "1")
+    }
+
     /// `CODEX_HOME`.
     #[must_use]
     pub fn codex_home(&self) -> Option<&OsStr> {
@@ -155,6 +165,19 @@ mod tests {
         assert_eq!(env.xdg_cache_home(), Some(OsStr::new("")));
         assert_eq!(env.claude_config_dir(), Some(OsStr::new("/c")));
         assert_eq!(env.codex_home(), Some(OsStr::new("/x")));
+    }
+
+    /// Spec §7.14 "Memory mode": only `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns auto memory off.
+    #[test]
+    fn auto_memory_is_disabled_only_by_the_value_one() {
+        assert!(snapshot(&[("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")]).auto_memory_disabled());
+        for value in ["", "0", "true", " 1", "11"] {
+            assert!(
+                !snapshot(&[("CLAUDE_CODE_DISABLE_AUTO_MEMORY", value)]).auto_memory_disabled(),
+                "{value:?}"
+            );
+        }
+        assert!(!snapshot(&[]).auto_memory_disabled());
     }
 
     #[test]

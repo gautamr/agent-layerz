@@ -12,6 +12,8 @@ use alz_core::identity::{
     Blocker, CommitIdentity, ConfigAnswer, ConfigKey, Effective, Field, GitConfigPlace, KeyState,
     RepoState, Role, SetupDecision, SetupPlan, Verdicts,
 };
+use alz_core::memory::Tracking;
+use alz_core::path::SafeRelPath;
 
 use super::runner::GitRunner;
 use crate::fs::{Changed, GitConfigSeal, RepoRoot};
@@ -51,6 +53,8 @@ impl PlaceChecks for RepoRoot {
 pub(super) enum RepositoryCall<'a> {
     /// `git rev-parse --git-dir`, in the C locale because its message is read.
     GitDir { root: &'a Path },
+    /// `git ls-files --error-unmatch -- <path>`: exit 0 when the index lists the path, 1 when not.
+    Tracked { root: &'a Path, path: &'a str },
     /// `git rev-parse --show-toplevel`.
     ShowToplevel { root: &'a Path },
     /// `git var GIT_<ROLE>_IDENT`.
@@ -79,7 +83,8 @@ impl RepositoryCall<'_> {
     pub(super) const fn messages(&self) -> RepositoryMessages {
         match self {
             Self::GitDir { .. } => RepositoryMessages::ReadByAlz,
-            Self::ShowToplevel { .. }
+            Self::Tracked { .. }
+            | Self::ShowToplevel { .. }
             | Self::Var { .. }
             | Self::Origin { .. }
             | Self::FileGet { .. }
@@ -90,6 +95,7 @@ impl RepositoryCall<'_> {
     pub(super) fn directory(&self) -> &Path {
         match self {
             Self::GitDir { root }
+            | Self::Tracked { root, .. }
             | Self::ShowToplevel { root }
             | Self::Var { root, .. }
             | Self::Origin { root, .. }
@@ -101,6 +107,9 @@ impl RepositoryCall<'_> {
     pub(super) fn arguments(&self) -> Vec<OsString> {
         match self {
             Self::GitDir { .. } => vec![os("rev-parse"), os("--git-dir")],
+            Self::Tracked { path, .. } => {
+                vec![os("ls-files"), os("--error-unmatch"), os("--"), os(path)]
+            }
             Self::ShowToplevel { .. } => vec![os("rev-parse"), os("--show-toplevel")],
             Self::Var { role, .. } => vec![
                 os("var"),
@@ -237,6 +246,22 @@ impl<'a> RepositoryGit<'a> {
             root: self.directory,
         });
         RepoState::classify(answer.code, &answer.stderr)
+    }
+
+    /// Whether the index of the repository lists `path`, a path below the root written with `/`
+    /// (`git ls-files --error-unmatch`). Anything but git's own yes or no, such as a directory
+    /// that is no repository, no git or a call that did not finish, is [`Tracking::Unknown`].
+    #[must_use]
+    pub fn tracking(&self, path: &SafeRelPath) -> Tracking {
+        let answer = self.run(&RepositoryCall::Tracked {
+            root: self.directory,
+            path: path.as_str(),
+        });
+        match answer.code {
+            Some(0) => Tracking::Tracked,
+            Some(1) => Tracking::NotTracked,
+            Some(_) | None => Tracking::Unknown,
+        }
     }
 
     /// Compares the identity git would use for a commit with `declared`, for author and

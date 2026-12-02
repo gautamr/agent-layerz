@@ -127,6 +127,17 @@ fn run(env: &EnvSnapshot, directory: &WorkingDirectory) -> ExitCode {
             &mut io::stdout(),
             &mut io::stderr(),
         )),
+        Ok(Cli {
+            command:
+                Command::Memory(MemoryArgs {
+                    command: MemoryCommand::Use(args),
+                }),
+        }) => ExitCode::from(command::memory::use_mode::run(
+            &args,
+            Surroundings { env, directory },
+            &mut io::stdout(),
+            &mut io::stderr(),
+        )),
         Err(error) => {
             ExitCode::from(Rendered::of(error).emit(&mut io::stdout(), &mut io::stderr()))
         }

@@ -12,6 +12,7 @@ use alz_core::live::{Built, Comparison};
 use alz_core::{Code, Diagnostic, Diagnostics, Message};
 
 use crate::cli::LsArgs;
+use crate::command::memory::mode;
 use crate::command::pipeline::{self, Computed};
 use crate::command::{Surroundings, live_probe};
 use crate::report::emit_diagnostics;
@@ -33,7 +34,19 @@ pub fn run(
     let Some(computed) = built.computed else {
         return code;
     };
-    let memory = computed.rendered.memory().map_or_default(memory_section);
+    let memory = computed
+        .rendered
+        .memory()
+        .zip(surroundings.directory.path())
+        .map_or_default(|(store, root)| {
+            let report = mode::find(surroundings, &repository, root, store).report;
+            report
+                .following_lines()
+                .iter()
+                .fold(memory_section(store, &report.text()), |text, line| {
+                    format!("{text}{line}\n")
+                })
+        });
     let listing = format!("{}{memory}", Listing::of(&computed.merged));
     if write_text(stdout, &listing).is_err() {
         return 1;

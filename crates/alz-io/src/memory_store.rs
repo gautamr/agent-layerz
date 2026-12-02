@@ -22,7 +22,11 @@ pub fn observe_memory_store(env: &EnvSnapshot, store: &MemoryStore) -> MemoryFac
         .map_or(MemoryStoreState::HomeUnknown, |(home, below)| {
             state_of(&home.join(below))
         });
-    MemoryFacts { path, state }
+    MemoryFacts {
+        path,
+        state,
+        mode: None,
+    }
 }
 
 fn state_of(folder: &Path) -> MemoryStoreState {
