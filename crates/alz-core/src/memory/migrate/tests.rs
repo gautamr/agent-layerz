@@ -647,6 +647,11 @@ fn contents() -> impl Strategy<Value = String> {
         "---\r\nname: x\r\n---\r\nbody\r\n".to_owned(),
         "\u{feff}---\nname: x\n---\nbody\n".to_owned(),
         "no front\n".to_owned(),
+        // Notes that carry provenance keys of their own, which `with_provenance` drops: a copy of
+        // one is not an exact `with_provenance` of it, so the round trips need the stripped rule.
+        "---\nalz_migrated_from: 'old'\nname: x\n---\nbody\n".to_owned(),
+        "---\nname: x\nalz_source_sha256: not a hash\n---\nbody\n".to_owned(),
+        "---\nalz_migrated_from: >-\n  old\n  more\nname: x\n---\n".to_owned(),
         "- [a](a.md)\n\n- [b](b.md)\n".to_owned(),
         "- [b](b.md)  \n- [c](c.md)".to_owned(),
         "\u{feff}- [a](a.md)\n- [z](z.md)\n".to_owned(),

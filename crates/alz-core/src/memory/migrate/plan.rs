@@ -272,7 +272,7 @@ impl fmt::Display for IndexRefusal {
                 let names: Vec<&str> = kinds.kinds().map(SecretKind::name).collect();
                 write!(
                     formatter,
-                    "the index has a secret finding, so no line is added to it: {}",
+                    "the index has a secret finding, so it is left as it is: {}",
                     names.join(", ")
                 )
             }

@@ -6,15 +6,18 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
+use super::provenance::provenance_stripped;
 use crate::memory::migrate::{NoteDigest, NoteName, recorded_hash, unedited_copy_of};
 
 /// A note file of the target folder: the digest of its bytes, the digest it records as its
-/// source's, and the digest of the note it is an unedited copy of.
+/// source's, the digest of the note it is an unedited copy of, and the digest of its bytes
+/// without alz's provenance key lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreFile {
     digest: NoteDigest,
     recorded: Option<NoteDigest>,
     original: Option<NoteDigest>,
+    stripped: NoteDigest,
 }
 
 impl StoreFile {
@@ -25,16 +28,23 @@ impl StoreFile {
             digest: NoteDigest::of(bytes),
             recorded: recorded_hash(bytes),
             original: unedited_copy_of(bytes),
+            stripped: NoteDigest::of(&provenance_stripped(bytes)),
         }
     }
 
     /// Whether this file, in the target folder, counts as the same note as `source` (spec §7.14
     /// "The plan", "Round trips"), in either direction of a migration:
-    /// - their bytes are equal;
-    /// - this file records the source's SHA-256: it is a copy of the source, perhaps edited
-    ///   since, and the target keeps the version it has;
-    /// - the source is an unedited copy of the note this file is, or of the note this file is a
-    ///   copy of: the source adds nothing but alz's provenance keys, so nothing is lost.
+    /// 1. their bytes are equal;
+    /// 2. this file records the source's SHA-256: it is a copy of the source, perhaps edited
+    ///    since, and the target keeps the version it has;
+    /// 3. the source is an unedited copy of the note this file is;
+    /// 4. the source is an unedited copy of the note this file is a copy of (perhaps edited since,
+    ///    perhaps from another path): the source adds nothing but alz's provenance keys, so
+    ///    nothing is lost;
+    /// 5. the source records the SHA-256 of this file, or the hash this file records, and the two
+    ///    are equal once the lines of alz's two provenance keys are taken out: a copy whose
+    ///    original had such lines of its own, which provenance drops, differs from it in nothing
+    ///    else.
     ///
     /// A source that was edited after it was copied is none of these, so it is kept both ways.
     #[must_use]
@@ -44,6 +54,10 @@ impl StoreFile {
             || source
                 .original
                 .is_some_and(|original| original == self.digest || Some(original) == self.recorded)
+            || (source.stripped == self.stripped
+                && source.recorded.is_some_and(|recorded| {
+                    recorded == self.digest || Some(recorded) == self.recorded
+                }))
     }
 }
 
