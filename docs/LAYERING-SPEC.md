@@ -2990,8 +2990,9 @@ source note, in folder order and then name order, exactly one of:
 - *copy*: the store has no file of that name, and no earlier source note of that name was planned;
 - *same*: the store, or an earlier source note, already holds that content under that name: its
   bytes are equal, or its `alz_source_sha256` (below) is the note's SHA-256, or the note is an
-  unedited copy of the stored one (**Moving memory back to an account**, "Round trips"). Identical
-  notes are kept once;
+  unedited copy of the stored one, or of the note that the stored one is a copy of, or differs from
+  it only in the lines of alz's provenance keys (**Moving memory back to an account**, "Round
+  trips"). Identical notes are kept once;
 - *keep both*: the name is taken by different content. The note is copied to
   `<stem>.alz-<h>.md`, `<stem>` its name without `.md` and `<h>` the first 8 hex digits of its
   SHA-256, and reported. When that name holds the same content already, it is *same*, and when
@@ -3105,10 +3106,13 @@ none of this applies. Account mode moves only Claude's auto memory: the store, t
   sets `autoMemoryEnabled` decides whether memory is off (`false`), and the variable outranks it. Else
   the highest scope that sets `autoMemoryDirectory` (local, then project, then user; absent and
   `null` are not set) decides, and its value is: the store's path, with `~/` or as the absolute path
-  it expands to and with or without a final `/`: *project*; empty, relative, or holding a variable,
-  which Claude does not expand and answers with the default folder, not with a lower scope's value:
-  *account*; any other absolute or `~/` path: *pinned*, a folder that is not the store and does not
-  follow account switches. When no scope sets it, Claude's default folder applies: *account*, with no
+  it expands to, with or without a final `/` and with empty and `.` components ignored (`..` is not
+  resolved): *project*; empty, relative, holding a variable, or in a Windows form, none of which
+  Claude uses (it answers with the default folder, not with a lower scope's value; the Windows forms
+  were not observed): *account*; any other POSIX absolute or `~/` path: *pinned*, a folder that is
+  not the store and does not follow account switches. These fallbacks and the order of the scopes
+  for `autoMemoryEnabled` are observed on Claude Code 2.1.326, not documented (target-facts
+  §19.1). When no scope sets it, Claude's default folder applies: *account*, with no
   source. The result carries the scope that decided. alz reads only the repository's own files for
   this (never user or managed settings, never `--settings`), so a result is what the repository
   decides for this clone; `alz ls --live` compares it with the folder Claude reports.
@@ -3136,14 +3140,28 @@ one account never applies to another account or to the store; a plan to the stor
 had before.
 
 *Round trips.* A note and the same note with only the provenance keys alz added count as the same
-note, in both directions: a note is the *same* as a note that is an unedited copy of it, that is, it
-equals the bytes that provenance writes for it (the two keys directly after the opening line, and the
-frontmatter that provenance adds to a note that had none) and the recorded `alz_source_sha256` is the
-SHA-256 of what is left once they are taken out. Copying a note across and back, with no edit in
-between, plans nothing on the second leg, and the first leg's copy is never copied twice. A note
-edited since it was copied is never the same as its original from the source side, so it is kept both
-ways, never lost and never overwritten; an edited copy in the target, as in decision-51, counts as the
-same as the source it records and the target keeps the version it has.
+note, in both directions. Call a note A an *unedited copy* of a note N when A is exactly the bytes
+that **Provenance** writes for N: the two keys directly after the opening line, or a frontmatter of
+their own, with the path in `alz_migrated_from` written from `~/` as provenance writes it, and
+`alz_source_sha256` the SHA-256 of N. The target's note T and the source's note S are the *same*
+when any of these holds:
+1. their bytes are equal;
+2. T records S's SHA-256 in `alz_source_sha256`: T is a copy of S, perhaps edited since, and the
+   target keeps the version it has (decision-51);
+3. S is an unedited copy of T;
+4. S is an unedited copy of the note that T records as its source, whether T was edited since or
+   not and whichever path either copy records: two copies of one note differ in the path and
+   nothing else;
+5. S records the SHA-256 of T, or the hash that T records, and S and T are equal once the lines of
+   the two provenance keys, with their indented continuation lines, are taken out of both
+   frontmatters: a note that had key lines of its own, which provenance drops and replaces, differs
+   from its copy in nothing else.
+
+Copying a note across and back, with no edit in between, plans nothing on the second leg. A note
+edited since it was copied is none of these from the source side, so it is kept both ways, never
+lost and never overwritten. A copy edited between round trips, once copied the other way, leaves one
+extra note in the target (kept both), and a further round trip then adds nothing: the notes
+converge.
 
 **Extension points.** *(Planned, TASK-153.7.)* Later features plug in without changing the above: a memory provider (an
 external store that supplies the store path and the restore command, behind a versioned contract like
