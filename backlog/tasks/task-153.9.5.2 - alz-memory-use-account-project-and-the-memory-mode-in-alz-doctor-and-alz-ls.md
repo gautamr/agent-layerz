@@ -1,10 +1,10 @@
 ---
 id: TASK-153.9.5.2
 title: alz memory use account|project and the memory mode in alz doctor and alz ls
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-02T01:06:00Z'
-updated_date: '2026-12-02T02:57:00Z'
+updated_date: '2026-12-02T03:00:00Z'
 labels:
   - area:memory
 dependencies: []
@@ -20,7 +20,7 @@ decision-52 (a), (b), points 5 and 7. alz memory use prints the exact .claude/se
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 alz memory use prints the line and writes nothing; doctor and ls report the mode and its source with the account-mode warnings; doctor warns on a tracked settings.local.json with a memory key; command tests prove each
+- [x] #1 alz memory use prints the line and writes nothing; doctor and ls report the mode and its source with the account-mode warnings; doctor warns on a tracked settings.local.json with a memory key; command tests prove each
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -32,3 +32,9 @@ decision-52 (a), (b), points 5 and 7. alz memory use prints the exact .claude/se
 
 2026-12-02 (@implementer) Security review fixes, same branch. S1: git ls-files reads the index and so runs core.fsmonitor of the untrusted .git/config; confirmed by a failing test (a hook that writes a marker), fixed with git -c core.fsmonitor=false --literal-pathspecs ls-files; no other alz git call reads the index (rev-parse, var, config, clone --no-checkout, ls-tree, cat-file, tag), recorded in spec §9.4. S2: json::JsonErrorKind gained Beyond(Nesting | LoneSurrogate | NumberOutOfRange), found by a lexical scan only after serde_json refuses (same message as Syntax, so lock output is unchanged); settings: only plain syntax errors, a non-object top level and wrong-typed keys stay Ignored; a repeated key, those three, and invalid UTF-8 are Unreadable, so the mode is unknown. N1: an unreadable committed settings.json leaves the mode unknown; an ignored one holds nothing. N2: build and doctor decide memory-migrate from the rendered settings.json. N4: memory use names the main checkout's file in a linked worktree; the copy-by-hand wording stays, with a note on TASK-153.9.5.3 to switch it. N5: check_never_reads_the_local_file now includes a mode 000 file and compares full output.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+alz memory use account|project prints the settings.local.json line and writes nothing; alz doctor and alz ls show the memory mode and its source; account mode warns, drops memory-migrate (decided from the settings the build renders) and notes the store's notes the active account lacks; doctor warns on a tracked settings.local.json with a memory key. Settings files are read strictly through the repository handle; what Claude ignores whole is ignored, what alz refuses but Claude may accept gives unknown. A security review found no blockers; its fsmonitor finding was real (test failed first) and is fixed with -c core.fsmonitor=false and --literal-pathspecs. rust:check: 2781 passed, 0 failed.
+<!-- SECTION:FINAL_SUMMARY:END -->
