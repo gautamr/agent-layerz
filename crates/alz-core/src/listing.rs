@@ -189,13 +189,16 @@ impl Listing {
 }
 
 /// The `memory` section that follows the six when the manifest sets `memory` (§7.14, §10.3): its
-/// count and one line, `store` and the store's path from `~/` in the place of the layer.
+/// count and two lines, `store` with the store's path from `~/` and `mode` with the memory mode
+/// as `<mode> (<source>)`, each in the place of the layer.
 #[must_use]
-pub fn memory_section(store: &MemoryStore) -> String {
+pub fn memory_section(store: &MemoryStore, mode: &str) -> String {
     format!(
-        "memory (1)\n  {:<width$} {}\n",
+        "memory (2)\n  {:<width$} {}\n  {:<width$} {}\n",
         "store",
         store.path(),
+        "mode",
+        mode,
         width = NAME_WIDTH
     )
 }

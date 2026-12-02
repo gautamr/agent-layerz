@@ -9,9 +9,11 @@ mod claude_version;
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::num::NonZeroUsize;
 
 use crate::diagnostic::Diagnostics;
 use crate::live::Built;
+use crate::memory::{ModeReport, TRACKED_WARNING};
 use crate::untrusted_text::Stripped;
 
 pub use claude_version::{VERIFIED_RANGE, VerifiedRange, Version};
@@ -117,6 +119,56 @@ pub struct MemoryFacts {
     pub path: String,
     /// What is there.
     pub state: MemoryStoreState,
+    /// The memory mode of this clone for this person (§7.14 "Memory mode").
+    pub mode: Option<ModeFacts>,
+}
+
+/// The store's notes that the active account's memory folder lacks (§7.14 "Memory mode").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountGap {
+    /// The account's memory folder for this repository, written from `~/`; untrusted text.
+    pub folder: Stripped,
+    /// How many of the store's notes it does not hold; never zero.
+    pub missing: NonZeroUsize,
+}
+
+/// What `alz doctor` found out about the memory mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeFacts {
+    /// The mode and the settings files Claude ignores.
+    pub report: ModeReport,
+    /// Whether git tracks `.claude/settings.local.json`.
+    pub local_tracked: bool,
+    /// Whether the local file, as Claude uses it, sets `autoMemoryDirectory` or
+    /// `autoMemoryEnabled`.
+    pub local_sets_a_memory_key: bool,
+    /// In account mode, the store's notes the active account lacks; `None` when there are none,
+    /// when the folder cannot be told, or in another mode.
+    pub gap: Option<AccountGap>,
+}
+
+impl ModeFacts {
+    /// `memory mode: ...`, the notes and warnings after it, and the gap in account mode.
+    fn lines(&self) -> Vec<String> {
+        let tracked = (self.local_tracked && self.local_sets_a_memory_key)
+            .then(|| TRACKED_WARNING.to_owned());
+        let gap = self
+            .gap
+            .iter()
+            .filter(|_| self.report.is_account())
+            .map(|gap| match gap.missing.get() {
+                1 => format!("note: 1 note in the project store is not in {}", gap.folder),
+                many => format!(
+                    "note: {many} notes in the project store are not in {}",
+                    gap.folder
+                ),
+            });
+        std::iter::once(self.report.headline())
+            .chain(self.report.following_lines())
+            .chain(tracked)
+            .chain(gap)
+            .collect()
+    }
 }
 
 /// Everything the report is made from.
@@ -285,7 +337,13 @@ fn ancestor_lines(ancestor: &Ancestor) -> Vec<String> {
     claude_md.into_iter().chain(git).collect()
 }
 
-fn memory_line(memory: &MemoryFacts) -> String {
+fn memory_lines(memory: &MemoryFacts) -> Vec<String> {
+    std::iter::once(store_line(memory))
+        .chain(memory.mode.iter().flat_map(ModeFacts::lines))
+        .collect()
+}
+
+fn store_line(memory: &MemoryFacts) -> String {
     let path = &memory.path;
     match memory.state {
         MemoryStoreState::Folder => format!("memory store: {path} (exists)"),
@@ -310,7 +368,7 @@ impl Report {
             .chain(facts.blocked.iter().map(blocked_line))
             .chain(facts.client_root.iter().flat_map(client_root_lines))
             .chain(facts.workspace.iter().filter_map(workspace_line))
-            .chain(facts.memory.iter().map(memory_line))
+            .chain(facts.memory.iter().flat_map(memory_lines))
             .chain(facts.ancestors.iter().flat_map(ancestor_lines))
             .chain(std::iter::once(format!(
                 "build: {}, {}",

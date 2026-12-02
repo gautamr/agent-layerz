@@ -219,6 +219,7 @@ fn the_memory_store_is_shown_with_its_state_and_is_no_problem() {
         facts.memory = Some(MemoryFacts {
             path: path.to_owned(),
             state,
+            mode: None,
         });
         let report = Report::of(&facts);
         assert_eq!(report.problems(), 0);
@@ -264,5 +265,80 @@ fn both_blocked_folders_get_a_warning_whatever_the_targets() {
     assert_eq!(
         text,
         "agent-layerz doctor: /work/repo\nwarning: /home/me/.claude-alz-blocked is a blocked folder (§7.13), not an account; delete it\nwarning: /home/me/.codex-alz-blocked is a blocked folder (§7.13), not an account; delete it\nbuild: 0 errors, 0 warnings\ndoctor: ok\n"
+    );
+}
+
+/// Spec §7.14 "Memory mode", §10.3 (decision-52 (b)): after the store line doctor shows the mode;
+/// account mode warns about switching accounts and notes the store's notes the account lacks; a
+/// tracked local file that sets a memory key warns. None of these lines is a problem.
+#[test]
+fn the_memory_mode_follows_the_store_line_with_its_warnings_and_is_no_problem() {
+    use std::num::NonZeroUsize;
+
+    use super::{AccountGap, MemoryFacts, MemoryStoreState, ModeFacts};
+    use crate::layer::LayerName;
+    use crate::memory::FileSettings;
+    use crate::memory::{MemoryId, MemoryStore, ModeReport, ScopeFile};
+    use crate::path::AbsolutePath;
+
+    let store = MemoryStore::decide(
+        MemoryId::try_from("billing-api").expect("an id"),
+        &[] as &[LayerName],
+    )
+    .expect("a store");
+    let home = AbsolutePath::try_from("/home/me").expect("absolute");
+    let local = ScopeFile::Read(FileSettings::parse(br#"{"autoMemoryDirectory": ""}"#));
+    let report =
+        |local: &ScopeFile| ModeReport::find(&store, Some(&home), local, &ScopeFile::Absent, false);
+    let text = |mode: ModeFacts| {
+        let mut facts = facts();
+        facts.memory = Some(MemoryFacts {
+            path: store.path(),
+            state: MemoryStoreState::Folder,
+            mode: Some(mode),
+        });
+        let report = Report::of(&facts);
+        assert_eq!(report.problems(), 0);
+        report.to_string()
+    };
+    let project = text(ModeFacts {
+        report: report(&ScopeFile::Absent),
+        local_tracked: false,
+        local_sets_a_memory_key: false,
+        gap: None,
+    });
+    assert!(
+        project.contains("(exists)\nmemory mode: project (memory.id)\nbuild:"),
+        "{project}"
+    );
+    let account = text(ModeFacts {
+        report: report(&local),
+        local_tracked: true,
+        local_sets_a_memory_key: true,
+        gap: Some(AccountGap {
+            folder: stripped("~/.claude/projects/-work-repo/memory/"),
+            missing: NonZeroUsize::new(2).expect("two"),
+        }),
+    });
+    assert!(
+        account.contains(
+            "memory mode: account (.claude/settings.local.json)\nwarning: memory mode is account: Claude keeps this repository's memory in the folder of the account it runs on, so switching accounts starts from that account's notes; alz memory use project\nwarning: .claude/settings.local.json is tracked by git, so its memory setting applies to every clone\nnote: 2 notes in the project store are not in ~/.claude/projects/-work-repo/memory/\nbuild:"
+        ),
+        "{account}"
+    );
+    // A tracked local file that sets no memory key warns of nothing, and a gap is shown only in
+    // account mode.
+    let quiet = text(ModeFacts {
+        report: report(&ScopeFile::Absent),
+        local_tracked: true,
+        local_sets_a_memory_key: false,
+        gap: Some(AccountGap {
+            folder: stripped("~/x/"),
+            missing: NonZeroUsize::MIN,
+        }),
+    });
+    assert!(
+        !quiet.contains("tracked") && !quiet.contains("note:"),
+        "{quiet}"
     );
 }
