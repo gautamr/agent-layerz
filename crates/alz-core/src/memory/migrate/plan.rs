@@ -1,6 +1,9 @@
-//! The plan (spec §7.14 "The plan"): a pure function of the notes read in the account folders and
-//! the files of the store. For each source note exactly one of copy, same, keep both or skip; the
-//! indexes are merged; the digest of the whole is what `--apply` must be given back.
+//! The plan (spec §7.14 "The plan"): a pure function of the notes read in the source folders and
+//! the files of the target. The source folders are the account folders and the target the project
+//! store (`alz memory migrate`), or the source is the store and the target one account folder's key
+//! folder (`alz memory migrate --to account`, decision-52): the rules are the same both ways. For
+//! each source note exactly one of copy, same, keep both or skip; the indexes are merged; the digest
+//! of the whole is what `--apply` must be given back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -12,7 +15,21 @@ use crate::memory::migrate::{
     FolderRead, MergedIndex, NoteDigest, NoteName, PlanDigest, SourceEntry, SourceNote, SourceRead,
     StoreFile, StoreSnapshot, TildePath, Unread, keep_both_line, merge_index, with_provenance,
 };
+use crate::path::AbsolutePath;
 use crate::secret::{self, SecretKind};
+
+/// Where a plan writes: the direction of the migration and, for an account folder, the real path
+/// of the folder it writes in. The digest of the plan covers both, so a plan made for one account
+/// never applies to another, and a plan to the store never applies to an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// The project store: the notes of the account folders move into it (`alz memory migrate`).
+    Store,
+    /// One account folder's `projects/<key>/memory/`, by its real path: the notes of the store
+    /// move into it (`alz memory migrate --to account`). The folder is secret-scanned before it is
+    /// merged into, because a backup of its index goes into the store.
+    AccountKey(AbsolutePath),
+}
 
 /// A file the plan creates in the store: it never exists there beforehand.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,18 +223,39 @@ impl IndexWrite {
 }
 
 /// Why the plan does not touch the store's index although sources have lines for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexRefusal {
-    /// The store's index starts with a UTF-16 byte order mark. Merging UTF-8 lines into it would
+    /// The target's index starts with a UTF-16 byte order mark. Merging UTF-8 lines into it would
     /// corrupt it, and rewriting it would change its encoding, so it is left as it is.
     StoreIndexIsUtf16,
+    /// The target's index is a link or not a regular file, so it is never replaced.
+    NotReplaceable,
+    /// The secret scan (§9.2) found these kinds in the account folder's index. It is not merged
+    /// into, and it is not backed up, because the backup goes into the store. Never the text.
+    TargetIndexSecret(Findings),
 }
 
 impl IndexRefusal {
     /// A stable word for the reason, for the digest of the plan.
-    const fn code(self) -> &'static str {
+    const fn code(&self) -> &'static str {
         match self {
             Self::StoreIndexIsUtf16 => "store-index-is-utf-16",
+            Self::NotReplaceable => "index-not-replaceable",
+            Self::TargetIndexSecret(_) => "target-index-secret",
+        }
+    }
+
+    /// The names of the kinds the scan found, for the refusals that are findings.
+    fn finding_names(&self) -> Option<String> {
+        match self {
+            Self::TargetIndexSecret(kinds) => Some(
+                kinds
+                    .kinds()
+                    .map(SecretKind::name)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            Self::StoreIndexIsUtf16 | Self::NotReplaceable => None,
         }
     }
 }
@@ -226,7 +264,17 @@ impl fmt::Display for IndexRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::StoreIndexIsUtf16 => {
-                formatter.write_str("the store's index is UTF-16, so no line is added to it")
+                formatter.write_str("the index is UTF-16, so no line is added to it")
+            }
+            Self::NotReplaceable => formatter
+                .write_str("the index is a link or not a regular file, so it is left as it is"),
+            Self::TargetIndexSecret(kinds) => {
+                let names: Vec<&str> = kinds.kinds().map(SecretKind::name).collect();
+                write!(
+                    formatter,
+                    "the index has a secret finding, so no line is added to it: {}",
+                    names.join(", ")
+                )
             }
         }
     }
@@ -260,19 +308,27 @@ impl IndexChange {
 /// The plan of a migration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationPlan {
+    target: Target,
     entries: Vec<PlannedEntry>,
     index: IndexChange,
     digest: PlanDigest,
 }
 
 impl MigrationPlan {
-    fn new(entries: Vec<PlannedEntry>, index: IndexChange) -> Self {
-        let digest = PlanDigest::of(canonical(&entries, &index).as_bytes());
+    fn new(target: Target, entries: Vec<PlannedEntry>, index: IndexChange) -> Self {
+        let digest = PlanDigest::of(canonical(&target, &entries, &index).as_bytes());
         Self {
+            target,
             entries,
             index,
             digest,
         }
+    }
+
+    /// Where the plan writes.
+    #[must_use]
+    pub const fn target(&self) -> &Target {
+        &self.target
     }
 
     /// The source entries, in folder order and then name order.
@@ -301,13 +357,18 @@ impl MigrationPlan {
         })
     }
 
-    /// Whether a note was skipped because the secret scan found something in it. The command
-    /// exits 1 then, after it has done the rest (decision-51 (c)).
+    /// Whether a note was skipped because the secret scan found something in it, or the index of
+    /// an account folder was left alone for the same reason. The command exits 1 then, after it
+    /// has done the rest (decision-51 (c), decision-52 (c)).
     #[must_use]
     pub fn has_secret_findings(&self) -> bool {
         self.entries
             .iter()
             .any(|entry| matches!(entry.action, Action::Skip(SkipReason::SecretFinding(_))))
+            || matches!(
+                self.index,
+                IndexChange::Refused(IndexRefusal::TargetIndexSecret(_))
+            )
     }
 
     /// Whether the plan writes nothing: no file to create and no index to write. Skipped entries
@@ -319,14 +380,20 @@ impl MigrationPlan {
 }
 
 /// The canonical text of a plan, which its digest covers: every field is length-prefixed, so no
-/// untrusted name can shift one field into another.
-fn canonical(entries: &[PlannedEntry], index: &IndexChange) -> String {
+/// untrusted name can shift one field into another. A plan to an account folder starts with a
+/// record of the direction and the folder's real path; a plan to the store has none, so its text,
+/// and its digest, are what they were before the reverse direction existed.
+fn canonical(target: &Target, entries: &[PlannedEntry], index: &IndexChange) -> String {
     let record = |parts: &[&str]| {
         let fields: String = parts
             .iter()
             .map(|part| [part.len().to_string().as_str(), ":", part].concat())
             .collect();
         format!("{fields}\n")
+    };
+    let target_record = match target {
+        Target::Store => None,
+        Target::AccountKey(real_path) => Some(record(&["target", "account", real_path.as_str()])),
     };
     let entry_records = entries.iter().map(|entry| {
         let (subject_kind, subject) = match &entry.subject {
@@ -361,9 +428,16 @@ fn canonical(entries: &[PlannedEntry], index: &IndexChange) -> String {
         IndexChange::Unchanged => record(&["index", "unchanged"]),
         IndexChange::Create(write) => index_record("create", write, &record),
         IndexChange::Merge(write) => index_record("merge", write, &record),
-        IndexChange::Refused(why) => record(&["index", "refused", why.code()]),
+        IndexChange::Refused(why) => match why.finding_names() {
+            Some(names) => record(&["index", "refused", why.code(), &names]),
+            None => record(&["index", "refused", why.code()]),
+        },
     };
-    entry_records.chain([index_record]).collect()
+    target_record
+        .into_iter()
+        .chain(entry_records)
+        .chain([index_record])
+        .collect()
 }
 
 fn index_record(tag: &str, write: &IndexWrite, record: &impl Fn(&[&str]) -> String) -> String {
@@ -481,7 +555,8 @@ impl Planning {
         let digest = NoteDigest::of(note.bytes());
         let name = note.name();
         let kept_as = name.suffixed(&digest);
-        let holds = |files: &Vec<StoreFile>| files.iter().any(|file| file.holds(&digest));
+        let source = StoreFile::of(note.bytes());
+        let holds = |files: &Vec<StoreFile>| files.iter().any(|file| file.is_same_as(&source));
         match (
             self.held.get(&name.folded()),
             self.held.get(&kept_as.folded()),
@@ -536,7 +611,7 @@ impl Planning {
         }
     }
 
-    fn finish(self, store: &StoreSnapshot) -> MigrationPlan {
+    fn finish(self, target: Target, store: &StoreSnapshot) -> MigrationPlan {
         let sources: Vec<&[u8]> = self.indexes.iter().map(Vec::as_slice).collect();
         let has_lines = !sources.is_empty() || !self.keep_both_lines.is_empty();
         let merged = merge_index(store.index(), &sources, &self.keep_both_lines);
@@ -544,16 +619,30 @@ impl Planning {
             name,
             merged: merged.clone(),
         };
-        let index = match (store.index_name(), store.index()) {
-            (Some(_), Some(old)) if has_utf16_mark(old) && has_lines => {
+        // An account folder's index is scanned, because its backup goes into the store (decision-52
+        // (c)); the store's own index is not, as it never was.
+        let held_finding = match target {
+            Target::AccountKey(_) => store
+                .index()
+                .and_then(|old| Findings::of(&secret::scan_bytes(old)))
+                .map(IndexRefusal::TargetIndexSecret),
+            Target::Store => None,
+        };
+        let index = match (held_finding, store.index_name(), store.index()) {
+            (Some(why), _, _) => IndexChange::Refused(why),
+            (None, Some(_), None) if store.index_is_not_replaceable() && has_lines => {
+                IndexChange::Refused(IndexRefusal::NotReplaceable)
+            }
+            (None, Some(_), None) if store.index_is_not_replaceable() => IndexChange::Unchanged,
+            (None, Some(_), Some(old)) if has_utf16_mark(old) && has_lines => {
                 IndexChange::Refused(IndexRefusal::StoreIndexIsUtf16)
             }
-            (Some(_), Some(old)) if old == merged.bytes() => IndexChange::Unchanged,
-            (Some(name), _) => IndexChange::Merge(write(name.clone())),
-            (None, _) if merged.bytes().is_empty() => IndexChange::Unchanged,
-            (None, _) => IndexChange::Create(write(NoteName::index())),
+            (None, Some(_), Some(old)) if old == merged.bytes() => IndexChange::Unchanged,
+            (None, Some(name), _) => IndexChange::Merge(write(name.clone())),
+            (None, None, _) if merged.bytes().is_empty() => IndexChange::Unchanged,
+            (None, None, _) => IndexChange::Create(write(NoteName::index())),
         };
-        MigrationPlan::new(self.entries, index)
+        MigrationPlan::new(target, self.entries, index)
     }
 }
 
@@ -561,8 +650,9 @@ impl Planning {
 /// the store `store` (spec §7.14 "The plan"). For each source note, in folder order and then name
 /// order, exactly one of:
 /// - copy: the store has no file of that name and no earlier note was planned under it;
-/// - same: the store, or an earlier source note, holds that content under that name (equal bytes,
-///   or a recorded hash equal to the note's SHA-256);
+/// - same: the store, or an earlier source note, holds that note under that name: equal bytes, a
+///   recorded hash equal to the note's SHA-256, or the note is an unedited copy of the stored one
+///   (see [`StoreFile::is_same_as`]);
 /// - keep both: the name holds different content, so the note goes to `<stem>.alz-<h>.md`;
 /// - skip: not read, the secret scan finds something in it, or both names hold other content.
 ///
@@ -572,8 +662,18 @@ impl Planning {
 /// file the store has: nothing is overwritten.
 #[must_use]
 pub fn plan(sources: &[SourceRead], store: &StoreSnapshot) -> MigrationPlan {
+    plan_to(Target::Store, sources, store)
+}
+
+/// [`plan`] for any [`Target`]: the same rules, whichever way the notes move. With
+/// [`Target::AccountKey`] the sources are the store's notes (`sources` holds one folder, the
+/// store, written from `~/` so that provenance records where the copies came from), `snapshot` is
+/// the account folder's key folder, and the plan covers the folder's real path: the digest of a
+/// plan for one account never matches a plan for another (decision-52 (c)).
+#[must_use]
+pub fn plan_to(target: Target, sources: &[SourceRead], snapshot: &StoreSnapshot) -> MigrationPlan {
     sources
         .iter()
-        .fold(Planning::start(store), Planning::folder)
-        .finish(store)
+        .fold(Planning::start(snapshot), Planning::folder)
+        .finish(target, snapshot)
 }
