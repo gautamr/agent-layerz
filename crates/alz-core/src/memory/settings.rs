@@ -11,8 +11,7 @@
 
 use std::fmt;
 
-use serde_json::Value;
-
+use crate::json::{self, JsonErrorKind, JsonValue};
 use crate::memory::{DirectoryValue, ScopeSetting};
 use crate::render::write_plan::Observed;
 
@@ -94,34 +93,46 @@ impl FileSettings {
         }
     }
 
-    /// Reads the keys from the bytes of a settings file. A leading UTF-8 byte order mark is
-    /// dropped: Claude reads such a file (SMOKE). Of a key repeated in the object the last
-    /// counts, as Claude does (SMOKE). Total: every byte string is one case or the other.
-    #[must_use]
-    pub fn parse(bytes: &[u8]) -> Self {
+    /// Reads the keys from the bytes of a settings file, with alz's strict JSON reading
+    /// (decision-33). A leading UTF-8 byte order mark is dropped: Claude reads such a file (SMOKE).
+    ///
+    /// # Errors
+    ///
+    /// [`RepeatedKey`] when an object of the file repeats a key. Claude takes the last (SMOKE), but
+    /// alz's reader refuses the file rather than choose, and the mode is then unknown.
+    pub fn parse(bytes: &[u8]) -> Result<Self, RepeatedKey> {
         let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        match serde_json::from_slice::<Value>(json) {
-            Err(_malformed) => Self::Ignored(Ignored::NotJson),
-            Ok(Value::Object(object)) => {
+        match json::parse(json) {
+            Err(error) => match error.kind() {
+                JsonErrorKind::DuplicateKey(_) => Err(RepeatedKey),
+                JsonErrorKind::TooLarge | JsonErrorKind::InvalidUtf8 | JsonErrorKind::Syntax => {
+                    Ok(Self::Ignored(Ignored::NotJson))
+                }
+            },
+            Ok(JsonValue::Object(object)) => {
                 let directory = match object.get(DIRECTORY_KEY) {
                     None => Ok(None),
-                    Some(Value::String(text)) => Ok(Some(DirectoryValue::parse(text))),
+                    Some(JsonValue::Text(text)) => Ok(Some(DirectoryValue::parse(text))),
                     Some(_other) => Err(Ignored::WrongType(MemoryKey::Directory)),
                 };
                 let enabled = match object.get(ENABLED_KEY) {
                     None => Ok(None),
-                    Some(Value::Bool(on)) => Ok(Some(*on)),
+                    Some(JsonValue::Bool(on)) => Ok(Some(*on)),
                     Some(_other) => Err(Ignored::WrongType(MemoryKey::Enabled)),
                 };
-                match (directory, enabled) {
+                Ok(match (directory, enabled) {
                     (Ok(directory), Ok(enabled)) => Self::Used(ScopeSetting { directory, enabled }),
                     (Err(why), _) | (Ok(_), Err(why)) => Self::Ignored(why),
-                }
+                })
             }
-            Ok(_not_an_object) => Self::Ignored(Ignored::NotAnObject),
+            Ok(_not_an_object) => Ok(Self::Ignored(Ignored::NotAnObject)),
         }
     }
 }
+
+/// An object of a settings file repeats a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepeatedKey;
 
 /// Why a settings file's content was not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +143,8 @@ pub enum Unreadable {
     NotRegular,
     /// The file is longer than 1 MiB.
     TooLarge,
+    /// An object in the file repeats a key; alz's JSON reading refuses that (decision-33).
+    RepeatedKey,
     /// The operating system failed to open or read it.
     Failed,
     /// The repository is a linked worktree: Claude reads `settings.local.json` at the main
@@ -145,6 +158,7 @@ impl fmt::Display for Unreadable {
             Self::Link => "is a link, which alz does not follow",
             Self::NotRegular => "is not a regular file",
             Self::TooLarge => "is larger than 1 MiB",
+            Self::RepeatedKey => "repeats a key, which alz does not accept",
             Self::Failed => "cannot be read",
             Self::LinkedWorktree => {
                 "is read by Claude at the main checkout's root, not in this worktree"
@@ -170,7 +184,8 @@ impl ScopeFile {
     pub fn from_observed(observed: &Observed) -> Self {
         match observed {
             Observed::Absent => Self::Absent,
-            Observed::Regular { bytes, .. } => Self::Read(FileSettings::parse(bytes)),
+            Observed::Regular { bytes, .. } => FileSettings::parse(bytes)
+                .map_or(Self::Unreadable(Unreadable::RepeatedKey), Self::Read),
             Observed::Link => Self::Unreadable(Unreadable::Link),
             Observed::NotRegular => Self::Unreadable(Unreadable::NotRegular),
             Observed::TooLarge => Self::Unreadable(Unreadable::TooLarge),
@@ -198,9 +213,13 @@ impl ScopeFile {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileSettings, Ignored, MemoryKey, ScopeFile, Unreadable};
+    use super::{FileSettings, Ignored, MemoryKey, RepeatedKey, ScopeFile, Unreadable};
     use crate::memory::{DirectoryValue, ScopeSetting};
     use crate::render::write_plan::Observed;
+
+    fn parse(text: &[u8]) -> FileSettings {
+        FileSettings::parse(text).expect("no repeated key")
+    }
 
     fn used(directory: Option<&str>, enabled: Option<bool>) -> FileSettings {
         FileSettings::Used(ScopeSetting {
@@ -214,32 +233,40 @@ mod tests {
     #[test]
     fn the_two_keys_are_read_from_the_top_level_object() {
         assert_eq!(
-            FileSettings::parse(br#"{"autoMemoryDirectory": "", "autoMemoryEnabled": true}"#),
+            parse(br#"{"autoMemoryDirectory": "", "autoMemoryEnabled": true}"#),
             used(Some(""), Some(true))
         );
         assert_eq!(
-            FileSettings::parse(br#"{"permissions": {"allow": []}, "autoMemoryEnabled": false}"#),
+            parse(br#"{"permissions": {"allow": []}, "autoMemoryEnabled": false}"#),
             used(None, Some(false))
         );
-        assert_eq!(FileSettings::parse(b"{}"), used(None, None));
+        assert_eq!(parse(b"{}"), used(None, None));
         // Only the top level counts.
         assert_eq!(
-            FileSettings::parse(br#"{"env": {"autoMemoryDirectory": ""}}"#),
+            parse(br#"{"env": {"autoMemoryDirectory": ""}}"#),
             used(None, None)
         );
     }
 
     /// Target-facts §19.1 (SMOKE 2026-12-02): Claude reads a file that starts with a byte order
-    /// mark, and the last of a repeated key counts.
+    /// mark. Claude takes the last of a repeated key, but alz's strict JSON reading refuses the
+    /// file, so it is unreadable (the mode is then unknown) and never guessed.
     #[test]
-    fn a_byte_order_mark_is_dropped_and_the_last_repeated_key_counts() {
+    fn a_byte_order_mark_is_dropped_and_a_repeated_key_makes_the_file_unreadable() {
         assert_eq!(
-            FileSettings::parse(b"\xEF\xBB\xBF{\"autoMemoryDirectory\": \"\"}"),
+            parse(b"\xEF\xBB\xBF{\"autoMemoryDirectory\": \"\"}"),
             used(Some(""), None)
         );
         assert_eq!(
             FileSettings::parse(br#"{"autoMemoryDirectory": "", "autoMemoryDirectory": "~/x/"}"#),
-            used(Some("~/x/"), None)
+            Err(RepeatedKey)
+        );
+        assert_eq!(
+            ScopeFile::from_observed(&Observed::Regular {
+                bytes: br#"{"a": {"b": 1, "b": 2}}"#.to_vec(),
+                executable: false,
+            }),
+            ScopeFile::Unreadable(Unreadable::RepeatedKey)
         );
     }
 
@@ -256,14 +283,14 @@ mod tests {
             b"{} {}",
         ] {
             assert_eq!(
-                FileSettings::parse(bytes),
+                parse(bytes),
                 FileSettings::Ignored(Ignored::NotJson),
                 "{bytes:?}"
             );
         }
         for bytes in [&b"[]"[..], b"null", b"\"\"", b"5", b"true"] {
             assert_eq!(
-                FileSettings::parse(bytes),
+                parse(bytes),
                 FileSettings::Ignored(Ignored::NotAnObject),
                 "{bytes:?}"
             );
@@ -282,7 +309,7 @@ mod tests {
             r#"{"autoMemoryDirectory": ["x"]}"#,
             r#"{"autoMemoryDirectory": true}"#,
         ] {
-            let parsed = FileSettings::parse(text.as_bytes());
+            let parsed = parse(text.as_bytes());
             assert_eq!(
                 parsed,
                 FileSettings::Ignored(Ignored::WrongType(MemoryKey::Directory)),
@@ -297,7 +324,7 @@ mod tests {
             r#"{"autoMemoryEnabled": null, "autoMemoryDirectory": ""}"#,
         ] {
             assert_eq!(
-                FileSettings::parse(text.as_bytes()),
+                parse(text.as_bytes()),
                 FileSettings::Ignored(Ignored::WrongType(MemoryKey::Enabled)),
                 "{text}"
             );
@@ -340,8 +367,7 @@ mod tests {
         fn any_bytes_parse_and_an_ignored_file_contributes_nothing(
             bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..200)
         ) {
-            let parsed = FileSettings::parse(&bytes);
-            if matches!(parsed, FileSettings::Ignored(_)) {
+            if let Ok(parsed @ FileSettings::Ignored(_)) = FileSettings::parse(&bytes) {
                 proptest::prop_assert_eq!(parsed.setting(), ScopeSetting::default());
             }
         }

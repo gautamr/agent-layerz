@@ -22,7 +22,7 @@ pub use mode_report::{
     ACCOUNT_WARNING, LOCAL_FILE, ModeReport, PROJECT_FILE, SettingsFile, TRACKED_WARNING, Unknown,
     ignored_note,
 };
-pub use settings::{FileSettings, Ignored, MemoryKey, ScopeFile, Unreadable};
+pub use settings::{FileSettings, Ignored, MemoryKey, RepeatedKey, ScopeFile, Unreadable};
 pub use store::{MemoryStore, SeveralClients, StoreClient};
 pub use switch::{
     ACCOUNT_LINE, Refusal as UseRefusal, Switch, SwitchFacts, Tracking, switch_lines,

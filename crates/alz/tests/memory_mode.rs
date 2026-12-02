@@ -8,10 +8,11 @@
 // as for every other one.
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
     use std::path::{Path, PathBuf};
-    use std::process::Command as Process;
     use std::time::Duration;
 
+    use alz_io::EnvSnapshot;
     use alz_test_support::{ScratchDir, copy_tree, snapshot};
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
@@ -27,9 +28,15 @@ mod tests {
         stderr: String,
     }
 
+    fn world_path(scratch: &ScratchDir) -> OsString {
+        scratch.join("bin").into_os_string()
+    }
+
     struct World {
         scratch: ScratchDir,
         key: String,
+        /// The `PATH` of every run: a folder with no tool, or the real one once `with_git` asks.
+        path: std::cell::RefCell<OsString>,
     }
 
     impl World {
@@ -50,7 +57,8 @@ mod tests {
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
                 .collect();
-            let world = Self { scratch, key };
+            let path = std::cell::RefCell::new(world_path(&scratch));
+            let world = Self { scratch, key, path };
             assert_eq!(world.alz(&["build"], &[]).code, 0);
             world
         }
@@ -60,36 +68,39 @@ mod tests {
         }
 
         fn local(&self, text: &str) {
-            self.scratch.make_dirs("work/repo-no-client/.claude").ok();
+            self.scratch
+                .make_dirs("work/repo-no-client/.claude")
+                .expect("made");
             self.scratch.write(LOCAL, text).expect("written");
         }
 
-        /// `git` made available on the `PATH` of the runs, and nothing else.
+        /// Lets the runs find the real `git`; `ALZ_CLAUDE_BIN` keeps doctor from running a real
+        /// `claude`.
         fn with_git(&self) {
-            let git = std::env::split_paths(&std::env::var_os("PATH").expect("a PATH"))
-                .map(|folder| folder.join("git"))
-                .find(|candidate| candidate.is_file())
-                .expect("git is installed");
-            self.scratch.make_link("bin/git", git).expect("linked");
+            *self.path.borrow_mut() = EnvSnapshot::capture()
+                .vars()
+                .get("PATH")
+                .expect("PATH is set")
+                .to_owned();
         }
 
         fn git(&self, arguments: &[&str]) {
-            let status = Process::new(self.scratch.join("bin/git"))
+            let output = Command::new("git")
                 .current_dir(self.repo())
                 .env_clear()
-                .env("PATH", self.scratch.join("bin"))
+                .env("PATH", &*self.path.borrow())
                 .env("HOME", self.scratch.join("home"))
                 .args(arguments)
-                .status()
+                .output()
                 .expect("git runs");
-            assert!(status.success(), "git {arguments:?}");
+            assert!(output.status.success(), "git {arguments:?}");
         }
 
         fn alz(&self, arguments: &[&str], extra: &[(&str, &str)]) -> Run {
             let mut alz: Command = cargo_bin_cmd!("alz");
             alz.current_dir(self.repo())
                 .env_clear()
-                .env("PATH", self.scratch.join("bin"))
+                .env("PATH", &*self.path.borrow())
                 .env("ALZ_CLAUDE_BIN", self.scratch.join("no-such-claude"))
                 .env("HOME", self.scratch.join("home"))
                 .env("XDG_CONFIG_HOME", self.scratch.join("config"))
@@ -367,7 +378,7 @@ mod tests {
         let usage = world.alz(&["memory", "use", "both"], &[]);
         assert_eq!(usage.code, 2);
         assert_eq!(usage.stdout, "");
-        assert!(!usage.stderr.is_empty());
+        assert_ne!(usage.stderr, "");
     }
 
     /// Spec §7.14 "Memory mode": a `.claude/settings.local.json` that git tracks and that sets a
@@ -450,7 +461,10 @@ mod tests {
             .scratch
             .write("elsewhere.json", r#"{"autoMemoryDirectory": ""}"#)
             .expect("written");
-        world.scratch.make_dirs("work/repo-no-client/.claude").ok();
+        world
+            .scratch
+            .make_dirs("work/repo-no-client/.claude")
+            .expect("made");
         world
             .scratch
             .make_link(
@@ -505,6 +519,18 @@ mod tests {
                 "memory mode: unknown (.claude/settings.local.json is not a regular file"
             ),
             "a pipe is not opened"
+        );
+    }
+
+    /// Spec §7.14 "Reading the settings files": a key repeated in an object makes the local file
+    /// unreadable, because alz's strict JSON reading does not choose between the two values.
+    #[test]
+    fn a_repeated_key_makes_the_local_file_unreadable_and_the_mode_unknown() {
+        let world = World::new();
+        world.local(r#"{"autoMemoryDirectory": "~/x/", "autoMemoryDirectory": ""}"#);
+        assert_eq!(
+            world.mode_line(&[]),
+            "memory mode: unknown (.claude/settings.local.json repeats a key, which alz does not accept)"
         );
     }
 

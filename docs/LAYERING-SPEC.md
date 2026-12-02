@@ -3153,7 +3153,9 @@ reports. Managed settings and `--settings` are not read either.
 - The content is untrusted and parsed strictly: one JSON document (a leading UTF-8 byte order mark is
   dropped; comments and a trailing comma are not JSON), whose top level is an object, and only the
   top-level keys `autoMemoryDirectory` (a string) and `autoMemoryEnabled` (a boolean) are looked at.
-  Of a key repeated in the object the last counts.
+  alz reads it with its strict JSON reading (§5.3 "Reading the lock"), which refuses a key repeated
+  in an object: Claude takes the last (target-facts §19.1), but alz does not choose, so the local file is
+  then unreadable and the mode `unknown (<file> repeats a key, which alz does not accept)`.
 - Claude Code 2.1.326 ignores a whole settings file that is not valid, and applies the lower scopes
   (target-facts §19.1, SMOKE 2026-12-02). alz does the same for what it can see: a file that is not
   JSON, whose top level is not an object, or that has either key with a value of the wrong type

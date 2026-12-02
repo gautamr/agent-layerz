@@ -276,18 +276,16 @@ fn the_memory_mode_follows_the_store_line_with_its_warnings_and_is_no_problem() 
     use std::num::NonZeroUsize;
 
     use super::{AccountGap, MemoryFacts, MemoryStoreState, ModeFacts};
-    use crate::layer::LayerName;
     use crate::memory::FileSettings;
     use crate::memory::{MemoryId, MemoryStore, ModeReport, ScopeFile};
     use crate::path::AbsolutePath;
 
-    let store = MemoryStore::decide(
-        MemoryId::try_from("billing-api").expect("an id"),
-        &[] as &[LayerName],
-    )
-    .expect("a store");
+    let store = MemoryStore::decide(MemoryId::try_from("billing-api").expect("an id"), &[])
+        .expect("a store");
     let home = AbsolutePath::try_from("/home/me").expect("absolute");
-    let local = ScopeFile::Read(FileSettings::parse(br#"{"autoMemoryDirectory": ""}"#));
+    let local = ScopeFile::Read(
+        FileSettings::parse(br#"{"autoMemoryDirectory": ""}"#).expect("no repeated key"),
+    );
     let report =
         |local: &ScopeFile| ModeReport::find(&store, Some(&home), local, &ScopeFile::Absent, false);
     let text = |mode: ModeFacts| {
