@@ -4,7 +4,7 @@ title: >-
   Memory mode is per person: an empty local autoMemoryDirectory opts out of the
   store; alz memory migrate --to account copies back (TASK-153.9.5)
 date: '2026-12-01T15:02:00Z'
-status: proposed
+status: accepted
 ---
 ## Context
 
@@ -55,7 +55,7 @@ login, `claude -p "say hi" --output-format stream-json --verbose --max-turns 1`,
 
 ## Decision
 
-Proposed, for the owner to accept or change.
+Accepted by the owner on 2026-12-02, with every recommendation of TASK-153.9.5's eight questions.
 
 (a) The mode. Each person chooses one of two memory modes for each clone. In *project* mode
 Claude's auto memory is the project store; in *account* mode it is Claude's default folder
