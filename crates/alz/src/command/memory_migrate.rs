@@ -3,16 +3,22 @@
 //! the project store lacks. `alz check` never calls it, because the Stop hook runs `check`.
 //!
 //! Only names are read, by `alz-io`; the count and the wording are `alz-core`'s.
+//!
+//! In account mode (spec §7.14 "Memory mode") the account folder holds the live memory, so the
+//! warning would always appear and is not given. For that, and for that only, `alz build` reads
+//! `.claude/settings.local.json` too; `alz check` does not call this module.
 
 use alz_core::Diagnostics;
 use alz_core::memory::migrate::unmigrated_warning;
 use alz_io::{RepoRoot, unmigrated_memory};
 
 use crate::command::Surroundings;
+use crate::command::memory::mode as memory_mode;
 use crate::command::pipeline::Computed;
 
 /// One warning for each account folder with notes the store lacks. None unless the manifest sets
-/// `memory.id` (the build then has a store), and none when the key cannot be named.
+/// `memory.id` (the build then has a store), none when the key cannot be named, and none in
+/// account mode.
 pub fn warnings(
     surroundings: Surroundings<'_>,
     repository: &RepoRoot,
@@ -22,6 +28,11 @@ pub fn warnings(
         .directory
         .path()
         .zip(computed.rendered.memory())
+        .filter(|(root, store)| {
+            !memory_mode::find(surroundings, repository, root, store)
+                .report
+                .is_account()
+        })
         .map_or_else(Diagnostics::new, |(root, store)| {
             unmigrated_memory(surroundings.env, repository, root, store)
                 .into_iter()

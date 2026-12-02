@@ -7,6 +7,7 @@ mod env;
 mod fs;
 mod git;
 mod memory_key;
+mod memory_mode;
 mod memory_names;
 mod memory_sources;
 mod memory_store;
@@ -34,7 +35,8 @@ pub use git::{
     RepositoryGit, SetupResult, Stopped, run_if_requested,
 };
 pub use memory_key::{KeyRefusal, migration_key};
-pub use memory_names::{UnmigratedFolder, unmigrated_memory};
+pub use memory_mode::read_settings_file;
+pub use memory_names::{UnmigratedFolder, store_notes_missing_from, unmigrated_memory};
 pub use memory_sources::{MemorySources, Unusable, UnusableFolder, read_memory_sources};
 pub use memory_store::observe_memory_store;
 pub use memory_store_dir::{

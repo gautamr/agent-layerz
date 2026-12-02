@@ -11,7 +11,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use alz_core::doctor::Version;
-use alz_core::doctor::{ClaudeFacts, Facts, Installed, Report};
+use alz_core::doctor::{ClaudeFacts, Facts, Installed, MemoryFacts, Report};
 use alz_core::live::Built;
 use alz_core::{Diagnostics, Stripped};
 use alz_io::{
@@ -20,6 +20,7 @@ use alz_io::{
 };
 
 use crate::command::Surroundings;
+use crate::command::memory::mode as memory_mode;
 use crate::command::memory_migrate;
 use crate::command::pipeline::{self, Pipeline};
 use crate::report::emit_diagnostics;
@@ -85,7 +86,13 @@ fn facts_of(
         }),
         ancestors: observe_ancestors(root, client_root.as_deref()),
         blocked: blocked_folders(surroundings.env),
-        memory: memory.map(|store| observe_memory_store(surroundings.env, store)),
+        memory: memory.map(|store| MemoryFacts {
+            mode: surroundings
+                .directory
+                .path()
+                .map(|root| memory_mode::doctor_facts(surroundings, repository, root, store)),
+            ..observe_memory_store(surroundings.env, store)
+        }),
         build: pipeline.diagnostics.merge(unmigrated),
     }
 }

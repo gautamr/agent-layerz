@@ -60,6 +60,27 @@ pub enum MemoryCommand {
     /// project store. Prints the plan and changes nothing; `--apply <plan>` applies exactly the
     /// plan that was printed. Only a person at a terminal may run it.
     Migrate(MigrateArgs),
+    /// Print the line to add to, or the key to remove from, your `.claude/settings.local.json` to
+    /// choose whether Claude's memory for this repository is the project store or the account's
+    /// own folder. Writes nothing.
+    Use(UseArgs),
+}
+
+/// The arguments of `alz memory use` (§10).
+#[derive(Debug, Args)]
+pub struct UseArgs {
+    /// The memory mode to switch to.
+    #[arg(value_enum)]
+    pub mode: ModeArg,
+}
+
+/// The two memory modes a person may choose (§7.14 "Memory mode").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ModeArg {
+    /// Claude's own folder of the account it runs on.
+    Account,
+    /// The project store that `memory.id` wires.
+    Project,
 }
 
 /// The arguments of `alz memory migrate` (§10). There is no way to answer for the person: no

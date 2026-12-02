@@ -20,7 +20,7 @@ use alz_core::memory::migrate::{NoteName, ProjectKey, missing_from_store};
 use alz_core::path::AbsolutePath;
 use alz_core::render::write_plan::Observed;
 
-use crate::account_names::{MemoryFolder, memory_folders};
+use crate::account_names::{MemoryFolder, existing_account_folders, memory_folders};
 use crate::env::EnvSnapshot;
 use crate::fs::RepoRoot;
 
@@ -66,6 +66,45 @@ pub fn unmigrated_memory(
             })
         })
         .collect()
+}
+
+/// The notes of the project store that the memory folder of one account folder lacks, for account
+/// mode (spec §7.14 "Memory mode"): the same names-only listing as [`unmigrated_memory`], the
+/// other way round. `account` is the account folder as the listing of `$HOME` names it (for
+/// instance `~/.claude-work`); it has to be one that `alz doctor` counts. `shown` is the account's
+/// memory folder for this repository, which need not exist yet (then it holds no note). `None`
+/// when the key cannot be named, the account is not a counted account folder, its memory folder
+/// leaves the account folders, or the store has no note the folder lacks.
+#[must_use]
+pub fn store_notes_missing_from(
+    env: &EnvSnapshot,
+    repository: &RepoRoot,
+    root: &AbsolutePath,
+    store: &MemoryStore,
+    account: &Path,
+) -> Option<UnmigratedFolder> {
+    let key = project_key(env, repository, root)?;
+    existing_account_folders(env)
+        .iter()
+        .any(|counted| counted == account)
+        .then_some(())?;
+    let held = match memory_folders(env, &key)
+        .into_iter()
+        .find(|located| located.account == account)
+        .map(|located| located.folder)
+    {
+        Some(MemoryFolder::Inside(real)) => note_names(&real),
+        Some(MemoryFolder::OutsideAccounts) => return None,
+        None => Vec::new(),
+    };
+    let home = env.home().map(Path::new).filter(|home| home.is_absolute());
+    let folder = account.join("projects").join(key.as_str()).join("memory");
+    NonZeroUsize::new(missing_from_store(&store_names(env, store), &held)).map(|missing| {
+        UnmigratedFolder {
+            shown: format!("{}/", shown(&folder, home)),
+            missing,
+        }
+    })
 }
 
 /// The key of the repository: the override when `CLAUDE_CODE_PROJECT_DIR_NAME` is set, else the
