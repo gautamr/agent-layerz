@@ -51,7 +51,7 @@ pub struct SwitchFacts<'a> {
     pub local: &'a ScopeFile,
     /// Whether git tracks it.
     pub tracking: Tracking,
-    /// The mode today as one line: [`ModeReport::headline`], or `memory mode: unknown (<why>)`
+    /// The mode today as one line: [`ModeReport::headline`](crate::memory::ModeReport::headline), or `memory mode: unknown (<why>)`
     /// when the store could not be named.
     pub mode: &'a str,
 }
