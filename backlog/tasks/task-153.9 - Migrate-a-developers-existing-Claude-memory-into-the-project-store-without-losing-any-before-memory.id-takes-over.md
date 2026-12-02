@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-01T02:16:00Z'
-updated_date: '2026-12-01T15:47:00Z'
+updated_date: '2026-12-02T01:13:00Z'
 labels:
   - area:spec
   - area:memory
@@ -145,6 +145,8 @@ Draft recommendation (decision to follow, status proposed):
 2026-12-01 owner: accepted decision-51 with every recommendation of the nine questions (1 yes; 2 person only, dry run too; 3 build and doctor, never check; 4 store root; 5 skip the note, finish, exit 1; 6 backup inside the store; 7 provenance keys; 8 warning stays, ignore list only if noisy; 9 AC #4 reworded). decision-51 accepted; AC #1 checked.
 
 2026-12-01: 153.9.1-153.9.4 done (PRs #90, #94, #95 and the alz memory migrate PR). Open: 153.9.5 (per-person mode, decision-52 proposed).
+
+2026-12-02 release-engineer: release 0.5.0 prepared on branch chore/release-0.5.0 (owner approved 2026-12-02): crates/alz 0.5.0, alz-core and alz-io 0.4.0, alz-adapter 0.2.0 and alz-target-claude 0.3.0 unchanged. alz memory migrate, the memory-migrate warning (TASK-153.9.2) and the README migration section (TASK-153.9.4) ship in it. Filed here because no release task exists and this task's feature is the release's headline, as 0.4.0 used TASK-151. TASK-153.9.5 (per-person memory mode) is not built and is not in 0.5.0. Not tagged; the owner pushes v0.5.0 after merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

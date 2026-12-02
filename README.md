@@ -494,7 +494,8 @@ characters) and says to follow the steps below.
    `MEMORY.md` as above. These Windows steps are UNVERIFIED: how Windows expands `~` in the store
    path has not been checked either (TASK-151.8).
 
-Those are the steps `alz memory migrate` does for you, with a dry run first.
+Those are the steps `alz memory migrate` does for you, with a dry run first. The command and the
+`memory-migrate` warning need agent-layerz 0.5.0.
 
 ### Commit identity
 
@@ -544,7 +545,7 @@ refuse to commit, and `alz init` would write it into their `.git/config`.
 
 ✅ works today · 🔜 planned · 🙋 help wanted
 
-The latest release is 0.4.0. The version is 0.x: formats can still change between minor
+The latest release is 0.5.0. The version is 0.x: formats can still change between minor
 versions. The full design, merge rules and acceptance tests are in
 [docs/LAYERING-SPEC.md](docs/LAYERING-SPEC.md).
 
@@ -576,6 +577,7 @@ to write one.
 | Identity | Commit identity declared by a layer and checked by `alz check` | ✅ |
 | Identity | `commit_identity: each-person` for repositories that several people commit in | ✅ |
 | Memory | Project memory that follows the repository, not the Claude account (`memory.id`) | ✅ |
+| Memory | `alz memory migrate` copies existing Claude memory into the project store, after a dry run (0.5.0) | ✅ |
 | Memory | Handoff written and restored automatically between sessions | 🔜 |
 | Accounts | `alz account which` and `alz account allow` | ✅ |
 | Accounts | Starting a tool with the account a repository's layers name | 🔜 |
