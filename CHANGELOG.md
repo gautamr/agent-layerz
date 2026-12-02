@@ -6,15 +6,37 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
+A minor release for repositories that turn on the project memory store: `alz memory migrate`
+copies the notes that Claude already kept in each account folder into the store, and `alz build`
+and `alz doctor` warn while notes are missing there. It also adds the teammate guide and publishing
+to crates.io from CI. `alz-core` and `alz-io` move to 0.4.0 with it; `alz-adapter` and
+`alz-target-claude` are unchanged. The layer format and the generated output do not change.
+
 ### Added
 
 - `alz memory migrate [--apply <plan>]` copies a developer's existing Claude memory notes from the
-  account folders into the project store (TASK-153.9.3, decision-51), for a person at a terminal
-  outside an agent session (there is no `--yes`). The dry run prints the key, each folder it reads
-  and every note it would copy, keep under a suffixed name or skip with the reason; `--apply <plan>`
-  applies exactly that plan. It never overwrites a store file, merges `MEMORY.md`, adds provenance
-  to each copied note, skips a note with a secret finding (exit 1) and backs up the store's
-  `MEMORY.md` and a ledger first. Needs `memory.id`; the stack is read from the layer cache.
+  account folders into the project store (spec §7.14 "Migrating existing memory", TASK-153.9.3,
+  decision-51), for a person at a terminal outside an agent session (there is no `--yes`). The dry
+  run prints the key, each folder it reads and every note it would copy, keep under a suffixed name
+  or skip with the reason; `--apply <plan>` applies exactly that plan, and only if it is still the
+  plan that was printed. It never overwrites a store file, merges `MEMORY.md`, adds provenance
+  (`alz_migrated_from`, `alz_source_sha256`) to each copied note, skips a note with a secret
+  finding (exit 1) and backs up the store's `MEMORY.md` and a ledger first. It never changes an
+  account folder. Needs `memory.id`; the stack is read from the layer cache. It is the one command
+  that reads the contents of an account folder and writes the store outside the repository; the
+  spec's invariant and threat model name that exception (§9.1).
+- `warning [memory-migrate]` in `alz build` and `alz doctor` (spec §7.14 "Detecting unmigrated
+  memory", TASK-153.9.2) when `memory.id` is set and an account folder holds notes for this
+  repository that the project store lacks. It compares file names only and opens no file, so it
+  runs in an agent session too, and it says to run `alz memory migrate`. `alz check` never looks.
+  The key comes from the main worktree's root, or from `CLAUDE_CODE_PROJECT_DIR_NAME` when that is
+  set. The new diagnostic code `memory-migrate` is also the error code of `alz memory migrate`.
+- A README section, "Already have Claude memory for this repository? Migrate it first" (TASK-153.9.4):
+  why a repository that sets `memory.id` starts cold for a developer with earlier notes, the
+  command, and the steps by hand, for macOS and Linux and for Windows PowerShell (the Windows steps
+  are unverified, TASK-151.8), for teammates who never run `alz`.
 - `docs/teammate-guide.md`, linked from the README: how a teammate who never runs `alz` works in a
   repository it built, for people new to Claude Code, Windows first (TASK-151.4). It covers Git for
   Windows, the first session, the generated files, how to ask for a change and troubleshooting.
@@ -30,6 +52,12 @@ All notable changes to agent-layerz are recorded here. The format follows
 - The release workflow's pull request run starts only for a change to `release.yml`,
   `scripts/release/` or `crates/alz/Cargo.toml` (every release changes it), and adds a dry run of
   the crates job. A dependency bump no longer builds the four release binaries.
+- The supply-chain CI job installs its tools up to three times, clearing mise's download folder
+  between attempts, when a download arrives damaged and fails its checksum in `mise.lock`; every
+  attempt still verifies the checksum (TASK-163).
+- Three timing tests failed now and then on a loaded CI runner: the deadline tests of the process
+  runners and one scratch-folder test. They now wait for the process to be gone instead of
+  asserting a tight wall-clock bound (TASK-158). Nothing in the released binary changes.
 
 ## [0.4.0] - 2026-11-30
 
@@ -319,7 +347,8 @@ input is the content of the repository being built, as the spec's threat model s
 
   The lock format does not change. These are part of the minor version bump at the cutover.
 
-[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.5.0
 [0.4.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.4.0
 [0.3.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.2.0
