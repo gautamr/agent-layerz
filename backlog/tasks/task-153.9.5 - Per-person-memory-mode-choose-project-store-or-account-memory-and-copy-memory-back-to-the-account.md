@@ -6,11 +6,10 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-01T13:17:00Z'
-updated_date: '2026-12-01T15:04:00Z'
+updated_date: '2026-12-02T01:06:00Z'
 labels:
   - area:memory
   - area:spec
-  - needs:owner-approval
 dependencies: []
 references:
   - decision-52
@@ -28,12 +27,18 @@ Agreed shape: (1) the repository sets the default through memory.id; a person op
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A decision records the per-person mode, the printed settings.local.json line and the account-folder write exception, and the owner accepts it
+- [x] #1 A decision records the per-person mode, the printed settings.local.json line and the account-folder write exception, and the owner accepts it
 - [ ] #2 alz memory use account|project prints the exact line to add to or remove from .claude/settings.local.json and writes nothing
 - [ ] #3 alz doctor and alz ls report the active memory mode for this person and its source, and warn in account mode that switching accounts loses that memory
 - [ ] #4 alz memory migrate --to account copies store notes into one account folder's key folder with the decision-51 rules (person only, dry run then apply, no overwrite, secret scan, backup), and command tests prove each
 - [ ] #5 The README and the teammate guide explain both modes and how to switch without losing notes
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-02 owner: accepted decision-52 with every recommendation (1 the empty autoMemoryDirectory opt-out with three safeguards; 2 backup in <store>.alz/backup/<UTC time>-to-account/; 3 replace the account MEMORY.md through a rename after the backup, only if unchanged and not a link; 4 widen same for round trips, a new core law; 5 drop memory-migrate in account mode, doctor notes the reverse; 6 alz memory migrate --to account [--account <name>], one account per run; 7 doctor warns on a tracked settings.local.json with a memory key; 8 four subtasks).
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
