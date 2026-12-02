@@ -29,9 +29,16 @@ pub fn warnings(
         .path()
         .zip(computed.rendered.memory())
         .filter(|(root, store)| {
-            !memory_mode::find(surroundings, repository, root, store)
-                .report
-                .is_account()
+            // The committed file is the one the build writes, not the one on disk before it.
+            !memory_mode::find_with(
+                surroundings,
+                repository,
+                root,
+                store,
+                &memory_mode::rendered_project(&computed.rendered),
+            )
+            .report
+            .is_account()
         })
         .map_or_else(Diagnostics::new, |(root, store)| {
             unmigrated_memory(surroundings.env, repository, root, store)

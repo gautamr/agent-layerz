@@ -6,7 +6,7 @@ mod error;
 mod load;
 mod tree;
 
-pub use error::{JsonError, JsonErrorKind};
+pub use error::{Beyond, JsonError, JsonErrorKind};
 pub use load::{MAX_BYTES, MAX_DEPTH, parse};
 pub use tree::{DuplicateKey, JsonNumber, JsonObject, JsonValue};
 

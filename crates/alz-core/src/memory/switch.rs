@@ -129,13 +129,24 @@ fn key_state(facts: &SwitchFacts<'_>) -> String {
 /// The lines `alz memory use` prints, on standard output.
 #[must_use]
 pub fn switch_lines(facts: &SwitchFacts<'_>) -> Vec<String> {
+    // In a linked worktree Claude reads the main checkout's file, so that is the one to edit.
+    let file = if matches!(
+        facts.local,
+        ScopeFile::Unreadable(Unreadable::LinkedWorktree)
+    ) {
+        format!(
+            "{LOCAL_FILE} at the root of the main checkout (not in this worktree: Claude reads it there, and alz does not look there)"
+        )
+    } else {
+        LOCAL_FILE.to_owned()
+    };
     let action = match facts.switch {
         Switch::Account => vec![
-            format!("add this line to the top-level JSON object of {LOCAL_FILE}:"),
+            format!("add this line to the top-level JSON object of {file}:"),
             format!("  {ACCOUNT_LINE}"),
         ],
         Switch::Project => vec![format!(
-            "remove the key \"autoMemoryDirectory\" from the top-level JSON object of {LOCAL_FILE}"
+            "remove the key \"autoMemoryDirectory\" from the top-level JSON object of {file}"
         )],
     };
     let notes = match facts.switch {
@@ -183,7 +194,7 @@ mod tests {
     }
 
     fn file(text: &str) -> ScopeFile {
-        ScopeFile::Read(FileSettings::parse(text.as_bytes()).expect("no repeated key"))
+        ScopeFile::Read(FileSettings::parse(text.as_bytes()).expect("a file alz reads"))
     }
 
     /// Spec §7.14 "Memory mode": for account mode the command prints the one line to add, says
@@ -275,6 +286,31 @@ mod tests {
             let text = lines(Switch::Account, &local, Tracking::Unknown).join("\n");
             assert!(text.contains(expected), "{text}");
             assert!(text.contains("  \"autoMemoryDirectory\": \"\"\n"), "{text}");
+        }
+    }
+
+    /// Spec §7.14 "Reading the settings files": in a linked worktree the command names the main
+    /// checkout's file as the one to edit, not the worktree's.
+    #[test]
+    fn in_a_linked_worktree_the_main_checkouts_file_is_the_one_to_edit() {
+        for switch in [Switch::Account, Switch::Project] {
+            let text = lines(
+                switch,
+                &ScopeFile::Unreadable(Unreadable::LinkedWorktree),
+                Tracking::Unknown,
+            )
+            .join("\n");
+            assert!(
+                text.contains(
+                    "of .claude/settings.local.json at the root of the main checkout (not in this worktree"
+                ),
+                "{text}"
+            );
+            assert!(
+                !text.contains("object of .claude/settings.local.json:")
+                    && !text.contains("object of .claude/settings.local.json\n"),
+                "{text}"
+            );
         }
     }
 
