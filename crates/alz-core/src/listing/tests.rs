@@ -145,20 +145,20 @@ fn a_hook_id_with_a_format_character_is_printed_stripped() {
     );
 }
 
-/// Spec §7.14, §10.3: with `memory` set, a section `memory (1)` has one line, `store`, and the
-/// store's path from `~/`.
+/// Spec §7.14, §10.3: with `memory` set, a section `memory (2)` has two lines: `store`, with the
+/// store's path from `~/`, and `mode`, with the memory mode and its source.
 #[test]
-fn the_memory_section_names_the_store_in_one_line() {
+fn the_memory_section_names_the_store_and_the_mode() {
     let store = crate::memory::MemoryStore::decide(
         crate::memory::MemoryId::try_from("billing-api").expect("a memory id"),
         &[],
     )
     .expect("no client");
     assert_eq!(
-        super::memory_section(&store),
+        super::memory_section(&store, "project (memory.id)"),
         format!(
-            "memory (1)\n  {:<28} ~/.local/share/agent-layerz/memory/_/billing-api/\n",
-            "store"
+            "memory (2)\n  {:<28} ~/.local/share/agent-layerz/memory/_/billing-api/\n  {:<28} project (memory.id)\n",
+            "store", "mode"
         )
     );
 }

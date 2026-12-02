@@ -206,6 +206,9 @@ pub enum Code {
     /// Memory notes in an account folder that the project store lacks, a warning (§7.14
     /// "Migrating existing memory").
     MemoryMigrate,
+    /// `alz memory use` refuses: no repository, no usable manifest or no `memory.id` (§7.14
+    /// "Memory mode").
+    MemoryUse,
     /// A `block_reads_outside` floor together with `memory`, a warning (§7.14, §8.1).
     ClaudeMemory,
     /// An agent tool with a scope, which Claude cannot keep, a warning (§8.1).
@@ -301,6 +304,7 @@ impl Code {
             Self::Account => "account",
             Self::Memory => "memory",
             Self::MemoryMigrate => "memory-migrate",
+            Self::MemoryUse => "memory-use",
             Self::ClaudeAgent => "claude-agent",
             Self::ClaudeMemory => "claude-memory",
             Self::ToolScope => "tool-scope",

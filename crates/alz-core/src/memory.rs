@@ -9,10 +9,21 @@
 mod id;
 pub mod migrate;
 mod mode;
+mod mode_report;
+mod settings;
 mod store;
+mod switch;
 
 pub use id::MemoryId;
 pub use mode::{
     DirectoryValue, Disabled, Folder, MemoryMode, Scope, ScopeSetting, ScopeSettings, StoreFolder,
 };
+pub use mode_report::{
+    ACCOUNT_WARNING, LOCAL_FILE, ModeReport, PROJECT_FILE, SettingsFile, TRACKED_WARNING, Unknown,
+    ignored_note,
+};
+pub use settings::{FileSettings, Ignored, MemoryKey, ScopeFile, Unreadable};
 pub use store::{MemoryStore, SeveralClients, StoreClient};
+pub use switch::{
+    ACCOUNT_LINE, Refusal as UseRefusal, Switch, SwitchFacts, Tracking, switch_lines,
+};
