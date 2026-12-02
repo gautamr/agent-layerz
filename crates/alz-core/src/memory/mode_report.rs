@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn file(text: &str) -> ScopeFile {
-        ScopeFile::Read(FileSettings::parse(text.as_bytes()))
+        ScopeFile::Read(FileSettings::parse(text.as_bytes()).expect("no repeated key"))
     }
 
     fn find(local: &ScopeFile, project: &ScopeFile, environment: bool) -> ModeReport {
@@ -240,7 +240,7 @@ mod tests {
                 let report = find(local, project, false);
                 assert_eq!(report.text(), "project (memory.id)");
                 assert_eq!(report.headline(), "memory mode: project (memory.id)");
-                assert!(report.following_lines().is_empty());
+                assert_eq!(report.following_lines(), Vec::<String>::new());
             }
         }
     }

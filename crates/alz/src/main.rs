@@ -117,29 +117,25 @@ fn run(env: &EnvSnapshot, directory: &WorkingDirectory) -> ExitCode {
             &mut io::stderr(),
         )),
         Ok(Cli {
-            command:
-                Command::Memory(MemoryArgs {
-                    command: MemoryCommand::Migrate(args),
-                }),
-        }) => ExitCode::from(command::memory::migrate::run(
-            &args,
-            Surroundings { env, directory },
-            &mut io::stdout(),
-            &mut io::stderr(),
-        )),
-        Ok(Cli {
-            command:
-                Command::Memory(MemoryArgs {
-                    command: MemoryCommand::Use(args),
-                }),
-        }) => ExitCode::from(command::memory::use_mode::run(
-            &args,
-            Surroundings { env, directory },
-            &mut io::stdout(),
-            &mut io::stderr(),
-        )),
+            command: Command::Memory(args),
+        }) => run_memory(args, Surroundings { env, directory }),
         Err(error) => {
             ExitCode::from(Rendered::of(error).emit(&mut io::stdout(), &mut io::stderr()))
         }
     }
+}
+
+/// `alz memory <subcommand>`.
+fn run_memory(args: MemoryArgs, surroundings: Surroundings<'_>) -> ExitCode {
+    ExitCode::from(match args.command {
+        MemoryCommand::Migrate(args) => {
+            command::memory::migrate::run(&args, surroundings, &mut io::stdout(), &mut io::stderr())
+        }
+        MemoryCommand::Use(args) => command::memory::use_mode::run(
+            &args,
+            surroundings,
+            &mut io::stdout(),
+            &mut io::stderr(),
+        ),
+    })
 }

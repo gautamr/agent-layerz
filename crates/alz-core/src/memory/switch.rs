@@ -183,7 +183,7 @@ mod tests {
     }
 
     fn file(text: &str) -> ScopeFile {
-        ScopeFile::Read(FileSettings::parse(text.as_bytes()))
+        ScopeFile::Read(FileSettings::parse(text.as_bytes()).expect("no repeated key"))
     }
 
     /// Spec §7.14 "Memory mode": for account mode the command prints the one line to add, says
