@@ -53,7 +53,7 @@ impl PlaceChecks for RepoRoot {
 pub(super) enum RepositoryCall<'a> {
     /// `git rev-parse --git-dir`, in the C locale because its message is read.
     GitDir { root: &'a Path },
-    /// `git ls-files --error-unmatch -- <path>`: exit 0 when the index lists the path, 1 when not.
+    /// `git -c core.fsmonitor=false --literal-pathspecs ls-files --error-unmatch -- <path>`: exit 0 when the index lists the path, 1 when not.
     Tracked { root: &'a Path, path: &'a str },
     /// `git rev-parse --show-toplevel`.
     ShowToplevel { root: &'a Path },
@@ -107,9 +107,18 @@ impl RepositoryCall<'_> {
     pub(super) fn arguments(&self) -> Vec<OsString> {
         match self {
             Self::GitDir { .. } => vec![os("rev-parse"), os("--git-dir")],
-            Self::Tracked { path, .. } => {
-                vec![os("ls-files"), os("--error-unmatch"), os("--"), os(path)]
-            }
+            // Reading the index runs `core.fsmonitor` of the repository's own, untrusted
+            // `.git/config`, so it is turned off on the command line, which outranks the file
+            // (spec §9.4). The path is a literal one, not a pathspec with magic.
+            Self::Tracked { path, .. } => vec![
+                os("-c"),
+                os("core.fsmonitor=false"),
+                os("--literal-pathspecs"),
+                os("ls-files"),
+                os("--error-unmatch"),
+                os("--"),
+                os(path),
+            ],
             Self::ShowToplevel { .. } => vec![os("rev-parse"), os("--show-toplevel")],
             Self::Var { role, .. } => vec![
                 os("var"),
