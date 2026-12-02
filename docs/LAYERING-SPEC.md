@@ -2816,7 +2816,8 @@ generated output does not change, and the cache index lives in the cache.
 store, `memory.id`, the Claude wiring (`autoMemoryDirectory`, the floor warning), the `AGENTS.md`
 line, and the store in `alz ls` and `alz doctor`; by TASK-153.9.2, the warning `memory-migrate`.
 Planned: the handoff (TASK-153.4), the Codex wiring (TASK-153.6), the provider contract and its
-verbs (TASK-153.7) and `alz memory migrate` (TASK-153.9); each is marked where it stands below.*
+verbs (TASK-153.7) and the per-person memory mode (TASK-153.9.5, decision-52); each is marked where
+it stands below.*
 
 Agent tools keep their own memory per account: Claude's auto memory defaults to a folder inside the
 account folder (target-facts §19.1), and Codex keeps its memories in `CODEX_HOME` (§19.3). Switching
@@ -2988,8 +2989,9 @@ errs wide. For each
 source note, in folder order and then name order, exactly one of:
 - *copy*: the store has no file of that name, and no earlier source note of that name was planned;
 - *same*: the store, or an earlier source note, already holds that content under that name: its
-  bytes are equal, or its `alz_source_sha256` (below) is the note's SHA-256. Identical notes are
-  kept once;
+  bytes are equal, or its `alz_source_sha256` (below) is the note's SHA-256, or the note is an
+  unedited copy of the stored one (**Moving memory back to an account**, "Round trips"). Identical
+  notes are kept once;
 - *keep both*: the name is taken by different content. The note is copied to
   `<stem>.alz-<h>.md`, `<stem>` its name without `.md` and `<h>` the first 8 hex digits of its
   SHA-256, and reported. When that name holds the same content already, it is *same*, and when
@@ -3078,6 +3080,70 @@ first 200` when it applies. A dry run ends with `to apply: alz memory migrate --
 already exists names what it wrote, leaves it, and names the ledger. Exit 0 when the plan
 was printed or applied in full, or there is nothing to migrate; 1 when it refuses, when the digest
 differs, when a note was skipped for a secret finding, or when a write fails; 2 for a usage error.
+
+**Memory mode.** *(Planned, TASK-153.9.5, decision-52. The pure decision below is built in the core,
+TASK-153.9.5.1; `alz memory use` and the lines in `alz doctor` and `alz ls` are TASK-153.9.5.2.)*
+Claude loads one auto memory folder per session, so each person chooses one of two modes for each
+clone. In *project* mode Claude's auto memory is the project store; in *account* mode it is Claude's
+default folder `<account>/projects/<key>/memory/` of the account Claude runs on. A repository's
+`memory.id` makes project mode the default for everyone; without it account mode is the only mode and
+none of this applies. Account mode moves only Claude's auto memory: the store, the handoff and the
+`AGENTS.md` line stay per project.
+- The opt-out is one key in the top-level object of the person's `.claude/settings.local.json`, in the
+  folder where Claude reads it (target-facts §19.1): `"autoMemoryDirectory": ""`. Local settings beat
+  the committed value, and the empty value sends Claude to the default folder of whichever account
+  it runs on, so the opt-out is per person and follows account switches. Removing the key returns to
+  project mode. `null` does nothing, a user-level setting cannot work (project settings beat user
+  settings), an absolute path to one account's key folder pins that folder and is not account mode,
+  and `autoMemoryEnabled: false` turns memory off. The empty value rests on observed, undocumented
+  behaviour (target-facts §19.1, Claude Code 2.1.326), so the pinned path `~/<account
+  folder>/projects/<key>/memory/` is the documented fallback; it does not follow account switches.
+  alz never writes the file (§4.5), and the person keeps it out of git: a tracked file counts as the
+  repository's, so its `""` would put every teammate in account mode.
+- The mode is a pure function of the `autoMemoryDirectory` and `autoMemoryEnabled` values of the
+  local, project and user scopes and of `CLAUDE_CODE_DISABLE_AUTO_MEMORY`. The highest scope that
+  sets `autoMemoryEnabled` decides whether memory is off (`false`), and the variable outranks it. Else
+  the highest scope that sets `autoMemoryDirectory` (local, then project, then user; absent and
+  `null` are not set) decides, and its value is: the store's path, with `~/` or as the absolute path
+  it expands to and with or without a final `/`: *project*; empty, relative, or holding a variable,
+  which Claude does not expand and answers with the default folder, not with a lower scope's value:
+  *account*; any other absolute or `~/` path: *pinned*, a folder that is not the store and does not
+  follow account switches. When no scope sets it, Claude's default folder applies: *account*, with no
+  source. The result carries the scope that decided. alz reads only the repository's own files for
+  this (never user or managed settings, never `--settings`), so a result is what the repository
+  decides for this clone; `alz ls --live` compares it with the folder Claude reports.
+- Planned for TASK-153.9.5.2: `alz memory use account|project` prints the file's path, the key to add
+  or remove, whether the file has it, a reminder to keep the file out of git and the command that
+  brings the notes along (`alz memory migrate --to account` before switching to account mode,
+  `alz memory migrate` before switching back), and writes nothing; `alz doctor` and `alz ls` show
+  `memory mode: <mode> (<source>)` and, in account mode, warn that switching accounts starts from
+  that account's notes; `alz build` and `alz doctor` do not give `memory-migrate` in account mode.
+
+**Moving memory back to an account.** *(Planned, TASK-153.9.5, decision-52. The plan, the widened
+*same* rule and the round-trip law below are built in the core, TASK-153.9.5.1; the command
+`alz memory migrate --to account` and its writer are TASK-153.9.5.3.)* The plan of
+`alz memory migrate` runs in either direction with the same rules (**The plan**, **Provenance**
+and **Secrets** above). Going to an account, the source folder is the store: its notes, regular files
+directly in it that pass the note name rule, never `handoff/`, `inbox/` or `.alz/`; the target is the
+`projects/<key>/memory/` folder of one account folder, the one `alz account which` resolves for
+`claude` or the one `--account <name>` names, never several in a run. Provenance records the store
+path written from `~/`. The store's index lines merge into the account's `MEMORY.md`. The account's
+`MEMORY.md` is secret-scanned too, because its backup goes into the store (not the account): a
+finding leaves it as it is, the plan names the rule and never the text, and the run exits 1; and one
+that is a link or not a regular file is never replaced, and the plan says so. A plan to an account
+starts its digest with the direction and the real path of the account's key folder, so a plan for
+one account never applies to another account or to the store; a plan to the store has the digest it
+had before.
+
+*Round trips.* A note and the same note with only the provenance keys alz added count as the same
+note, in both directions: a note is the *same* as a note that is an unedited copy of it, that is, it
+equals the bytes that provenance writes for it (the two keys directly after the opening line, and the
+frontmatter that provenance adds to a note that had none) and the recorded `alz_source_sha256` is the
+SHA-256 of what is left once they are taken out. Copying a note across and back, with no edit in
+between, plans nothing on the second leg, and the first leg's copy is never copied twice. A note
+edited since it was copied is never the same as its original from the source side, so it is kept both
+ways, never lost and never overwritten; an edited copy in the target, as in decision-51, counts as the
+same as the source it records and the target keeps the version it has.
 
 **Extension points.** *(Planned, TASK-153.7.)* Later features plug in without changing the above: a memory provider (an
 external store that supplies the store path and the restore command, behind a versioned contract like
