@@ -16,6 +16,8 @@ use crate::leak_guard::text::strict_utf16;
 use crate::path::AbsolutePath;
 use crate::secret::{self, SecretKind};
 
+mod reverse;
+
 const SECRET: &str = "token AKIAIOSFODNN7EXAMPLE";
 
 fn name(text: &str) -> NoteName {
@@ -821,7 +823,6 @@ proptest! {
         let planned = plan(&sources, &before.snapshot());
         let after = before.applied(&planned);
         for (from, note) in notes_of(&sources) {
-            let digest = NoteDigest::of(note.bytes());
             if has_finding(note) {
                 prop_assert!(matches!(
                     action_of(&planned, from.as_str(), note.name().as_str()),
@@ -845,7 +846,8 @@ proptest! {
                     Some(Ok(_)) | None => {}
                 }
             } else {
-                let held = after.files.values().any(|bytes| StoreFile::of(bytes).holds(&digest));
+                let source = StoreFile::of(note.bytes());
+                let held = after.files.values().any(|bytes| StoreFile::of(bytes).is_same_as(&source));
                 let skipped = matches!(
                     action_of(&planned, from.as_str(), note.name().as_str()),
                     Some(Action::Skip(SkipReason::NameTaken))

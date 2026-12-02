@@ -1,17 +1,20 @@
-//! What the store holds when the plan is made (spec §7.14 "The plan"): its note files by name,
-//! each reduced to the two digests the plan compares, and its `MEMORY.md`.
+//! What the target folder holds when the plan is made (spec §7.14 "The plan"): its note files by
+//! name, each reduced to the digests the plan compares, and its `MEMORY.md`. The target is the
+//! project store, or one account folder's key folder (decision-52).
 
 use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use crate::memory::migrate::{NoteDigest, NoteName, recorded_hash};
+use crate::memory::migrate::{NoteDigest, NoteName, recorded_hash, unedited_copy_of};
 
-/// A note file of the store: the digest of its bytes and the digest it records as the source's.
+/// A note file of the target folder: the digest of its bytes, the digest it records as its
+/// source's, and the digest of the note it is an unedited copy of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoreFile {
     digest: NoteDigest,
     recorded: Option<NoteDigest>,
+    original: Option<NoteDigest>,
 }
 
 impl StoreFile {
@@ -21,18 +24,30 @@ impl StoreFile {
         Self {
             digest: NoteDigest::of(bytes),
             recorded: recorded_hash(bytes),
+            original: unedited_copy_of(bytes),
         }
     }
 
-    /// Whether this file counts as the same as a source note with the digest `source`: its bytes
-    /// or its recorded hash match (spec §7.14 "The plan").
+    /// Whether this file, in the target folder, counts as the same note as `source` (spec §7.14
+    /// "The plan", "Round trips"), in either direction of a migration:
+    /// - their bytes are equal;
+    /// - this file records the source's SHA-256: it is a copy of the source, perhaps edited
+    ///   since, and the target keeps the version it has;
+    /// - the source is an unedited copy of the note this file is, or of the note this file is a
+    ///   copy of: the source adds nothing but alz's provenance keys, so nothing is lost.
+    ///
+    /// A source that was edited after it was copied is none of these, so it is kept both ways.
     #[must_use]
-    pub fn holds(&self, source: &NoteDigest) -> bool {
-        self.digest == *source || self.recorded.as_ref() == Some(source)
+    pub fn is_same_as(&self, source: &Self) -> bool {
+        self.digest == source.digest
+            || self.recorded == Some(source.digest)
+            || source
+                .original
+                .is_some_and(|original| original == self.digest || Some(original) == self.recorded)
     }
 }
 
-/// A snapshot that does not describe one store folder. The error holds no input.
+/// A snapshot that does not describe one target folder. The error holds no input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SnapshotError {
     /// The name given for the index does not fold to `MEMORY.md`.
@@ -44,24 +59,37 @@ pub enum SnapshotError {
     IndexListedAsNote,
 }
 
-/// The store's index file: its actual name (`MEMORY.md`, or a case variant such as `memory.md`
-/// that the store already has) and its bytes.
+/// The target's index file: its actual name (`MEMORY.md`, or a case variant such as `memory.md`
+/// that the target already has) and its bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StoreIndex {
+struct HeldIndex {
     name: NoteName,
     bytes: Vec<u8>,
 }
 
-/// The store's files and index.
+/// What the target holds as its index.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum IndexState {
+    /// No file named like the index.
+    #[default]
+    Absent,
+    /// A regular file, read.
+    Held(HeldIndex),
+    /// A file named like the index that must not be replaced (a link, or not a regular file), so
+    /// nothing is merged into it and its bytes are not known.
+    NotReplaceable(NoteName),
+}
+
+/// The target's files and index.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StoreSnapshot {
     files: BTreeMap<NoteName, StoreFile>,
-    index: Option<StoreIndex>,
+    index: IndexState,
 }
 
 impl StoreSnapshot {
-    /// A snapshot of the note files directly in the store and its index file, when it has one.
-    /// `index` is the file's actual name and bytes: a store that has `memory.md` passes
+    /// A snapshot of the note files directly in the target and its index file, when it has one.
+    /// `index` is the file's actual name and bytes: a target that has `memory.md` passes
     /// `memory.md`, and the plan merges into that name, so on a file system that ignores case the
     /// write replaces the index and no other file. `files` holds every other note.
     ///
@@ -74,16 +102,48 @@ impl StoreSnapshot {
         files: impl IntoIterator<Item = (NoteName, StoreFile)>,
         index: Option<(NoteName, Vec<u8>)>,
     ) -> Result<Self, SnapshotError> {
-        let files: BTreeMap<NoteName, StoreFile> = files.into_iter().collect();
-        if files.keys().any(NoteName::is_index) {
-            return Err(SnapshotError::IndexListedAsNote);
-        }
+        let files = Self::note_files(files)?;
         match index {
             Some((name, _)) if !name.is_index() => Err(SnapshotError::NotAnIndexName),
             index => Ok(Self {
                 files,
-                index: index.map(|(name, bytes)| StoreIndex { name, bytes }),
+                index: index.map_or(IndexState::Absent, |(name, bytes)| {
+                    IndexState::Held(HeldIndex { name, bytes })
+                }),
             }),
+        }
+    }
+
+    /// A snapshot whose index file, named `index`, must not be replaced because it is a link or
+    /// not a regular file (spec §7.14 "Moving memory back to an account"): the plan copies the
+    /// notes, merges nothing and says why.
+    ///
+    /// # Errors
+    ///
+    /// As [`StoreSnapshot::new`].
+    pub fn with_unreplaceable_index(
+        files: impl IntoIterator<Item = (NoteName, StoreFile)>,
+        index: NoteName,
+    ) -> Result<Self, SnapshotError> {
+        let files = Self::note_files(files)?;
+        if index.is_index() {
+            Ok(Self {
+                files,
+                index: IndexState::NotReplaceable(index),
+            })
+        } else {
+            Err(SnapshotError::NotAnIndexName)
+        }
+    }
+
+    fn note_files(
+        files: impl IntoIterator<Item = (NoteName, StoreFile)>,
+    ) -> Result<BTreeMap<NoteName, StoreFile>, SnapshotError> {
+        let files: BTreeMap<NoteName, StoreFile> = files.into_iter().collect();
+        if files.keys().any(NoteName::is_index) {
+            Err(SnapshotError::IndexListedAsNote)
+        } else {
+            Ok(files)
         }
     }
 
@@ -91,12 +151,25 @@ impl StoreSnapshot {
         &self.files
     }
 
+    /// The bytes of the index, when it is a regular file that was read.
     pub(super) fn index(&self) -> Option<&[u8]> {
-        self.index.as_ref().map(|index| index.bytes.as_slice())
+        match &self.index {
+            IndexState::Held(held) => Some(held.bytes.as_slice()),
+            IndexState::Absent | IndexState::NotReplaceable(_) => None,
+        }
     }
 
-    /// The name the store's index has, which a merge writes to; `MEMORY.md` when it has none.
+    /// The name the target's index has, which a merge writes to; `None` when it has none.
     pub(super) fn index_name(&self) -> Option<&NoteName> {
-        self.index.as_ref().map(|index| &index.name)
+        match &self.index {
+            IndexState::Held(held) => Some(&held.name),
+            IndexState::NotReplaceable(name) => Some(name),
+            IndexState::Absent => None,
+        }
+    }
+
+    /// Whether the index file exists and must not be replaced.
+    pub(super) const fn index_is_not_replaceable(&self) -> bool {
+        matches!(self.index, IndexState::NotReplaceable(_))
     }
 }

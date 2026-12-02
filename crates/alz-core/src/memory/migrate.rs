@@ -31,10 +31,10 @@ pub use key::{KeyProblem, MAX_KEY_LENGTH, ProjectKey};
 pub use note_name::{INDEX_NAME, MAX_NOTE_NAME_BYTES, NoteName, NoteNameError};
 pub use plan::{
     Action, Findings, IndexChange, IndexRefusal, IndexWrite, MigrationPlan, NewFile, PlannedEntry,
-    SkipReason, Subject, plan,
+    SkipReason, Subject, Target, plan, plan_to,
 };
 pub use plan_digest::{PlanDigest, PlanDigestError};
-pub use provenance::{recorded_hash, with_provenance};
+pub use provenance::{recorded_hash, unedited_copy_of, with_provenance};
 pub use refusal::Refusal;
 pub use report::{
     INDEX_LINES_LOADED, Run, backup_folder_name, ledger, line_count, long_index_warning, plan_lines,
