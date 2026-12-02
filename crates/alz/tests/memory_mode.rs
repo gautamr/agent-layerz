@@ -1,0 +1,571 @@
+//! The memory mode at the command line (spec §7.14 "Memory mode", "Reading the settings files",
+//! §10 `alz memory use`, §10.3 `alz doctor` and `alz ls`, decision-52), against
+//! `fixtures/41-project-memory/repo-no-client`, whose store is
+//! `~/.local/share/agent-layerz/memory/_/billing-api/`. The fixture is copied into a scratch
+//! folder for each run, each run has its own `HOME`, and the real `~/.claude*` is never touched.
+
+// The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
+// as for every other one.
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::process::Command as Process;
+    use std::time::Duration;
+
+    use alz_test_support::{ScratchDir, copy_tree, snapshot};
+    use assert_cmd::{Command, cargo::cargo_bin_cmd};
+
+    const REPO: &str = "repo-no-client";
+    const STORE: &str = "home/.local/share/agent-layerz/memory/_/billing-api";
+    const LOCAL: &str = "work/repo-no-client/.claude/settings.local.json";
+    const MEMORY_MIGRATE: &str = "[memory-migrate]";
+    const ACCOUNT_WARNING: &str = "warning: memory mode is account: Claude keeps this repository's memory in the folder of the account it runs on, so switching accounts starts from that account's notes; alz memory use project";
+
+    struct Run {
+        code: i32,
+        stdout: String,
+        stderr: String,
+    }
+
+    struct World {
+        scratch: ScratchDir,
+        key: String,
+    }
+
+    impl World {
+        /// The fixture, built once, so `.claude/settings.json` holds the store.
+        fn new() -> Self {
+            let scratch = ScratchDir::new().expect("a scratch directory");
+            let fixture =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/41-project-memory");
+            copy_tree(&fixture, &scratch.join("work")).expect("the fixture is copied");
+            for folder in ["home", "config", "state", "cache", "bin"] {
+                scratch.make_dir(folder).expect("made");
+            }
+            let real = scratch.real_path().expect("a real path");
+            let key = real
+                .join("work")
+                .join(REPO)
+                .to_string_lossy()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            let world = Self { scratch, key };
+            assert_eq!(world.alz(&["build"], &[]).code, 0);
+            world
+        }
+
+        fn repo(&self) -> PathBuf {
+            self.scratch.join("work").join(REPO)
+        }
+
+        fn local(&self, text: &str) {
+            self.scratch.make_dirs("work/repo-no-client/.claude").ok();
+            self.scratch.write(LOCAL, text).expect("written");
+        }
+
+        /// `git` made available on the `PATH` of the runs, and nothing else.
+        fn with_git(&self) {
+            let git = std::env::split_paths(&std::env::var_os("PATH").expect("a PATH"))
+                .map(|folder| folder.join("git"))
+                .find(|candidate| candidate.is_file())
+                .expect("git is installed");
+            self.scratch.make_link("bin/git", git).expect("linked");
+        }
+
+        fn git(&self, arguments: &[&str]) {
+            let status = Process::new(self.scratch.join("bin/git"))
+                .current_dir(self.repo())
+                .env_clear()
+                .env("PATH", self.scratch.join("bin"))
+                .env("HOME", self.scratch.join("home"))
+                .args(arguments)
+                .status()
+                .expect("git runs");
+            assert!(status.success(), "git {arguments:?}");
+        }
+
+        fn alz(&self, arguments: &[&str], extra: &[(&str, &str)]) -> Run {
+            let mut alz: Command = cargo_bin_cmd!("alz");
+            alz.current_dir(self.repo())
+                .env_clear()
+                .env("PATH", self.scratch.join("bin"))
+                .env("ALZ_CLAUDE_BIN", self.scratch.join("no-such-claude"))
+                .env("HOME", self.scratch.join("home"))
+                .env("XDG_CONFIG_HOME", self.scratch.join("config"))
+                .env("XDG_STATE_HOME", self.scratch.join("state"))
+                .env("XDG_CACHE_HOME", self.scratch.join("cache"))
+                .timeout(Duration::from_secs(60))
+                .args(arguments);
+            for (name, value) in extra {
+                alz.env(name, value);
+            }
+            let output = alz.output().expect("alz runs and ends in time");
+            Run {
+                code: output.status.code().expect("an exit code"),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            }
+        }
+
+        fn note(&self, folder: &str, name: &str) {
+            self.scratch.make_dirs(folder).expect("made");
+            self.scratch
+                .write(format!("{folder}/{name}"), "a note\n")
+                .expect("written");
+        }
+
+        fn account_note(&self, account: &str, name: &str) {
+            self.note(
+                &format!("home/{account}/projects/{}/memory", self.key),
+                name,
+            );
+        }
+
+        fn mode_line(&self, extra: &[(&str, &str)]) -> String {
+            let run = self.alz(&["doctor"], extra);
+            run.stdout
+                .lines()
+                .find(|line| line.starts_with("memory mode: "))
+                .unwrap_or("(no memory mode line)")
+                .to_owned()
+        }
+    }
+
+    /// Spec §7.14 "Memory mode": each mode and its source, in `alz doctor` and in the `mode` row
+    /// of `alz ls`; an empty local value is account mode, and the environment variable outranks
+    /// the keys. The line is no problem: doctor exits 0.
+    #[test]
+    fn doctor_and_ls_show_each_mode_and_its_source() {
+        let world = World::new();
+        let listed = world.alz(&["ls"], &[]);
+        assert!(
+            listed.stdout.ends_with(&format!(
+                "memory (2)\n  {:<28} ~/.local/share/agent-layerz/memory/_/billing-api/\n  {:<28} project (memory.id)\n",
+                "store", "mode"
+            )),
+            "{}",
+            listed.stdout
+        );
+        assert_eq!(world.mode_line(&[]), "memory mode: project (memory.id)");
+        let cases = [
+            (
+                r#"{"autoMemoryDirectory": ""}"#,
+                "account (.claude/settings.local.json)",
+            ),
+            (
+                r#"{"autoMemoryDirectory": "relative/x"}"#,
+                "account (.claude/settings.local.json)",
+            ),
+            (
+                r#"{"autoMemoryDirectory": "~/.claude-work/projects/x/memory/"}"#,
+                "other folder ~/.claude-work/projects/x/memory/ (.claude/settings.local.json)",
+            ),
+            (
+                r#"{"autoMemoryDirectory": "~/.local/share/agent-layerz/memory/_/billing-api"}"#,
+                "project (.claude/settings.local.json)",
+            ),
+            (
+                r#"{"autoMemoryEnabled": false}"#,
+                "off (.claude/settings.local.json)",
+            ),
+            ("{}", "project (memory.id)"),
+        ];
+        for (local, expected) in cases {
+            world.local(local);
+            let doctor = world.alz(&["doctor"], &[]);
+            assert_eq!(doctor.code, 0, "{local}: {}", doctor.stdout);
+            assert!(
+                doctor
+                    .stdout
+                    .contains(&format!("\nmemory mode: {expected}\n")),
+                "{local}: {}",
+                doctor.stdout
+            );
+            let listed = world.alz(&["ls"], &[]);
+            assert!(
+                listed
+                    .stdout
+                    .contains(&format!("  {:<28} {expected}\n", "mode")),
+                "{local}: {}",
+                listed.stdout
+            );
+        }
+        world.local("{}");
+        assert_eq!(
+            world.mode_line(&[("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")]),
+            "memory mode: off (CLAUDE_CODE_DISABLE_AUTO_MEMORY in this shell)"
+        );
+        assert_eq!(
+            world.mode_line(&[("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "0")]),
+            "memory mode: project (memory.id)"
+        );
+    }
+
+    /// Spec §7.14 "Memory mode": account mode warns that switching accounts starts from that
+    /// account's notes, in doctor and in ls; project mode does not.
+    #[test]
+    fn account_mode_warns_that_switching_accounts_loses_that_memory() {
+        let world = World::new();
+        assert!(!world.alz(&["doctor"], &[]).stdout.contains(ACCOUNT_WARNING));
+        world.local(r#"{"autoMemoryDirectory": ""}"#);
+        let doctor = world.alz(&["doctor"], &[]);
+        assert_eq!(doctor.code, 0, "{}", doctor.stdout);
+        assert!(
+            doctor.stdout.contains(&format!(
+                "memory mode: account (.claude/settings.local.json)\n{ACCOUNT_WARNING}\n"
+            )),
+            "{}",
+            doctor.stdout
+        );
+        let listed = world.alz(&["ls"], &[]);
+        assert!(
+            listed.stdout.ends_with(&format!("{ACCOUNT_WARNING}\n")),
+            "{}",
+            listed.stdout
+        );
+    }
+
+    /// Spec §7.14 "Detecting unmigrated memory" and "Memory mode": in account mode `alz build` and
+    /// `alz doctor` do not give `memory-migrate`, because the account folder holds the live memory;
+    /// doctor notes the store's notes the active account lacks instead. In project mode both warn.
+    #[test]
+    fn account_mode_drops_memory_migrate_and_notes_what_the_account_lacks() {
+        let world = World::new();
+        world.account_note(".claude", "a.md");
+        world.note(STORE, "kept.md");
+        world.note(STORE, "only-in-store.md");
+        world.account_note(".claude", "kept.md");
+        let project = world.alz(&["build"], &[]);
+        assert!(
+            project.stderr.contains(MEMORY_MIGRATE),
+            "{}",
+            project.stderr
+        );
+        assert!(
+            world.alz(&["doctor"], &[]).stdout.contains(MEMORY_MIGRATE),
+            "memory-migrate in project mode"
+        );
+        world.local(r#"{"autoMemoryDirectory": ""}"#);
+        let build = world.alz(&["build"], &[]);
+        assert_eq!((build.code, build.stderr.as_str()), (0, ""));
+        let doctor = world.alz(&["doctor"], &[]);
+        assert_eq!(doctor.code, 0, "{}", doctor.stdout);
+        assert!(!doctor.stdout.contains(MEMORY_MIGRATE), "{}", doctor.stdout);
+        assert!(
+            doctor.stdout.contains(&format!(
+                "note: 1 note in the project store is not in ~/.claude/projects/{}/memory/\n",
+                world.key
+            )),
+            "{}",
+            doctor.stdout
+        );
+        // Nothing missing, nothing to note.
+        world.account_note(".claude", "only-in-store.md");
+        assert!(
+            !world.alz(&["doctor"], &[]).stdout.contains("note: "),
+            "no note when the account holds every name"
+        );
+    }
+
+    /// Spec §7.14 "Memory mode": `alz memory use account` prints the exact line and `alz memory
+    /// use project` the key to remove, says whether the file exists and is tracked, and writes
+    /// nothing: the whole tree, the home folder and the state folder, is the same afterwards.
+    #[test]
+    fn memory_use_prints_the_line_and_writes_nothing() {
+        let world = World::new();
+        world.with_git();
+        world.git(&["init", "-q"]);
+        let before = snapshot(world.scratch.path()).expect("the tree is read");
+        let account = world.alz(&["memory", "use", "account"], &[]);
+        assert_eq!(account.code, 0, "{}", account.stderr);
+        assert_eq!(account.stderr, "");
+        assert!(
+            account
+                .stdout
+                .starts_with("memory use account: alz writes nothing\n"),
+            "{}",
+            account.stdout
+        );
+        assert!(
+            account
+                .stdout
+                .contains("file: .claude/settings.local.json (does not exist)\n"),
+            "{}",
+            account.stdout
+        );
+        assert!(
+            account.stdout.contains(
+                "add this line to the top-level JSON object of .claude/settings.local.json:\n  \"autoMemoryDirectory\": \"\"\n"
+            ),
+            "{}",
+            account.stdout
+        );
+        let project = world.alz(&["memory", "use", "project"], &[]);
+        assert_eq!(project.code, 0, "{}", project.stderr);
+        assert!(
+            project.stdout.contains(
+                "remove the key \"autoMemoryDirectory\" from the top-level JSON object of .claude/settings.local.json\n"
+            ),
+            "{}",
+            project.stdout
+        );
+        assert_eq!(
+            snapshot(world.scratch.path()).expect("the tree is read"),
+            before
+        );
+        // With the file there, the same holds and the state of the file is told.
+        world.local(r#"{"autoMemoryDirectory": ""}"#);
+        let before = snapshot(world.scratch.path()).expect("the tree is read");
+        let present = world.alz(&["memory", "use", "project"], &[]);
+        assert!(
+            present
+                .stdout
+                .contains("file: .claude/settings.local.json (exists, not tracked by git)\n"),
+            "{}",
+            present.stdout
+        );
+        assert!(
+            present
+                .stdout
+                .contains("memory mode: account (.claude/settings.local.json)\n"),
+            "{}",
+            present.stdout
+        );
+        assert_eq!(
+            snapshot(world.scratch.path()).expect("the tree is read"),
+            before
+        );
+    }
+
+    /// Spec §10 `alz memory use`: without `memory.id` it says that Claude already keeps the memory
+    /// per account, prints nothing on standard output and exits 1; a usage error exits 2.
+    #[test]
+    fn memory_use_refuses_without_memory_id_and_a_usage_error_exits_2() {
+        let world = World::new();
+        world
+            .scratch
+            .write(
+                "work/repo-no-client/layer.yaml",
+                "stack:\n  - source: path:../personal\n  - source: path:./.layer\ntargets: [claude]\n",
+            )
+            .expect("written");
+        let before = snapshot(world.scratch.path()).expect("the tree is read");
+        let run = world.alz(&["memory", "use", "account"], &[]);
+        assert_eq!(run.code, 1);
+        assert_eq!(run.stdout, "");
+        assert!(
+            run.stderr.starts_with("error [memory-use] "),
+            "{}",
+            run.stderr
+        );
+        assert!(run.stderr.contains("sets no memory.id"), "{}", run.stderr);
+        assert_eq!(
+            snapshot(world.scratch.path()).expect("the tree is read"),
+            before
+        );
+        let usage = world.alz(&["memory", "use", "both"], &[]);
+        assert_eq!(usage.code, 2);
+        assert_eq!(usage.stdout, "");
+        assert!(!usage.stderr.is_empty());
+    }
+
+    /// Spec §7.14 "Memory mode": a `.claude/settings.local.json` that git tracks and that sets a
+    /// memory key is warned about by doctor and by `alz memory use`; one that is not tracked, or
+    /// tracked without a memory key, is not. Neither is a problem.
+    #[test]
+    fn a_tracked_local_file_that_sets_a_memory_key_warns() {
+        let world = World::new();
+        world.with_git();
+        world.git(&["init", "-q"]);
+        let warning = "warning: .claude/settings.local.json is tracked by git, so its memory setting applies to every clone";
+        world.local(r#"{"autoMemoryDirectory": ""}"#);
+        assert!(!world.alz(&["doctor"], &[]).stdout.contains(warning));
+        world.git(&["add", "-f", ".claude/settings.local.json"]);
+        let doctor = world.alz(&["doctor"], &[]);
+        assert_eq!(doctor.code, 0, "{}", doctor.stdout);
+        assert!(
+            doctor.stdout.contains(&format!("{warning}\n")),
+            "{}",
+            doctor.stdout
+        );
+        let used = world.alz(&["memory", "use", "project"], &[]);
+        assert!(
+            used.stdout.contains("(exists, tracked by git)"),
+            "{}",
+            used.stdout
+        );
+        assert!(used.stdout.contains(warning), "{}", used.stdout);
+        world.local(r#"{"permissions": {"allow": []}}"#);
+        assert!(!world.alz(&["doctor"], &[]).stdout.contains(warning));
+    }
+
+    /// Spec §7.14 "Reading the settings files": a local file that is not JSON, or that sets a key
+    /// with a value of the wrong type, is ignored whole as Claude ignores it: the mode is what the
+    /// rest says, doctor and `memory use` say so, and nothing fails.
+    #[test]
+    fn a_malformed_or_wrongly_typed_settings_file_is_ignored_and_said_so() {
+        let world = World::new();
+        for (text, why) in [
+            ("{\"autoMemoryDirectory\": ", "is not valid JSON"),
+            (r#"{"autoMemoryDirectory": "",}"#, "is not valid JSON"),
+            ("[]", "is not a JSON object"),
+            (
+                r#"{"autoMemoryDirectory": 5, "autoMemoryEnabled": false}"#,
+                "sets autoMemoryDirectory to something other than a string",
+            ),
+            (
+                r#"{"autoMemoryEnabled": null, "autoMemoryDirectory": ""}"#,
+                "sets autoMemoryEnabled to something other than true or false",
+            ),
+        ] {
+            world.local(text);
+            let doctor = world.alz(&["doctor"], &[]);
+            assert_eq!(doctor.code, 0, "{text}: {}", doctor.stdout);
+            assert!(
+                doctor.stdout.contains(&format!(
+                    "memory mode: project (memory.id)\nnote: .claude/settings.local.json {why}; Claude ignores the whole file"
+                )),
+                "{text}: {}",
+                doctor.stdout
+            );
+            let used = world.alz(&["memory", "use", "account"], &[]);
+            assert_eq!(used.code, 0, "{text}: {}", used.stderr);
+            assert!(
+                used.stdout
+                    .contains(&format!("the file {why}, so Claude ignores it whole")),
+                "{text}: {}",
+                used.stdout
+            );
+        }
+    }
+
+    /// Spec §7.14 "Reading the settings files": a `.claude/settings.local.json` that is a link is
+    /// never followed: the mode is unknown with the reason, the link's target is not applied, and
+    /// `alz memory use` still prints the line. A folder or a pipe there is not read either.
+    #[test]
+    fn a_link_as_the_local_file_is_never_followed() {
+        let world = World::new();
+        world
+            .scratch
+            .write("elsewhere.json", r#"{"autoMemoryDirectory": ""}"#)
+            .expect("written");
+        world.scratch.make_dirs("work/repo-no-client/.claude").ok();
+        world
+            .scratch
+            .make_link(
+                LOCAL,
+                world
+                    .scratch
+                    .real_path()
+                    .expect("a real path")
+                    .join("elsewhere.json"),
+            )
+            .expect("linked");
+        let doctor = world.alz(&["doctor"], &[]);
+        assert_eq!(doctor.code, 0, "{}", doctor.stdout);
+        assert!(
+            doctor.stdout.contains(
+                "memory mode: unknown (.claude/settings.local.json is a link, which alz does not follow)\n"
+            ),
+            "{}",
+            doctor.stdout
+        );
+        assert!(!doctor.stdout.contains(ACCOUNT_WARNING));
+        // `alz build` does not take the unknown mode for account mode.
+        let build = world.alz(&["build"], &[]);
+        assert_eq!(build.code, 0, "{}", build.stderr);
+        let used = world.alz(&["memory", "use", "account"], &[]);
+        assert_eq!(used.code, 0, "{}", used.stderr);
+        assert!(
+            used.stdout.contains(
+                "alz could not check the key: the file is a link, which alz does not follow"
+            ),
+            "{}",
+            used.stdout
+        );
+        assert!(
+            used.stdout.contains("  \"autoMemoryDirectory\": \"\"\n"),
+            "{}",
+            used.stdout
+        );
+        world.scratch.remove_file(LOCAL).expect("removed");
+        world.scratch.make_dir(LOCAL).expect("a folder");
+        assert!(
+            world.mode_line(&[]).starts_with(
+                "memory mode: unknown (.claude/settings.local.json is not a regular file"
+            ),
+            "{}",
+            world.mode_line(&[])
+        );
+        world.scratch.remove_tree(LOCAL).expect("removed");
+        world.scratch.make_fifo(LOCAL).expect("a pipe");
+        assert!(
+            world.mode_line(&[]).starts_with(
+                "memory mode: unknown (.claude/settings.local.json is not a regular file"
+            ),
+            "a pipe is not opened"
+        );
+    }
+
+    /// Spec §7.14 "Reading the settings files": a local file longer than 1 MiB is not read.
+    #[test]
+    fn a_local_file_over_one_mebibyte_is_not_read() {
+        let world = World::new();
+        let padding = " ".repeat(1024 * 1024);
+        world.local(&format!(r#"{{"autoMemoryDirectory": ""{padding}}}"#));
+        assert_eq!(
+            world.mode_line(&[]),
+            "memory mode: unknown (.claude/settings.local.json is larger than 1 MiB)"
+        );
+    }
+
+    /// Spec §7.14 "Detecting unmigrated memory", §10.3: `alz check` never reads the local file:
+    /// with a file that is a link, malformed or setting account mode, its output is the same, and
+    /// the Stop hook that runs it stays quiet.
+    #[test]
+    fn check_never_reads_the_local_file() {
+        let world = World::new();
+        let baseline = world.alz(&["check"], &[]);
+        assert_eq!((baseline.code, baseline.stderr.as_str()), (0, ""));
+        for text in [
+            "{",
+            r#"{"autoMemoryDirectory": ""}"#,
+            r#"{"autoMemoryEnabled": false}"#,
+        ] {
+            world.local(text);
+            let run = world.alz(&["check"], &[]);
+            assert_eq!(
+                (run.code, run.stdout.as_str(), run.stderr.as_str()),
+                (baseline.code, baseline.stdout.as_str(), ""),
+                "{text}"
+            );
+            assert!(!run.stdout.contains("memory mode"), "{}", run.stdout);
+        }
+        world.scratch.remove_file(LOCAL).expect("removed");
+        world
+            .scratch
+            .make_link(LOCAL, world.scratch.join("missing"))
+            .expect("a link that leads nowhere");
+        let run = world.alz(&["check"], &[]);
+        assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+    }
+
+    /// Spec §7.14: a repository without `memory.id` has no mode: doctor and ls show none, and a
+    /// local file there changes nothing.
+    #[test]
+    fn without_memory_id_no_mode_is_shown() {
+        let world = World::new();
+        world
+            .scratch
+            .write(
+                "work/repo-no-client/layer.yaml",
+                "stack:\n  - source: path:../personal\n  - source: path:./.layer\ntargets: [claude]\n",
+            )
+            .expect("written");
+        world.local(r#"{"autoMemoryDirectory": ""}"#);
+        let doctor = world.alz(&["doctor"], &[]);
+        assert!(!doctor.stdout.contains("memory mode"), "{}", doctor.stdout);
+        assert!(!world.alz(&["ls"], &[]).stdout.contains("memory ("));
+    }
+}

@@ -310,8 +310,8 @@ mod tests {
         assert_eq!(listed.code, 0);
         assert!(
             listed.stdout.ends_with(&format!(
-                "mcp (0)\nmemory (1)\n  {:<28} {CLIENT_STORE}\n",
-                "store"
+                "mcp (0)\nmemory (2)\n  {:<28} {CLIENT_STORE}\n  {:<28} project (memory.id)\n",
+                "store", "mode"
             )),
             "{}",
             listed.stdout
