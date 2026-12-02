@@ -6,6 +6,12 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `alz memory migrate` recognises more notes as already in the store, so they are not copied twice: a note
+  that differs only by alz's provenance keys, and two copies of one note made from different account
+  folders (spec §7.14, decision-52). Notes are still never overwritten or lost.
+
 ## [0.5.0] - 2026-12-02
 
 A minor release for repositories that turn on the project memory store: `alz memory migrate`
