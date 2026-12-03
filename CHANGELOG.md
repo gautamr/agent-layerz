@@ -6,6 +6,12 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
+A minor release that lets each person choose where Claude keeps a repository's memory:
+`alz memory use account|project`. 0.5.0 was prepared but never published, so this is the first
+release to carry 0.5.0's changes too (`alz memory migrate` and the rest of the 0.5.0 section).
+
 ### Added
 
 - `alz memory use account|project` prints the line to add to, or the key to remove from, your
@@ -364,8 +370,9 @@ input is the content of the repository being built, as the spec's threat model s
 
   The lock format does not change. These are part of the minor version bump at the cutover.
 
-[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.5.0
+[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.6.0
+[0.5.0]: https://github.com/gautamr/agent-layerz/tree/17b653689d898cc9b01c668f61f11b790ed460e1
 [0.4.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.4.0
 [0.3.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.2.0

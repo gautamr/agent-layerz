@@ -11,8 +11,8 @@ repository = "https://github.com/gautamr/agent-layerz"
 
 [workspace.dependencies]
 alz-adapter = { path = "crates/alz-adapter", version = "0.2.0" }
-alz-core = { path = "crates/alz-core", version = "0.4.0" }
-alz-io = { path = "crates/alz-io", version = "0.4.0" }
+alz-core = { path = "crates/alz-core", version = "0.5.0" }
+alz-io = { path = "crates/alz-io", version = "0.5.0" }
 alz-target-claude = { path = "crates/alz-target-claude", version = "0.3.0" }
 alz-test-support = { path = "crates/alz-test-support" }
 assert_cmd = "2.2.2"
