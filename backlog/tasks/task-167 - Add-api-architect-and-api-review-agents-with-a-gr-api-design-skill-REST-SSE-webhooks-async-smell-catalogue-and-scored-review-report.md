@@ -3,11 +3,13 @@ id: TASK-167
 title: >-
   Add api-architect and api-review agents with a gr-api-design skill (REST, SSE,
   webhooks, async; smell catalogue and scored review report)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-03T06:36:00Z'
+updated_date: '2026-12-03T07:23:00Z'
 labels:
   - area:personal-layer
+  - owner:human
 dependencies: []
 priority: medium
 ordinal: 301390
@@ -30,3 +32,9 @@ Owner-approved on 2026-12-03 (requested from another session). An API design and
 - [ ] #7 Evals: trigger queries and at least three review cases with graders, in the claude plugin eval layout; existing tests pass
 - [ ] #8 A maintenance section on how the skill improves over time
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-03: built and committed in agent-layerz-personal by the requesting hub session, not pushed: c9ccb22 (skill, agents, evals, tests) and 82af48f (review-bash-guard restricts api-review to the gr-api-design scripts). Evidence reported by that session: all tests/*.test.sh pass; the live tool run passes (GR_API_TEST_LIVE=1 bash tests/gr-api-design.test.sh: 27 passed); shellcheck 0.11.0 clean on the new files; alz lint --layer . ok. Fresh-context reviews: architect-review 0 BLOCKER, 4 SHOULD, all fixed; security-reviewer 0 BLOCKER, 2 SHOULD, both fixed. This board has no In Review status, so the card is In Progress with owner:human: waiting for the owner's review. Acceptance criteria are not ticked here; the owner's review checks them. The release (tag v0.7.0 and the ref bumps) is tracked separately and waits for the owner. Follow-ups filed with this update.
+<!-- SECTION:NOTES:END -->
