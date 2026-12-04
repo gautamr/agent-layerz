@@ -13,7 +13,12 @@ byte for byte the same. The wider `targets` grammar and the `no adapter for` err
 layer format and an error text, so they need a minor version bump: 0.1.0 to 0.2.0, the first
 Rust release (TASK-55.8.4), with a CHANGELOG entry. TASK-127 comes before the Codex adapter,
 after 0.2.0, and needs the next minor version: it adds the `unenforced` field of
-`permissions.yaml` and turns the `hook-on-fail` warning for a locked hook into an error)
+`permissions.yaml` and turns the `hook-on-fail` warning for a locked hook into an error.
+The Windows rules of §4.3, §6, §7.13, §9.1 and §10.1 (decision-53, TASK-175.5) are planned;
+TASK-175.6 to TASK-175.10 and TASK-175.17 build them. They change neither generated output nor
+the layer format, but a person can see them (Windows locations, new error texts, exit code 69),
+so the release that ships the Windows build records them in the CHANGELOG, under the minor
+version that phase 2 of decision-46 needs)
 **Audience:** a coding agent (Claude Code / Codex) implementing the tool, and humans who use it
 **Name:** `agent-layerz`, with the CLI command `alz`
 
