@@ -52,6 +52,12 @@ jobs:
           git --version
           git config --show-origin --show-scope --get-all credential.helper
           Get-Command git-credential-manager -ErrorAction SilentlyContinue | Format-List Source, Version
+          icacls $env:LOCALAPPDATA
+          (Get-Acl $env:LOCALAPPDATA).Owner
+          $probeAcl = Join-Path $env:LOCALAPPDATA 'alz-spike-acl'
+          New-Item -ItemType Directory -Path $probeAcl -Force | Out-Null
+          icacls $probeAcl
+          (Get-Acl $probeAcl).Owner
           exit 0
 
       # The toolchain the alz workspace pins (mise.toml, decision-25), installed through the

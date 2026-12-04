@@ -27,6 +27,7 @@ fn interesting(stderr: &str) -> String {
                 || l.contains("error")
                 || l.contains("remote:")
                 || l.contains("prompt")
+                || l.contains("no eof")
         })
         .take(12)
         .collect();
@@ -78,12 +79,48 @@ pub fn fact6(base: &Path) {
         .env_remove("GIT_TERMINAL_PROMPT")
         .env_remove("GCM_INTERACTIVE")
         .env("GIT_TRACE", "1");
-    let (st, _, err) = run_bounded(&mut v2, Duration::from_secs(45));
+    let (st, _, err) = run_bounded(&mut v2, Duration::from_secs(30));
     report(
         "6.ls_remote.no_window_only",
         "CREATE_NO_WINDOW only, neither variable set, stdin null",
         format!("{st} | {}", interesting(&err)),
     );
+
+    report(
+        "6.after_hang.processes",
+        "git, sh and GCM processes left after Child::kill of the hung git",
+        leftovers(),
+    );
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", "git-credential-manager.exe"])
+        .output();
+
+    for (label, key, value) in [
+        ("only_gcm_interactive", "GCM_INTERACTIVE", "never"),
+        ("only_terminal_prompt", "GIT_TERMINAL_PROMPT", "0"),
+    ] {
+        let mut v = Command::new("git");
+        v.args(["ls-remote", MISSING_REPO])
+            .creation_flags(CREATE_NO_WINDOW)
+            .env_remove("GIT_TERMINAL_PROMPT")
+            .env_remove("GCM_INTERACTIVE")
+            .env(key, value)
+            .env("GIT_TRACE", "1");
+        let (st, _, err) = run_bounded(&mut v, Duration::from_secs(30));
+        report(
+            &format!("6.ls_remote.{label}"),
+            &format!("CREATE_NO_WINDOW and only {key}={value}, stdin null"),
+            format!("{st} | {}", interesting(&err)),
+        );
+        report(
+            &format!("6.ls_remote.{label}.processes"),
+            "git, sh and GCM processes left",
+            leftovers(),
+        );
+        let _ = Command::new("taskkill")
+            .args(["/F", "/IM", "git-credential-manager.exe"])
+            .output();
+    }
 
     let mut v3 = Command::new("git");
     v3.args(["ls-remote", MISSING_REPO])
@@ -235,4 +272,32 @@ pub fn tree_grandchild_main(args: &[OsString]) {
     }
     let mut sink = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut sink);
+}
+
+/// Image names and pids of git, sh and GCM processes, from tasklist.
+fn leftovers() -> String {
+    match Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .output()
+    {
+        Ok(o) => {
+            let text = String::from_utf8_lossy(&o.stdout).into_owned();
+            let rows: Vec<String> = text
+                .lines()
+                .filter(|l| {
+                    let l = l.to_ascii_lowercase();
+                    l.starts_with("\"git")
+                        || l.starts_with("\"sh.exe")
+                        || l.starts_with("\"bash.exe")
+                })
+                .map(|l| l.split(',').take(2).collect::<Vec<_>>().join(" "))
+                .collect();
+            if rows.is_empty() {
+                "none".to_owned()
+            } else {
+                rows.join("; ")
+            }
+        }
+        Err(e) => err_text(&e),
+    }
 }

@@ -15,4 +15,4 @@ license = "MIT"
 # reparse point on an existing empty directory (FSCTL_SET_REPARSE_POINT through DeviceIoControl).
 # The facts about what alz itself can do use safe std only.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_IO"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_IO", "Win32_Security", "Win32_Storage_FileSystem", "Wdk_Foundation", "Wdk_Storage_FileSystem"] }

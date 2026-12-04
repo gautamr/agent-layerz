@@ -13,6 +13,8 @@ mod fs_facts;
 #[cfg(windows)]
 mod proc_facts;
 #[cfg(windows)]
+mod relative;
+#[cfg(windows)]
 mod util;
 
 #[cfg(windows)]

@@ -112,10 +112,14 @@ pub fn fact1(base: &Path) {
 
 fn held_directory_case(base: &Path, label: &str, share: u32) {
     let d = base.join(format!("f1-{label}"));
-    let held_names = ["held", "e_remove", "e_rename", "e_ja", "e_jd", "e_jg"];
+    let held_names = [
+        "held", "e_remove", "e_rename", "e_ja", "e_jd", "e_jg", "ne_j", "ne_rmall",
+    ];
     mkdirs(&d, &held_names);
     mkdirs(&d, &["target"]);
-    fs::write(d.join("held").join("inside.txt"), "inside").expect("inside");
+    for n in ["held", "ne_j", "ne_rmall"] {
+        fs::write(d.join(n).join("inside.txt"), "inside").expect("inside");
+    }
     fs::write(d.join("target").join("marker.txt"), "target").expect("marker");
     let handles: Vec<(&str, io::Result<File>)> = held_names
         .iter()
@@ -153,7 +157,12 @@ fn held_directory_case(base: &Path, label: &str, share: u32) {
     at(
         "remove_all_held",
         "another process runs remove_dir_all on the held non-empty directory",
-        &[os("remove_dir_all"), os(d.join("held"))],
+        &[os("remove_dir_all"), os(d.join("ne_rmall"))],
+    );
+    report(
+        &format!("1.{label}.remove_all_held.left"),
+        "ne_rmall\\inside.txt still exists after that attempt",
+        d.join("ne_rmall").join("inside.txt").exists(),
     );
     at(
         "mklink_over_held",
@@ -195,7 +204,7 @@ fn held_directory_case(base: &Path, label: &str, share: u32) {
         "another process sets a junction on the held NON-EMPTY directory (FILE_WRITE_ATTRIBUTES)",
         &[
             os("set_junction"),
-            os(d.join("held")),
+            os(d.join("ne_j")),
             os(d.join("target")),
             os(format!("{FILE_WRITE_ATTRIBUTES:x}")),
         ],
@@ -261,7 +270,7 @@ fn held_directory_case(base: &Path, label: &str, share: u32) {
     // After the in-place junction attempts: what does the held handle say, and where does a
     // path-based write below it land?
     for (n, h) in &handles {
-        if !n.starts_with("e_j") {
+        if !(n.starts_with("e_j") || *n == "held") {
             continue;
         }
         let now = meta_of(&open_dir(&d.join(n), SHARE_RW, true));
@@ -277,6 +286,15 @@ fn held_directory_case(base: &Path, label: &str, share: u32) {
             "held handle re-queried | path re-opened | path write below it | landed in target",
             format!("{via_handle} | {now} | {} | {landed}", outcome(&w)),
         );
+        if let Ok(f) = h {
+            let rel = format!("rel-{n}.txt");
+            let status = crate::relative::create_relative(f, &rel);
+            report(
+                &format!("1.{label}.relative.{n}"),
+                "NtCreateFile(RootDirectory = held handle, FILE_CREATE, FILE_OPEN_REPARSE_POINT) after the swap attempt | NTSTATUS | in target",
+                format!("{status} | {}", d.join("target").join(&rel).exists()),
+            );
+        }
     }
     at(
         "rename_parent",

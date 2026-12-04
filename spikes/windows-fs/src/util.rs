@@ -196,7 +196,9 @@ pub fn write_main(args: &[OsString]) {
 }
 
 /// Runs a command with stdin closed and a time limit; ends it with Child::kill when the limit
-/// passes. Returns (status text, stdout, stderr).
+/// passes. Output is collected as it arrives, so a pipe held open by a descendant still yields
+/// what was written. Returns (status text, stdout, stderr); a pipe without EOF 3 s after the
+/// child ended is marked.
 pub fn run_bounded(cmd: &mut Command, limit: Duration) -> (String, String, String) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -212,23 +214,48 @@ pub fn run_bounded(cmd: &mut Command, limit: Duration) -> (String, String, Strin
             );
         }
     };
-    let (tx_out, rx_out) = mpsc::channel();
-    let (tx_err, rx_err) = mpsc::channel();
-    if let Some(mut out) = child.stdout.take() {
-        thread::spawn(move || {
-            let mut s = Vec::new();
-            let _ = out.read_to_end(&mut s);
-            let _ = tx_out.send(String::from_utf8_lossy(&s).into_owned());
-        });
+    let (tx, rx) = mpsc::channel::<(usize, Option<Vec<u8>>)>();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ];
+    for (i, pipe) in pipes.into_iter().enumerate() {
+        if let Some(mut pipe) = pipe {
+            let tx = tx.clone();
+            thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                loop {
+                    match pipe.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let _ = tx.send((i, Some(buf[..n].to_vec())));
+                        }
+                    }
+                }
+                let _ = tx.send((i, None));
+            });
+        }
     }
-    if let Some(mut err) = child.stderr.take() {
-        thread::spawn(move || {
-            let mut s = Vec::new();
-            let _ = err.read_to_end(&mut s);
-            let _ = tx_err.send(String::from_utf8_lossy(&s).into_owned());
-        });
+    drop(tx);
+    let mut out: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+    let mut eof = [false, false];
+    type Chunks = mpsc::Receiver<(usize, Option<Vec<u8>>)>;
+    fn take(rx: &Chunks, wait: Duration, out: &mut [Vec<u8>; 2], eof: &mut [bool; 2]) {
+        while let Ok((i, chunk)) = rx.recv_timeout(wait) {
+            match chunk {
+                Some(c) => out[i].extend(c),
+                None => eof[i] = true,
+            }
+        }
     }
     let status = loop {
+        take(&rx, Duration::from_millis(1), &mut out, &mut eof);
         match child.try_wait() {
             Ok(Some(st)) => {
                 break format!(
@@ -250,10 +277,17 @@ pub fn run_bounded(cmd: &mut Command, limit: Duration) -> (String, String, Strin
             Err(e) => break format!("try_wait failed: {}", err_text(&e)),
         }
     };
-    let grab = |rx: mpsc::Receiver<String>| {
-        rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
-            "<pipe still open after the child ended: a descendant holds it>".to_owned()
-        })
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !(eof[0] && eof[1]) && Instant::now() < deadline {
+        take(&rx, Duration::from_millis(100), &mut out, &mut eof);
+    }
+    let text = |i: usize| {
+        let s = String::from_utf8_lossy(&out[i]).into_owned();
+        if eof[i] {
+            s
+        } else {
+            format!("{s}\n<no EOF 3 s after the child ended: a descendant holds the pipe>")
+        }
     };
-    (status, grab(rx_out), grab(rx_err))
+    (status, text(0), text(1))
 }
