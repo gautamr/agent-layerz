@@ -136,6 +136,103 @@ jobs:
       - name: Check the pure crates for x86_64-pc-windows-msvc
         run: mise run rust:check-windows
 
+  # TASK-175: try to build the whole alz.exe on a real Windows runner, and report how far it gets.
+  # It does not compile until the native alz-io port is done, so this job never fails a pull
+  # request: it writes the error count to the job summary and as a warning, and the job passes.
+  # Once the build succeeds, alz.exe is uploaded as a workflow artifact (not a release; releases
+  # come only from release.yml, TASK-175.13). It becomes the required Windows job in TASK-175.12.
+  #
+  # mise is not used here: a Windows job with the pinned mise and its Windows hash is TASK-175.12.
+  # The toolchain version is read from mise.toml, so the pin stays in one place, and rustup checks
+  # the download against the signed manifest of that version.
+  windows-build:
+    name: alz.exe build progress (windows-2025)
+    if: github.event_name != 'schedule'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # One self-contained alz.exe, without vcruntime140.dll (decision-46, release section).
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain pinned in mise.toml
+        run: |
+          version=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)
+          if [ -z "$version" ]; then
+            echo "::error file=mise.toml::could not read the rust version from mise.toml"
+            exit 1
+          fi
+          rustup toolchain install "$version" --profile minimal --target x86_64-pc-windows-msvc
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+
+      - name: Cache cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
+
+      # --keep-going builds every crate it can, so the count covers all of them, not only the first
+      # crate that fails. The step itself always passes; the outcome is its `built` output.
+      - name: Build alz.exe (dist profile, --locked)
+        id: build
+        run: |
+          set +e
+          cargo build --locked --keep-going --profile dist --target x86_64-pc-windows-msvc -p alz \
+            > build.log 2>&1
+          status=$?
+          set -e
+          errors=$(grep -cE '^error(\[E[0-9]+\])?:' build.log || true)
+          {
+            echo "## alz.exe build on windows-2025"
+            echo
+            if [ "$status" -eq 0 ]; then
+              echo "Built. alz.exe is attached to this run as the artifact \`alz-windows-x86_64\`."
+            else
+              echo "Not built yet: $errors compiler errors (cargo exit $status). TASK-175 tracks the port."
+              echo
+              echo "Errors by kind:"
+              echo
+              echo '```'
+              grep -E '^error(\[E[0-9]+\])?:' build.log | sort | uniq -c | sort -rn | head -20
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 0 ]; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::alz.exe does not build on Windows yet: $errors compiler errors (TASK-175)"
+          fi
+
+      - name: Show that alz.exe runs
+        if: steps.build.outputs.built == 'true'
+        run: target/x86_64-pc-windows-msvc/dist/alz.exe --version
+
+      - name: Upload alz.exe
+        if: steps.build.outputs.built == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alz-windows-x86_64
+          path: target/x86_64-pc-windows-msvc/dist/alz.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   # This repository's own agent config (AGENTS.md, CLAUDE.md, .claude/, .mcp.json, layer.lock) must
   # match what the Rust alz of the same commit builds from .layer/ and the layers it stacks
   # (TASK-55.9.2, TASK-14). `alz check` rebuilds in memory and writes nothing. `--skip-identity`
