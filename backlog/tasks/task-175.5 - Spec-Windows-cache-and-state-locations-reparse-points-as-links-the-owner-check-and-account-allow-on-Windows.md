@@ -3,10 +3,11 @@ id: TASK-175.5
 title: >-
   Spec: Windows cache and state locations, reparse points as links, the owner
   check and account allow on Windows
-status: To Do
+status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-04T13:20:00Z'
+updated_date: '2026-12-04T16:52:00Z'
 labels:
   - area:spec
   - area:windows
