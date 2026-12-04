@@ -2,6 +2,19 @@
 //! a capability type (decision-23). Only the Unix half of the platform seam (`sys`) calls `rustix`
 //! (decision-27, decision-46).
 
+// On Windows no handle exists yet (decision-46, TASK-175), so what follows an open is unreachable
+// and what only the Unix module constructs is unused there. The Unix build triggers none of these.
+#![cfg_attr(
+    windows,
+    expect(
+        unreachable_code,
+        unused_variables,
+        unused_mut,
+        dead_code,
+        reason = "no handle can exist on Windows yet, so the code that takes one never runs"
+    )
+)]
+
 mod account;
 mod account_names;
 mod env;

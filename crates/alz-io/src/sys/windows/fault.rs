@@ -34,14 +34,22 @@ impl Fault {
     pub(crate) fn kind(&self) -> FaultKind {
         match &self.0 {
             Cause::Unsupported(Unsupported) => FaultKind::Unsupported,
-            Cause::Io(error) => match error.kind() {
-                io::ErrorKind::NotFound => FaultKind::Missing,
-                io::ErrorKind::AlreadyExists => FaultKind::Exists,
-                io::ErrorKind::NotADirectory => FaultKind::NotAFolder,
-                io::ErrorKind::DirectoryNotEmpty => FaultKind::NotEmpty,
-                io::ErrorKind::IsADirectory => FaultKind::IsAFolder,
-                _ => FaultKind::Other,
-            },
+            Cause::Io(error) => {
+                let kind = error.kind();
+                if kind == io::ErrorKind::NotFound {
+                    FaultKind::Missing
+                } else if kind == io::ErrorKind::AlreadyExists {
+                    FaultKind::Exists
+                } else if kind == io::ErrorKind::NotADirectory {
+                    FaultKind::NotAFolder
+                } else if kind == io::ErrorKind::DirectoryNotEmpty {
+                    FaultKind::NotEmpty
+                } else if kind == io::ErrorKind::IsADirectory {
+                    FaultKind::IsAFolder
+                } else {
+                    FaultKind::Other
+                }
+            }
         }
     }
 }
@@ -64,8 +72,8 @@ impl From<Fault> for io::Error {
 impl fmt::Display for Fault {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Cause::Unsupported(unsupported) => unsupported.fmt(formatter),
-            Cause::Io(error) => error.fmt(formatter),
+            Cause::Unsupported(unsupported) => fmt::Display::fmt(unsupported, formatter),
+            Cause::Io(error) => fmt::Display::fmt(error, formatter),
         }
     }
 }
