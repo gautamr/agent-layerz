@@ -40,7 +40,9 @@ pub use declaration::{
 };
 pub use family::{AccountFamily, AccountFamilyError};
 pub use folder_key::{FolderKey, FolderKeyError, HomeRelative};
-pub use folders::{AccountFolders, Relation, lies_within, names_account_folder};
+pub use folders::{
+    AccountFolders, Relation, lies_within, names_account_folder, names_account_folder_in,
+};
 pub use name::{AccountName, AccountNameError};
 pub use person::{
     AgentSession, AgentSessionMarker, NotAPerson, TerminalFault,
