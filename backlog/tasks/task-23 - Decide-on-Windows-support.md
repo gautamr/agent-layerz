@@ -1,11 +1,11 @@
 ---
 id: TASK-23
 title: Decide on Windows support
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-11-19T17:14:00Z'
-updated_date: '2026-11-30T12:43:00Z'
+updated_date: '2026-12-04T13:22:00Z'
 labels:
   - area:spec
 milestone: m-9
@@ -22,7 +22,7 @@ Paths, symlinks and hook commands differ on Windows, and nothing is tested there
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Either CI runs the suite on Windows and it passes, or the README states Windows is unsupported and why
+- [x] #1 Either CI runs the suite on Windows and it passes, or the README states Windows is unsupported and why
 - [x] #2 The decision is recorded with backlog decision create
 - [x] #3 The decision names the Windows install channel (for example a Scoop bucket updated by the release workflow, winget, or Chocolatey) and why
 <!-- AC:END -->
@@ -159,6 +159,8 @@ Recommendation: Scoop bucket first, the mise github backend second. winget is de
 - Not committed, as the coordinator asked.
 
 2026-11-30: AC #3 is met by decision-46 (accepted, merged in #66): Scoop first, mise second, winget later, no Chocolatey. AC #1 (the README paragraph) is still open, for the docs-writer.
+
+2026-12-04: AC #1, README branch. The Limits today paragraph now says native Windows is unsupported and why (the safe file and git layer in alz-io is built on Unix-only calls), the WSL2 interim with the clone in the WSL file system, and points to decision-46 and TASK-175. It names no command. Phases 1 to 3 are filed as TASK-175 with subtasks 175.1 to 175.15, as the plan said to do after the owner accepted decision-46. Not filed: Authenticode signing (owner: not now) and winget (needs a bot account and a decision); both are noted in TASK-175's description.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -196,3 +198,9 @@ Owner accepted the proposed decision on 2026-11-30 ("yes to all"), including eve
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+decision-46 (accepted) settles Windows support: WSL2 now, a native port with no unsafe code in alz later, shipped as .zip through a self-updating Scoop bucket and then mise. The README states the gap and why. The native port and install are filed as TASK-175 (15 subtasks across the three phases). Follow-up: TASK-175.1 and TASK-175.3 have no dependencies and can start.
+<!-- SECTION:FINAL_SUMMARY:END -->

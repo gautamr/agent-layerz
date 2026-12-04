@@ -584,14 +584,18 @@ to write one.
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
 | Install | Release binaries, mise, crates.io and from source | ✅ |
 | Install | Homebrew tap | 🔜 |
-| Install | Native Windows (meanwhile, the Linux binary in WSL2) | 🔜 |
+| Install | Native Windows through Scoop and mise (meanwhile, the Linux binary in WSL2; TASK-175) | 🔜 |
 
 ### Limits today
 
 Honest gaps, each tracked on the board:
 
 - **Claude Code only.** The Codex adapter is next; others need an adapter.
-- **`alz` runs on macOS and Linux.** On Windows, run it in WSL2. Teammates on native Windows need
+- **`alz` runs on macOS and Linux.** Native Windows is not supported yet: the layer that does
+  every file and git operation safely (no links followed, writes only inside the repository,
+  owner checks on the cache) is built on Unix-only calls, and a Windows version of it is planned
+  (decision-46, TASK-175). Until then, run the Linux release binary in WSL2, with the clone inside
+  the WSL file system rather than under `/mnt/c`. Teammates on native Windows need
   no `alz` at all, since the output is committed, but they need Git for Windows. Without it
   Claude Code on native Windows runs shell commands through PowerShell, which `bash:` rules do not
   reach, so a stack with a `bash:` deny rule also denies the PowerShell tool. Git for Windows is
