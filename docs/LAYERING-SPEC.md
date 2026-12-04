@@ -3734,7 +3734,14 @@ Names are compared one component at a time after Unicode NFC normalisation and l
 a case or form variant of `~/.claude-x` counts (TASK-52). On Windows (planned, TASK-175.6) the
 volume (the drive letter, or the server and share) is compared as a name, both `\` and `/`
 separate names, and a name also loses the dots and spaces at its end, which Windows drops
-(`.claude.` is `.claude`). Two paths on different volumes never touch. The real path that a
+(`.claude.` is `.claude`). Only the part of a name before its first `:` is compared, since an
+alternate data stream names the same file. A name that trims to nothing stays a name, so `..`
+removes it as Windows does. A path read in the Unix style and one read in the Windows style
+always count as touching, so a mix fails closed. Two paths on different volumes never touch.
+Limits on Windows, by text: an 8.3 short name (`CLAUDE~1`) is not recognised, and a loopback
+UNC path to the same disk (`\\localhost\C$\...`) counts as another volume; only the real-path
+check below catches the first, and neither check catches the second. Names are lowercased, not
+case-folded as NTFS folds them, so a rare letter such as `ſ` may differ. The real path that a
 link named like an account folder in `$HOME` leads to is an account folder too (§6 "Layers in or
 around an account folder").
 - Account resolution treats a repository root, cache or layer directory that touches an
