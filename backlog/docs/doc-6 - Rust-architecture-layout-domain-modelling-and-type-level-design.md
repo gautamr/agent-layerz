@@ -3,7 +3,7 @@ id: doc-6
 title: 'Rust architecture: layout, domain modelling and type-level design'
 type: specification
 created_date: '2026-11-22T14:38:00Z'
-updated_date: '2026-12-04T15:20:00Z'
+updated_date: '2026-12-04T15:25:00Z'
 ---
 # Rust architecture: layout, domain modelling and type-level design
 
@@ -226,8 +226,11 @@ alz-io reaches the operating system through one internal module, `sys`. `sys/uni
 decision-27's rustix code and is the only caller of rustix. `sys/windows` compiles and fails
 closed: every primitive that would open, create or start something returns a `Fault` whose cause
 is "not supported on Windows yet (TASK-175)", and `Handle`, `Listing`, `Settings` and `Process`
-have no values there, so nothing after a refused open can run. decision-53 says how the Windows
-side becomes real. Capabilities call primitives named for what they do:
+have no values there, so nothing after a refused open can run: on Windows alz writes, renames,
+deletes and starts nothing. A few plain `std::fs` lookups by path still sit outside the seam (the
+account-folder listing under `HOME`, `canonicalize` of account, state and store paths, the memory
+names). On Windows they only read, and every result then fails closed; TASK-175.7 moves them behind
+the seam. decision-53 says how the Windows side becomes real. Capabilities call primitives named for what they do:
 
 - **Open without following a link:** `open_child_folder`, `open_child_file`; `open_root_folder`
   and `open_folder_path*` for the first handle (`Dir` through the component walk, `ReadOnlyDir`,

@@ -7,6 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-04T13:21:00Z'
+updated_date: '2026-12-04T15:25:00Z'
 labels:
   - area:rust
   - area:windows
@@ -33,3 +34,9 @@ Phase 2 of decision-46. The Unix runner uses setsid, a process group and /dev/tt
 - [ ] #2 A timeout ends git and its children as the spike decided
 - [ ] #3 The git runner tests pass on Windows
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-04, from the TASK-175.3 security review, hazards that matter once spawning is ported: tool/environment.rs joins the child PATH with ':' instead of std::env::join_paths; tool/locate.rs rejects only '/' as a separator, so bin\claude would be looked up on PATH; tool/environment.rs and tool/provider.rs match variable names case-sensitively, but Windows names (Path) are case-insensitive, so a variable meant to be dropped could reach the child.
+<!-- SECTION:NOTES:END -->
