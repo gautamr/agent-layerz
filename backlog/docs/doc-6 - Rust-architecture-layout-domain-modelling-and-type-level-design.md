@@ -3,7 +3,7 @@ id: doc-6
 title: 'Rust architecture: layout, domain modelling and type-level design'
 type: specification
 created_date: '2026-11-22T14:38:00Z'
-updated_date: '2026-11-25T19:34:00Z'
+updated_date: '2026-12-04T15:20:00Z'
 ---
 # Rust architecture: layout, domain modelling and type-level design
 
@@ -219,6 +219,33 @@ Library functions are total: every input yields `Ok` or a typed `Err`. The restr
 `expect_used`, `panic` and `unreachable` are not enabled. Such a call outside a `Result` function,
 and `unreachable!` anywhere, is an invariant the review checks, not a lint. A panic that happens anyway prints a fixed
 message and exits 70 through the binary's panic hook (decision-26).
+
+### 3.7 The platform seam (TASK-175.3, decision-46)
+
+alz-io reaches the operating system through one internal module, `sys`. `sys/unix` holds
+decision-27's rustix code and is the only caller of rustix. `sys/windows` compiles and fails
+closed: every primitive that would open, create or start something returns a `Fault` whose cause
+is "not supported on Windows yet (TASK-175)", and `Handle`, `Listing`, `Settings` and `Process`
+have no values there, so nothing after a refused open can run. decision-53 says how the Windows
+side becomes real. Capabilities call primitives named for what they do:
+
+- **Open without following a link:** `open_child_folder`, `open_child_file`; `open_root_folder`
+  and `open_folder_path*` for the first handle (`Dir` through the component walk, `ReadOnlyDir`,
+  `StateDir`, the store).
+- **Create:** `create_child_file` (exclusive, owner-only), then `set_file_permissions`
+  (`RepoRoot`, `CacheDir`, `StateDir`, the store); `create_child_folder`, `ensure_child_folder`.
+- **Look:** `status_of` (a handle), `child_status` (a name, no link followed), `path_status`,
+  `same_folder`, `read_child_link`, `list_folder`.
+- **Change:** `unlink_child`, `remove_child_folder`, `rename_child`,
+  `rename_child_without_replacing` (cache publish), `link_child` (`RepoRoot` create and move),
+  `remove_tree` (`TempEntry`).
+- **User:** `effective_user`, `is_effective_user` (cache, account files). On Windows the user is
+  unknown, so the spec's "the owner cannot be checked on this platform" path applies.
+- **Processes:** `spawn_in_own_group` (`ToolRunner`), `spawn_session_supervisor`,
+  `start_new_session`, `Process::{end, end_group}`, `parent_id`, `terminating_signal` (git runner).
+- **Terminal:** `input_is_terminal`, `one_terminal`, `Settings`, `discard_type_ahead`,
+  `read_some` (`PersonAtTerminal`).
+- **Text:** `os_str_bytes`, `os_string_from_bytes`.
 
 ## 4. Is DDD applicable? A critical assessment
 
