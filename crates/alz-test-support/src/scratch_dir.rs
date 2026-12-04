@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -88,6 +89,7 @@ impl ScratchDir {
     ///
     /// The error of starting the child or of feeding it, or an error naming the child's exit
     /// status when it could not write the file or set its mode.
+    #[cfg(unix)]
     pub fn write_executable(
         &self,
         name: impl AsRef<Path>,
@@ -192,6 +194,7 @@ impl ScratchDir {
     /// # Errors
     ///
     /// The error of reading its metadata.
+    #[cfg(unix)]
     pub fn mode(&self, name: impl AsRef<Path>) -> io::Result<u32> {
         use std::os::unix::fs::PermissionsExt;
         fs::metadata(self.join(name)).map(|meta| meta.permissions().mode() & 0o777)
@@ -211,6 +214,7 @@ impl ScratchDir {
     /// # Errors
     ///
     /// The error of setting them.
+    #[cfg(unix)]
     pub fn set_mode(&self, name: impl AsRef<Path>, mode: u32) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(self.join(name), fs::Permissions::from_mode(mode))
@@ -245,9 +249,11 @@ impl ScratchDir {
     ///
     /// # Errors
     ///
-    /// The error of creating the link.
+    /// The error of creating the link. On Windows, creating a link needs the symbolic-link
+    /// privilege (an administrator, or developer mode), and the link is a folder link or a file
+    /// link by what `target` is, resolved from the link's own folder, when it is made.
     pub fn make_link(&self, name: impl AsRef<Path>, target: impl AsRef<Path>) -> io::Result<()> {
-        std::os::unix::fs::symlink(target, self.join(name))
+        symlink(target.as_ref(), &self.join(name))
     }
 
     /// Makes a FIFO (named pipe) `name`. Opening it for reading blocks until a writer opens it,
@@ -256,6 +262,7 @@ impl ScratchDir {
     /// # Errors
     ///
     /// The error of running `mkfifo`, or its failure status.
+    #[cfg(unix)]
     pub fn make_fifo(&self, name: impl AsRef<Path>) -> io::Result<()> {
         let status = Command::new("mkfifo").arg(self.join(name)).status()?;
         if status.success() {
@@ -263,6 +270,25 @@ impl ScratchDir {
         } else {
             Err(io::Error::other("mkfifo failed"))
         }
+    }
+}
+
+/// Makes the symbolic link `link` that points at `target`, as stored.
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// Windows has a link kind per target kind, so the target decides, read from the link's folder.
+#[cfg(windows)]
+fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    let resolved = link
+        .parent()
+        .map_or_else(|| target.to_path_buf(), |folder| folder.join(target));
+    if resolved.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
     }
 }
 

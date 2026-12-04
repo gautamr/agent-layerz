@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// A regular file of a folder: its bytes and whether the owner-execute bit is set.
@@ -65,17 +64,47 @@ fn collect(folder: &Path, prefix: &str, found: &mut BTreeMap<String, TreeFile>) 
         if kind.is_dir() {
             collect(&entry.path(), &path, found)?;
         } else if kind.is_file() {
-            let mode = entry.metadata()?.permissions().mode();
+            let executable = is_executable(&entry.metadata()?);
             found.insert(
                 path,
                 TreeFile {
                     bytes: fs::read(entry.path())?,
-                    executable: mode & 0o100 != 0,
+                    executable,
                 },
             );
         }
     }
     Ok(())
+}
+
+/// The permission bits of an entry: the mode on Unix. Windows has no mode, so the bits are what its
+/// read-only attribute allows, `0o444` or `0o666`, which still shows a change of that attribute.
+#[cfg(unix)]
+fn permission_bits(metadata: &fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o7777
+}
+
+/// See the Unix version.
+#[cfg(not(unix))]
+fn permission_bits(metadata: &fs::Metadata) -> u32 {
+    if metadata.permissions().readonly() {
+        0o444
+    } else {
+        0o666
+    }
+}
+
+/// Whether the owner-execute bit is set.
+#[cfg(unix)]
+fn is_executable(metadata: &fs::Metadata) -> bool {
+    permission_bits(metadata) & 0o100 != 0
+}
+
+/// Windows has no execute bit, so nothing is executable there.
+#[cfg(not(unix))]
+fn is_executable(_metadata: &fs::Metadata) -> bool {
+    false
 }
 
 /// The names of the entries directly in `folder`, sorted; none when it cannot be listed.
@@ -143,7 +172,7 @@ fn walk(folder: &Path, prefix: &str, found: &mut BTreeMap<String, Entry>) -> io:
             format!("{prefix}/{name}")
         };
         let metadata = fs::symlink_metadata(entry.path())?;
-        let mode = metadata.permissions().mode() & 0o7777;
+        let mode = permission_bits(&metadata);
         let kind = metadata.file_type();
         if kind.is_dir() {
             found.insert(path.clone(), Entry::Folder { mode });
@@ -172,12 +201,16 @@ fn walk(folder: &Path, prefix: &str, found: &mut BTreeMap<String, Entry>) -> io:
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    // Modes and `set_mode` are Unix concepts (TASK-175.11).
+    #[cfg(unix)]
+    use {
+        super::{Entry, snapshot},
+        crate::ScratchDir,
+        std::fs,
+        std::os::unix::fs::PermissionsExt,
+    };
 
-    use super::{Entry, snapshot};
-    use crate::ScratchDir;
-
+    #[cfg(unix)]
     #[test]
     fn a_snapshot_records_folders_links_and_modes_that_read_tree_ignores() {
         let scratch = ScratchDir::new().expect("scratch");

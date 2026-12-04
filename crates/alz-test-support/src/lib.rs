@@ -4,7 +4,10 @@
 //! third-party temporary-directory crate. They never read the real home directory.
 
 pub mod facts;
+// rustix has no process signals or pseudo-terminals on Windows, so these two are Unix only.
+#[cfg(unix)]
 mod processes;
+#[cfg(unix)]
 pub mod pty;
 mod scratch_dir;
 mod tree;
@@ -12,6 +15,7 @@ mod tree;
 use std::io;
 use std::path::PathBuf;
 
+#[cfg(unix)]
 pub use processes::process_is_gone_within;
 pub use scratch_dir::ScratchDir;
 pub use tree::{Entry, TreeFile, copy_tree, folder_names, read_tree, snapshot};
@@ -44,6 +48,7 @@ pub fn test_executable() -> io::Result<PathBuf> {
 /// The error of finding the test executable, or `NotFound` when no folder above it holds a
 /// `pty-run`: build it with `cargo build -p alz-test-support --bin pty-run`, or run the tests of
 /// the whole workspace, which builds it.
+#[cfg(unix)]
 pub fn pty_run_executable() -> io::Result<PathBuf> {
     let test = test_executable()?;
     test.ancestors()

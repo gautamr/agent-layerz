@@ -13,6 +13,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
+#[cfg(unix)]
 use alz_test_support::pty::{Invocation, run};
 
 /// The exit code for an error of `pty-run` itself.
@@ -23,6 +24,7 @@ fn report(message: &dyn std::fmt::Display) {
     writeln!(std::io::stderr(), "pty-run: {message}").unwrap_or_default();
 }
 
+#[cfg(unix)]
 fn main() -> ExitCode {
     match Invocation::parse(std::env::args_os().skip(1)) {
         Err(error) => {
@@ -37,4 +39,12 @@ fn main() -> ExitCode {
             }
         },
     }
+}
+
+/// Pseudo-terminals are a Unix facility: on Windows the driver only says so (TASK-175.11), and the
+/// tests that need it are `cfg(unix)`.
+#[cfg(not(unix))]
+fn main() -> ExitCode {
+    report(&"not supported on Windows: there is no pseudo-terminal driver");
+    ExitCode::from(DRIVER_ERROR)
 }
