@@ -1,0 +1,18 @@
+# TASK-175.4: a time-boxed probe of Windows file-system and process behaviour for decision-46
+# phase 2. It is not part of the alz workspace (the empty [workspace] table below), is never
+# shipped, and its pull request is never merged. docs/windows-spike.md records what it showed.
+[package]
+name = "windows-fs-probe"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.0"
+publish = false
+license = "MIT"
+
+[workspace]
+
+# Only the probe's attacker uses this, for one call that safe std cannot make: setting a junction
+# reparse point on an existing empty directory (FSCTL_SET_REPARSE_POINT through DeviceIoControl).
+# The facts about what alz itself can do use safe std only.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_IO"] }

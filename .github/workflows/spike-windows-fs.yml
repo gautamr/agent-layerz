@@ -1,0 +1,82 @@
+name: spike-windows-fs
+
+# TASK-175.4: a time-boxed spike for decision-46 phase 2. It runs the probe in spikes/windows-fs/
+# on a real Windows runner and prints one `FACT` line per observation; docs/windows-spike.md
+# records the results. The pull request that carries this workflow is never merged.
+#
+# The path filter is safe here: this is not a required check, so a skipped run blocks nothing.
+
+on:
+  pull_request:
+    paths:
+      - "spikes/windows-fs/**"
+      - ".github/workflows/spike-windows-fs.yml"
+
+# Read-only: the probe only reads the checked-out spike and writes under the runner's temp folder.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: probe (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Sparse: only spikes/ (and the root files cone mode always brings). Some backlog file names
+      # exceed the Windows path limit, so a full checkout fails on this runner.
+      - name: Check out the spike only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            spikes
+          sparse-checkout-cone-mode: true
+
+      - name: Runner facts
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          cmd /c ver
+          whoami
+          whoami /groups | Select-String -Pattern 'Mandatory Level'
+          whoami /priv | Select-String -Pattern 'SeCreateSymbolicLinkPrivilege'
+          Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -ErrorAction SilentlyContinue | Select-Object AllowDevelopmentWithoutDevLicense | Format-List
+          fsutil 8dot3name query C:
+          fsutil behavior query SymlinkEvaluation
+          git --version
+          git config --show-origin --show-scope --get-all credential.helper
+          Get-Command git-credential-manager -ErrorAction SilentlyContinue | Format-List Source, Version
+          exit 0
+
+      # The toolchain the alz workspace pins (mise.toml, decision-25), installed through the
+      # runner's rustup, which checks the downloads against the published hashes.
+      - name: Install Rust 1.100.0
+        run: rustup toolchain install 1.100.0 --profile minimal --no-self-update
+
+      - name: Build the probe
+        working-directory: spikes/windows-fs
+        run: cargo +1.100.0 build --locked
+
+      - name: Run the probe
+        working-directory: spikes/windows-fs
+        run: .\target\debug\windows-fs-probe.exe all
+
+      - name: Environment under pwsh
+        working-directory: spikes/windows-fs
+        run: .\target\debug\windows-fs-probe.exe env pwsh
+
+      - name: Environment under bash
+        working-directory: spikes/windows-fs
+        shell: bash
+        run: ./target/debug/windows-fs-probe.exe env bash
+
+      # cmd started from pwsh (zizmor's misfeature audit flags `shell: cmd`).
+      - name: Environment under cmd
+        working-directory: spikes/windows-fs
+        run: cmd /d /c "target\debug\windows-fs-probe.exe env cmd"
