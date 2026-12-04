@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-12-04T13:20:00Z'
-updated_date: '2026-12-04T13:44:00Z'
+updated_date: '2026-12-04T13:57:00Z'
 labels:
   - area:ci
   - area:windows
@@ -42,4 +42,6 @@ Phase 1 of decision-46. alz-core, alz-adapter and alz-target-claude build for Wi
 2026-12-04: built. Local evidence on macOS with the pinned 1.100.0: mise run rust:check-windows exits 0 (alz-core, alz-adapter, alz-target-claude checked for x86_64-pc-windows-msvc). actionlint (with shellcheck 0.11.0 and without) and zizmor --pedantic --offline report no findings; mise run workflows:lint itself fails locally only because a stray global shellcheck shim has no version set, which the CI runner does not have. Not done: the commands table in .layer/instructions/50-repo.md is unchanged, because rebuilding the generated files would also pull in the newer local personal layer; mise tasks lists the new task. AC #1 waits for the job on main; AC #2 needs the owner to add 'pure crates build for Windows' to the branch's required checks.
 
 2026-12-04, owner request: rust.yml also gets the job 'alz.exe build progress (windows-2025)'. It builds the whole alz.exe (dist profile, static CRT, --keep-going) on a real Windows runner, writes the error count to the job summary and a warning, and always passes. Once the build succeeds it runs alz.exe --version and uploads alz.exe as a 14-day workflow artifact (not a release). It uses rustup with the version read from mise.toml; the pinned mise on Windows is TASK-175.12. actionlint (with shellcheck 0.11.0) and zizmor --pedantic report no findings.
+
+2026-12-04: the windows-2025 job passes and reports 'alz.exe does not build on Windows yet: 64 compiler errors' (run 47348148813), the same count as a local cross-check. Earlier runs found TASK-175.16 (long paths break the clone) and two bugs in the job's own counting, fixed. In the same run, rust (ubuntu-latest) failed on an unrelated property test in alz-core, filed as TASK-176.
 <!-- SECTION:NOTES:END -->
