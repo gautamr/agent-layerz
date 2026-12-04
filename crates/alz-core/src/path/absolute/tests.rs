@@ -29,11 +29,7 @@ fn a_path_is_absolute_when_it_starts_with_a_slash_and_holds_no_nul() {
         );
     }
     for bad in ["", "a", "./a", "~/a", " /a", "/a\0b", "\\a"] {
-        assert_eq!(
-            AbsolutePath::try_from(bad),
-            Err(NOT_UNIX),
-            "{bad:?}"
-        );
+        assert_eq!(AbsolutePath::try_from(bad), Err(NOT_UNIX), "{bad:?}");
     }
 }
 
@@ -86,7 +82,9 @@ fn windows_writes_the_separators_of_a_unc_volume_as_backslashes() {
     }
     // What follows the share is kept as written.
     assert_eq!(
-        windows("//fileserver/users/a/b").expect("absolute").as_str(),
+        windows("//fileserver/users/a/b")
+            .expect("absolute")
+            .as_str(),
         r"\\fileserver\users/a/b"
     );
 }
