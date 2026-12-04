@@ -22,7 +22,10 @@ mod tests {
     use alz_core::stack::{Manifest, ResolvedStack};
     use alz_core::target::Registry;
     use alz_io::{AdoptionBasis, EnvSnapshot, RepoError, RepoRoot, StackResolver};
-    use alz_test_support::{ScratchDir, read_tree, running_as_root};
+    use alz_test_support::{ScratchDir, read_tree};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
 
     const MANIFEST: &str =
         "stack:\n  - source: path:./.layer   # the repo layer\ntargets: [claude]\n";

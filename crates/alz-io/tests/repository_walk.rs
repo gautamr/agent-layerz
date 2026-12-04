@@ -6,14 +6,21 @@
 // as for every other one.
 #[cfg(test)]
 mod tests {
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::ffi::OsStr;
     use std::fs;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::io;
     #[cfg(unix)]
     use std::os::fd::OwnedFd;
     #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use std::path::Path;
 
     use alz_core::Stripped;
     use alz_core::account::AccountFolders;

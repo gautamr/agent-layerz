@@ -9,20 +9,28 @@ mod machine;
 // as for every other one.
 #[cfg(test)]
 mod tests {
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::collections::BTreeMap;
     use std::ffi::OsString;
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use std::path::Path;
     use std::sync::Mutex;
     use std::sync::mpsc;
     use std::time::Duration;
 
     use alz_core::account::AccountFamily;
     use alz_core::account::{
-        AccountName, AllowEntry, AllowFileProblem, AllowState, AllowedSource, NonEmptyTargetMap,
+        AccountName, AllowEntry, AllowState, AllowedSource, NonEmptyTargetMap,
     };
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_core::account::AllowFileProblem;
     use alz_core::env::EnvVars;
     use alz_core::path::AbsolutePath;
     use alz_io::{

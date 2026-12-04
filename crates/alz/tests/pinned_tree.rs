@@ -10,6 +10,7 @@ mod tests {
     use std::ffi::{OsStr, OsString};
     use std::path::{Path, PathBuf};
 
+    use alz_core::Diagnostic;
     use alz_core::account::AccountFolders;
     use alz_core::cache::{CacheLocation, DirKey, EntryName};
     use alz_core::env::EnvVars;
@@ -18,7 +19,9 @@ mod tests {
     use alz_core::lock::{ContentHash, LayerFiles, LockedLayer, ObjectId};
     use alz_core::path::{AbsolutePath, SafeRelPath};
     use alz_core::stack::{GitRef, Source};
-    use alz_core::{Diagnostic, Level};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_core::Level;
     use alz_io::{
         CacheDir, Deadlines, EnvSnapshot, GitRunner, Launcher, PinnedLayer, PinnedRead,
         PinnedTreeReader, ReadHow, RepositoryPaths,

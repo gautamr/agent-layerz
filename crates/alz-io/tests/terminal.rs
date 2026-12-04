@@ -14,6 +14,8 @@
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::fs::File;
     use std::io::{Read, Write};
     use std::process::{Child, ChildStdin, Command, Stdio};
@@ -21,8 +23,15 @@ mod tests {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    use alz_core::account::{AccountName, AgentSessionMarker, Answer, Confirmation};
+    use alz_core::account::{AgentSessionMarker, Answer};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_core::account::{AccountName, Confirmation};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use alz_io::{EnvSnapshot, PersonAtTerminal};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use alz_test_support::test_executable;
     // Unix only: pseudo-terminals and Unix processes (TASK-175.11).
     #[cfg(unix)]

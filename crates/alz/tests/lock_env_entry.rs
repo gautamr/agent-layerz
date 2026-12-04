@@ -7,6 +7,8 @@
 // as for every other one.
 #[cfg(test)]
 mod tests {
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;

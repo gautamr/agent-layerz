@@ -13,7 +13,10 @@ mod tests {
     use std::time::Duration;
 
     use alz_io::EnvSnapshot;
-    use alz_test_support::{ScratchDir, copy_tree, running_as_root, snapshot};
+    use alz_test_support::{ScratchDir, copy_tree, snapshot};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
     const REPO: &str = "repo-no-client";

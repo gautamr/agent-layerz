@@ -9,6 +9,8 @@
 mod tests {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::time::Duration;
 
     use alz_core::account::AccountFolders;

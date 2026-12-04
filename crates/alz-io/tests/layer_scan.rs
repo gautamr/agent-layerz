@@ -9,18 +9,31 @@ mod machine;
 // as for every other one.
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
+    use std::fs::File;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use std::fs;
+    // Used only by the tests that need Unix (TASK-175.11).
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     #[cfg(unix)]
     use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::process::Command;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::sync::mpsc;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::thread;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::time::Duration;
 
-    use alz_core::git::{BlobId, ObjectFormat};
+    use alz_core::git::ObjectFormat;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_core::git::BlobId;
     use alz_core::layer::{LayerRefusal, LayerScan, Purpose, ReadLayer, scan_verdict};
     use alz_core::lock::{ContentHash, LayerFiles};
     use alz_core::path::SafeRelPath;
