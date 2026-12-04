@@ -5,6 +5,8 @@ use std::ffi::OsStr;
 use alz_core::env::EnvVars;
 use alz_core::path::AbsolutePath;
 
+use crate::native_path::absolute_path;
+
 /// The environment of the process, taken once at the start of the command and passed down.
 /// This is the only reader of the process environment, and nothing in alz changes it.
 ///
@@ -116,11 +118,11 @@ impl WorkingDirectory {
     /// a test counts the calls through a `lookup` of its own.
     #[must_use]
     pub fn capture_with(lookup: impl FnOnce() -> std::io::Result<std::path::PathBuf>) -> Self {
-        Self(lookup().ok().and_then(|directory| {
-            directory
-                .to_str()
-                .and_then(|text| AbsolutePath::try_from(text).ok())
-        }))
+        Self(
+            lookup()
+                .ok()
+                .and_then(|directory| directory.to_str().and_then(absolute_path)),
+        )
     }
 
     /// The directory of a caller that already holds it.

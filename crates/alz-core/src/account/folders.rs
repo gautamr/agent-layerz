@@ -2,12 +2,17 @@
 //! opens nothing, so asking the question never reads an account. Each component is compared in
 //! Unicode NFC and lowercased (decision-37), so a case or form variant of `~/.claude-x`, which
 //! APFS treats as the same folder, counts as the folder.
+//!
+//! On Windows (decision-53) the same comparison holds on a path with a drive or a UNC volume: the
+//! volume is compared as a name, `\` and `/` both separate names, and a name loses the dots and
+//! spaces at its end. The style is the path's own (`AbsolutePath::style`), so the rules run in
+//! tests on every platform.
 
 use std::fmt;
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::path::AbsolutePath;
+use crate::path::{AbsolutePath, PathStyle};
 
 /// How a path relates to the account folders. When several apply, the first of these in this
 /// order is reported.
@@ -48,40 +53,56 @@ impl fmt::Display for Relation {
     }
 }
 
-/// A path as its components, each normalised and lowercased, with `.` dropped and `..` applied.
+/// A path as its volume and components, each normalised and lowercased, with `.` dropped and `..`
+/// applied. A Unix path has no volume.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Folded(Vec<String>);
+struct Folded {
+    style: PathStyle,
+    volume: String,
+    parts: Vec<String>,
+}
 
 impl Folded {
+    /// A name that folds to nothing (`...`, a space, `:x`) stays a component, because Windows
+    /// resolves `.` and `..` before it trims, so a later `..` removes it. It matches no account
+    /// name.
     fn of(path: &AbsolutePath) -> Self {
-        Self(path.components().fold(Vec::new(), |mut parts, component| {
-            match component {
-                "." => {}
-                ".." => {
-                    parts.pop();
+        let style = path.style();
+        Self {
+            style,
+            volume: path
+                .volume()
+                .map_or_default(|volume| fold_volume(style, volume)),
+            parts: path.components().fold(Vec::new(), |mut parts, component| {
+                match component {
+                    "." => {}
+                    ".." => {
+                        parts.pop();
+                    }
+                    name => parts.push(fold(style, name)),
                 }
-                name => parts.push(fold(name)),
-            }
-            parts
-        }))
+                parts
+            }),
+        }
     }
 
     /// Whether `self` is `base` or lies below it.
     fn is_within(&self, base: &Self) -> bool {
-        self.0.starts_with(&base.0)
+        self.volume == base.volume && self.parts.starts_with(&base.parts)
     }
 
     /// The first component of `self` below `base`, when `self` lies strictly below it.
     fn first_below(&self, base: &Self) -> Option<&str> {
-        self.0
-            .strip_prefix(base.0.as_slice())
+        (self.volume == base.volume)
+            .then(|| self.parts.strip_prefix(base.parts.as_slice()))
+            .flatten()
             .and_then(<[String]>::first)
             .map(String::as_str)
     }
 }
 
-/// `NFC(lowercase(NFC(name)))`: the form in which names are compared.
-fn fold(name: &str) -> String {
+/// `NFC(lowercase(NFC(name)))`.
+fn canonical(name: &str) -> String {
     name.nfc()
         .collect::<String>()
         .to_lowercase()
@@ -89,12 +110,48 @@ fn fold(name: &str) -> String {
         .collect()
 }
 
+/// The form in which names are compared: `NFC(lowercase(NFC(name)))`. On Windows the name is also
+/// cut at its first `:`, because what follows names a stream of the file, not another file
+/// (`.claude.json::$DATA` is `.claude.json`, `.claude::$INDEX_ALLOCATION` is `.claude`; fact 5d),
+/// and loses the dots and spaces at its end, which that file system drops (fact 5b), so
+/// `.claude.` is `.claude`.
+fn fold(style: PathStyle, name: &str) -> String {
+    let folded = canonical(name);
+    match style {
+        PathStyle::Unix => folded,
+        PathStyle::Windows => folded
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['.', ' '])
+            .to_owned(),
+    }
+}
+
+/// The volume in its compared form: the drive (`C:`) or the share (`\\server\share`) in lower
+/// case. Separators are already `\` in a Windows volume (`AbsolutePath::parse`); it is cut at no
+/// `:`, because the drive's own colon belongs to it.
+fn fold_volume(style: PathStyle, volume: &str) -> String {
+    let folded = canonical(volume);
+    match style {
+        PathStyle::Unix => folded,
+        PathStyle::Windows => folded.replace('/', r"\"),
+    }
+}
+
 /// Whether `name`, one entry of `$HOME`, names an account folder: `.claude`, `.claude.json`,
 /// `.codex`, `.claude-*` or `.codex-*`, compared in Unicode NFC and lowercased (decision-37). A
 /// caller that lists `$HOME` uses it to pick the entries to look at (spec §9.1).
 #[must_use]
 pub fn names_account_folder(name: &str) -> bool {
-    names_account(&fold(name))
+    names_account_folder_in(PathStyle::Unix, name)
+}
+
+/// As [`names_account_folder`], for the file system of `style`: on Windows `.claude.` names
+/// `.claude` too.
+#[must_use]
+pub fn names_account_folder_in(style: PathStyle, name: &str) -> bool {
+    names_account(&fold(style, name))
 }
 
 /// Whether a component, already folded, names an account folder below `$HOME`.
@@ -110,7 +167,9 @@ fn names_account(folded: &str) -> bool {
 /// system.
 #[must_use]
 pub fn lies_within(path: &AbsolutePath, base: &AbsolutePath) -> bool {
-    Folded::of(path).is_within(&Folded::of(base))
+    let (path, base) = (Folded::of(path), Folded::of(base));
+    // Two styles cannot be compared, and the caller asks to keep something out: fail closed.
+    path.style != base.style || path.is_within(&base)
 }
 
 /// The account folders of one machine and one environment: `$HOME` and what is below it by name,
@@ -170,6 +229,11 @@ impl AccountFolders {
     }
 
     /// How `path` relates to the account folders, or `None` when it does not touch one.
+    ///
+    /// A path of one style and a folder of the other cannot be compared: a Unix path has no
+    /// volume, so it would never lie below a Windows folder, and the answer would be "does not
+    /// touch" for the wrong reason. That fails closed: the path is reported as inside an account
+    /// folder (spec §9.1).
     #[must_use]
     pub fn relation(&self, path: &AbsolutePath) -> Option<Relation> {
         let target = Folded::of(path);
@@ -177,7 +241,12 @@ impl AccountFolders {
             .homes
             .iter()
             .any(|home| target.first_below(home).is_some_and(names_account));
-        if in_account_folder {
+        let mixes_styles = self
+            .homes
+            .iter()
+            .chain(&self.configured)
+            .any(|folder| folder.style != target.style);
+        if mixes_styles || in_account_folder {
             Some(Relation::AccountFolder)
         } else if self
             .configured
@@ -208,3 +277,6 @@ impl AccountFolders {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod windows_tests;

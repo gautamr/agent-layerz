@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use alz_core::path::AbsolutePath;
 
 use crate::EnvSnapshot;
+use crate::native_path::absolute_path;
 
 /// The user's home folder as the account files need it: an absolute path, or the fact that there
 /// is none.
@@ -54,8 +55,7 @@ impl Home {
 }
 
 fn absolute(path: &Path) -> Option<AbsolutePath> {
-    path.to_str()
-        .and_then(|text| AbsolutePath::try_from(text).ok())
+    path.to_str().and_then(absolute_path)
 }
 
 #[cfg(test)]
