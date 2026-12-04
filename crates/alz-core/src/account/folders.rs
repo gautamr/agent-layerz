@@ -2,12 +2,17 @@
 //! opens nothing, so asking the question never reads an account. Each component is compared in
 //! Unicode NFC and lowercased (decision-37), so a case or form variant of `~/.claude-x`, which
 //! APFS treats as the same folder, counts as the folder.
+//!
+//! On Windows (decision-53) the same comparison holds on a path with a drive or a UNC volume: the
+//! volume is compared as a name, `\` and `/` both separate names, and a name loses the dots and
+//! spaces at its end. The style is the path's own (`AbsolutePath::style`), so the rules run in
+//! tests on every platform.
 
 use std::fmt;
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::path::AbsolutePath;
+use crate::path::{AbsolutePath, PathStyle};
 
 /// How a path relates to the account folders. When several apply, the first of these in this
 /// order is reported.
@@ -48,45 +53,61 @@ impl fmt::Display for Relation {
     }
 }
 
-/// A path as its components, each normalised and lowercased, with `.` dropped and `..` applied.
+/// A path as its volume and components, each normalised and lowercased, with `.` dropped and `..`
+/// applied. A Unix path has no volume.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Folded(Vec<String>);
+struct Folded {
+    volume: String,
+    parts: Vec<String>,
+}
 
 impl Folded {
     fn of(path: &AbsolutePath) -> Self {
-        Self(path.components().fold(Vec::new(), |mut parts, component| {
-            match component {
-                "." => {}
-                ".." => {
-                    parts.pop();
+        let style = path.style();
+        Self {
+            volume: path.volume().map_or_default(|volume| fold(style, volume)),
+            parts: path.components().fold(Vec::new(), |mut parts, component| {
+                match component {
+                    "." => {}
+                    ".." => {
+                        parts.pop();
+                    }
+                    name => parts.extend(Some(fold(style, name)).filter(|kept| !kept.is_empty())),
                 }
-                name => parts.push(fold(name)),
-            }
-            parts
-        }))
+                parts
+            }),
+        }
     }
 
     /// Whether `self` is `base` or lies below it.
     fn is_within(&self, base: &Self) -> bool {
-        self.0.starts_with(&base.0)
+        self.volume == base.volume && self.parts.starts_with(&base.parts)
     }
 
     /// The first component of `self` below `base`, when `self` lies strictly below it.
     fn first_below(&self, base: &Self) -> Option<&str> {
-        self.0
-            .strip_prefix(base.0.as_slice())
+        (self.volume == base.volume)
+            .then(|| self.parts.strip_prefix(base.parts.as_slice()))
+            .flatten()
             .and_then(<[String]>::first)
             .map(String::as_str)
     }
 }
 
-/// `NFC(lowercase(NFC(name)))`: the form in which names are compared.
-fn fold(name: &str) -> String {
-    name.nfc()
+/// `NFC(lowercase(NFC(name)))`: the form in which names are compared. On Windows the name also
+/// loses the dots and spaces at its end, which that file system drops (`docs/windows-spike.md`
+/// fact 5b), so `.claude.` is `.claude`.
+fn fold(style: PathStyle, name: &str) -> String {
+    let folded: String = name
+        .nfc()
         .collect::<String>()
         .to_lowercase()
         .nfc()
-        .collect()
+        .collect();
+    match style {
+        PathStyle::Unix => folded,
+        PathStyle::Windows => folded.trim_end_matches(['.', ' ']).to_owned(),
+    }
 }
 
 /// Whether `name`, one entry of `$HOME`, names an account folder: `.claude`, `.claude.json`,
@@ -94,7 +115,14 @@ fn fold(name: &str) -> String {
 /// caller that lists `$HOME` uses it to pick the entries to look at (spec §9.1).
 #[must_use]
 pub fn names_account_folder(name: &str) -> bool {
-    names_account(&fold(name))
+    names_account_folder_in(PathStyle::Unix, name)
+}
+
+/// As [`names_account_folder`], for the file system of `style`: on Windows `.claude.` names
+/// `.claude` too.
+#[must_use]
+pub fn names_account_folder_in(style: PathStyle, name: &str) -> bool {
+    names_account(&fold(style, name))
 }
 
 /// Whether a component, already folded, names an account folder below `$HOME`.
@@ -208,3 +236,6 @@ impl AccountFolders {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod windows_tests;
