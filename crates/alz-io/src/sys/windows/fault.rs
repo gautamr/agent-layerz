@@ -20,7 +20,7 @@ enum Cause {
 }
 
 /// A failure of a primitive of the platform seam. On Windows every primitive that would open,
-/// create, change or start something fails with [`Unsupported`] today.
+/// create, change or start something fails as not supported yet (TASK-175).
 #[derive(Debug)]
 pub struct Fault(Cause);
 

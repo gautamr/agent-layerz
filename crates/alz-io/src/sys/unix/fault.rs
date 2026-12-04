@@ -8,7 +8,8 @@ use rustix::io::Errno;
 use crate::sys::FaultKind;
 
 /// A failure of a primitive of the platform seam: on Unix, the `errno` of the system call, worded
-/// as the system words it. The capability types tell apart only the causes of [`FaultKind`].
+/// as the system words it. The capability types tell apart only a few causes of failure (not
+/// found, already exists, not a folder, and so on).
 #[derive(Debug)]
 pub struct Fault(Errno);
 
