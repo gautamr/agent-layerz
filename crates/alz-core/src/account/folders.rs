@@ -57,22 +57,29 @@ impl fmt::Display for Relation {
 /// applied. A Unix path has no volume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Folded {
+    style: PathStyle,
     volume: String,
     parts: Vec<String>,
 }
 
 impl Folded {
+    /// A name that folds to nothing (`...`, a space, `:x`) stays a component, because Windows
+    /// resolves `.` and `..` before it trims, so a later `..` removes it. It matches no account
+    /// name.
     fn of(path: &AbsolutePath) -> Self {
         let style = path.style();
         Self {
-            volume: path.volume().map_or_default(|volume| fold(style, volume)),
+            style,
+            volume: path
+                .volume()
+                .map_or_default(|volume| fold_volume(style, volume)),
             parts: path.components().fold(Vec::new(), |mut parts, component| {
                 match component {
                     "." => {}
                     ".." => {
                         parts.pop();
                     }
-                    name => parts.extend(Some(fold(style, name)).filter(|kept| !kept.is_empty())),
+                    name => parts.push(fold(style, name)),
                 }
                 parts
             }),
@@ -94,19 +101,41 @@ impl Folded {
     }
 }
 
-/// `NFC(lowercase(NFC(name)))`: the form in which names are compared. On Windows the name also
-/// loses the dots and spaces at its end, which that file system drops (`docs/windows-spike.md`
-/// fact 5b), so `.claude.` is `.claude`.
-fn fold(style: PathStyle, name: &str) -> String {
-    let folded: String = name
-        .nfc()
+/// `NFC(lowercase(NFC(name)))`.
+fn canonical(name: &str) -> String {
+    name.nfc()
         .collect::<String>()
         .to_lowercase()
         .nfc()
-        .collect();
+        .collect()
+}
+
+/// The form in which names are compared: `NFC(lowercase(NFC(name)))`. On Windows the name is also
+/// cut at its first `:`, because what follows names a stream of the file, not another file
+/// (`.claude.json::$DATA` is `.claude.json`, `.claude::$INDEX_ALLOCATION` is `.claude`; fact 5d),
+/// and loses the dots and spaces at its end, which that file system drops (fact 5b), so
+/// `.claude.` is `.claude`.
+fn fold(style: PathStyle, name: &str) -> String {
+    let folded = canonical(name);
     match style {
         PathStyle::Unix => folded,
-        PathStyle::Windows => folded.trim_end_matches(['.', ' ']).to_owned(),
+        PathStyle::Windows => folded
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['.', ' '])
+            .to_owned(),
+    }
+}
+
+/// The volume in its compared form: the drive (`C:`) or the share (`\\server\share`) in lower
+/// case. Separators are already `\` in a Windows volume (`AbsolutePath::parse`); it is cut at no
+/// `:`, because the drive's own colon belongs to it.
+fn fold_volume(style: PathStyle, volume: &str) -> String {
+    let folded = canonical(volume);
+    match style {
+        PathStyle::Unix => folded,
+        PathStyle::Windows => folded.replace('/', r"\"),
     }
 }
 
@@ -138,7 +167,9 @@ fn names_account(folded: &str) -> bool {
 /// system.
 #[must_use]
 pub fn lies_within(path: &AbsolutePath, base: &AbsolutePath) -> bool {
-    Folded::of(path).is_within(&Folded::of(base))
+    let (path, base) = (Folded::of(path), Folded::of(base));
+    // Two styles cannot be compared, and the caller asks to keep something out: fail closed.
+    path.style != base.style || path.is_within(&base)
 }
 
 /// The account folders of one machine and one environment: `$HOME` and what is below it by name,
@@ -198,6 +229,11 @@ impl AccountFolders {
     }
 
     /// How `path` relates to the account folders, or `None` when it does not touch one.
+    ///
+    /// A path of one style and a folder of the other cannot be compared: a Unix path has no
+    /// volume, so it would never lie below a Windows folder, and the answer would be "does not
+    /// touch" for the wrong reason. That fails closed: the path is reported as inside an account
+    /// folder (spec §9.1).
     #[must_use]
     pub fn relation(&self, path: &AbsolutePath) -> Option<Relation> {
         let target = Folded::of(path);
@@ -205,7 +241,12 @@ impl AccountFolders {
             .homes
             .iter()
             .any(|home| target.first_below(home).is_some_and(names_account));
-        if in_account_folder {
+        let mixes_styles = self
+            .homes
+            .iter()
+            .chain(&self.configured)
+            .any(|folder| folder.style != target.style);
+        if mixes_styles || in_account_folder {
             Some(Relation::AccountFolder)
         } else if self
             .configured

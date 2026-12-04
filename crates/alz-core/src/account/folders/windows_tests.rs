@@ -112,6 +112,105 @@ fn on_unix_names_that_differ_only_in_case_touch_as_before() {
     ));
 }
 
+#[test]
+fn a_comparison_between_the_two_styles_fails_closed() {
+    let on_windows = folders();
+    let on_unix = AccountFolders::from_env(&unix("/Users/u"), Some(&unix("/work/cfg")), None);
+    // A Unix path has no volume, so it never lies below a Windows folder: the old answer was
+    // "does not touch" for a path nobody can place. Now it counts as inside an account folder.
+    for text in ["/srv/layers", "/", "/Users/u/dev"] {
+        assert_eq!(
+            on_windows.relation(&unix(text)),
+            Some(Relation::AccountFolder),
+            "{text}"
+        );
+    }
+    for text in [r"C:\srv\layers", r"C:\", r"\\server\share\x"] {
+        assert_eq!(
+            on_unix.relation(&windows(text)),
+            Some(Relation::AccountFolder),
+            "{text}"
+        );
+    }
+    assert!(lies_within(&unix("/srv"), &windows(r"C:\work")));
+    assert!(lies_within(&windows(r"C:\srv"), &unix("/work")));
+    // Mixed lists too: one folder of the other style is enough.
+    let mixed = on_windows.with_real_home(&unix("/private/home"));
+    assert!(mixed.touches(&windows(r"E:\anything")));
+}
+
+#[test]
+fn on_windows_the_separators_of_a_unc_volume_do_not_change_the_folder() {
+    let configured = AccountFolders::from_env(
+        &windows(r"C:\Users\u"),
+        Some(&windows("//fileserver/users/claude-cfg")),
+        None,
+    );
+    for variant in [
+        r"\\fileserver\users\claude-cfg\x",
+        "//fileserver/users/claude-cfg/x",
+        r"\\fileserver/users\claude-cfg",
+        r"//FILESERVER\Users/Claude-CFG",
+        r"\\?\UNC\fileserver\users\claude-cfg\x",
+    ] {
+        assert_eq!(
+            configured.relation(&windows(variant)),
+            Some(Relation::Configured),
+            "{variant}"
+        );
+    }
+}
+
+#[test]
+fn on_windows_a_stream_name_does_not_hide_an_account_folder() {
+    for variant in [
+        r"C:\Users\u\.claude::$INDEX_ALLOCATION\settings.json",
+        r"C:\Users\u\.claude.json::$DATA",
+        r"C:\Users\u\.claude-work:stream:$DATA\x",
+        r"C:\Users\u\.CODEX:x",
+    ] {
+        assert_eq!(
+            folders().relation(&windows(variant)),
+            Some(Relation::AccountFolder),
+            "{variant}"
+        );
+    }
+    assert!(names_account_folder_in(
+        PathStyle::Windows,
+        ".claude.json::$DATA"
+    ));
+    // On Unix a colon is part of the name.
+    assert!(!names_account_folder_in(PathStyle::Unix, ".claude:x"));
+    // A colon in the first place leaves nothing before it: no account name.
+    assert!(!names_account_folder_in(PathStyle::Windows, ":.claude"));
+}
+
+#[test]
+fn on_windows_dot_dot_removes_a_name_that_trims_to_nothing() {
+    // Windows resolves `.` and `..` before it trims, so `...` is a name and `..` removes it.
+    for variant in [
+        r"C:\Users\u\...\..\.claude",
+        r"C:\Users\u\ \..\.claude",
+        r"C:\Users\u\. \..\.claude-x",
+        r"C:\Users\u\:x\..\.codex",
+    ] {
+        assert_eq!(
+            folders().relation(&windows(variant)),
+            Some(Relation::AccountFolder),
+            "{variant}"
+        );
+    }
+    // The name stays in the path: two dots above it reach the folder above home.
+    assert_eq!(
+        folders().relation(&windows(r"C:\Users\u\...\..\..")),
+        Some(Relation::Home)
+    );
+    assert_eq!(
+        folders().relation(&windows(r"C:\Users\u\...\..")),
+        Some(Relation::Home)
+    );
+}
+
 /// The comparison as it was before Windows paths: one list of folded names, no volume.
 fn old_names(path: &AbsolutePath) -> Vec<String> {
     path.components().fold(Vec::new(), |mut parts, component| {
