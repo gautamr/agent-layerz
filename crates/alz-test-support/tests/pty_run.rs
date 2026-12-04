@@ -1,6 +1,9 @@
 //! The `pty-run` driver, started as the acceptance suite starts it: with pipes for its standard
 //! streams, a script of input on its standard input, and the program's own streams on the others.
 
+// Pseudo-terminals are a Unix facility; the driver does not exist on Windows (TASK-175.11).
+#![cfg(unix)]
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
