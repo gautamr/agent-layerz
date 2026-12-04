@@ -26,6 +26,7 @@ mod memory_names;
 mod memory_sources;
 mod memory_store;
 mod memory_store_dir;
+mod native_path;
 mod resolve;
 mod surroundings;
 mod sys;

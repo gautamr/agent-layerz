@@ -3,24 +3,22 @@
 
 use std::ffi::OsStr;
 
-use alz_core::account::{AccountFolders, names_account_folder};
+use alz_core::account::{AccountFolders, names_account_folder_in};
 use alz_core::path::AbsolutePath;
 
 use crate::EnvSnapshot;
+use crate::native_path::{NATIVE, absolute_path};
 
 /// The real path of `path`, with every link resolved. Only the names on the way are looked at,
 /// never what a folder holds.
 pub(crate) fn real_path(path: &AbsolutePath) -> Option<AbsolutePath> {
-    std::fs::canonicalize(path.as_str()).ok().and_then(|real| {
-        real.to_str()
-            .and_then(|text| AbsolutePath::try_from(text).ok())
-    })
+    std::fs::canonicalize(path.as_str())
+        .ok()
+        .and_then(|real| real.to_str().and_then(absolute_path))
 }
 
 fn absolute(value: Option<&OsStr>) -> Option<AbsolutePath> {
-    value
-        .and_then(OsStr::to_str)
-        .and_then(|text| AbsolutePath::try_from(text).ok())
+    value.and_then(OsStr::to_str).and_then(absolute_path)
 }
 
 /// The real path of every named account entry of `home` that is a link: `~/.claude`,
@@ -33,14 +31,14 @@ fn linked_account_folders(home: &AbsolutePath) -> Vec<AbsolutePath> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.file_name().to_str().is_some_and(names_account_folder))
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
-        .filter_map(|entry| {
+        .filter(|entry| {
             entry
-                .path()
+                .file_name()
                 .to_str()
-                .and_then(|text| AbsolutePath::try_from(text).ok())
+                .is_some_and(|name| names_account_folder_in(NATIVE, name))
         })
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+        .filter_map(|entry| entry.path().to_str().and_then(absolute_path))
         .filter_map(|link| real_path(&link))
         .collect()
 }
