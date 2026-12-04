@@ -19,10 +19,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use alz_core::env::EnvVars;
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 
 use super::detach::{Launcher, READY_BYTE};
 use super::failure::GitFailure;
+use crate::sys::{Process, spawn_session_supervisor};
 
 /// How much of git's standard error is kept: the first 64 KiB.
 const STDERR_KEPT: u64 = 64 * 1024;
@@ -237,14 +237,14 @@ fn next_status(
 /// as starting git before it was ended, and git is then alone in a group nobody else would end. A
 /// process that is already gone is not an error.
 fn end_call(process: u32, announcement: &Receiver<()>) {
-    if let Some(process) = i32::try_from(process).ok().and_then(Pid::from_raw) {
+    if let Some(process) = Process::from_id(process) {
         let announced = announcement.try_recv().is_ok();
         if announced {
-            kill_process_group(process, Signal::KILL).unwrap_or_default();
+            process.end_group();
         }
-        kill_process(process, Signal::KILL).unwrap_or_default();
+        process.end();
         if !announced && announcement.recv_timeout(ANNOUNCEMENT_GRACE).is_ok() {
-            kill_process_group(process, Signal::KILL).unwrap_or_default();
+            process.end_group();
         }
     }
 }
@@ -304,7 +304,7 @@ pub(super) fn run(invocation: Invocation<'_>) -> Result<Completed, GitFailure> {
         command.current_dir(directory);
     }
     let until = Instant::now() + invocation.deadline;
-    let child = command.spawn().map_err(GitFailure::Spawn)?;
+    let child = spawn_session_supervisor(&mut command).map_err(GitFailure::Spawn)?;
     let (announce, announcement) = mpsc::channel();
     let mut running = Running {
         process: Some(child.id()),

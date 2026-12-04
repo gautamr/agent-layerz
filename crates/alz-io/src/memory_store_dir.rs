@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,14 +24,18 @@ use alz_core::memory::migrate::{
     backup_folder_name, ledger,
 };
 use alz_core::path::AbsolutePath;
-use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
-use rustix::io::Errno;
 use thiserror::Error;
 
 use crate::account::{canonical, joined, make_folders, nearest_existing, work_tree_marker};
 use crate::env::EnvSnapshot;
 use crate::fs::{RepositoryPaths, open_real_dir};
 use crate::resolve::folders::account_folders;
+use crate::sys::{
+    EntryKind, Fault, FaultKind, FilePermissions, FolderPermissions, Handle, Wait, child_status,
+    create_child_file, create_child_folder, ensure_child_folder, into_file, list_folder,
+    open_child_file, open_child_folder, rename_child, set_file_permissions, status_of,
+    unlink_child,
+};
 
 /// The folder inside the store that holds the lock and the backups.
 const WORK_FOLDER: &str = ".alz";
@@ -87,9 +90,9 @@ pub enum StoreError {
     Io(#[from] io::Error),
 }
 
-impl From<Errno> for StoreError {
-    fn from(errno: Errno) -> Self {
-        Self::Io(errno.into())
+impl From<Fault> for StoreError {
+    fn from(fault: Fault) -> Self {
+        Self::Io(fault.into())
     }
 }
 
@@ -252,54 +255,39 @@ impl MemoryStoreDir {
         self.check_place(&real)?;
         let store = open_real_dir(Path::new(real.as_str()))?;
         let work = open_work_folder(&store)?;
-        let lock = fs::openat(
-            &work,
-            LOCK_FILE,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )
-        .map_err(|errno| match errno {
-            Errno::EXIST => StoreError::LockHeld(Stripped::from_untrusted(
-                joined(&real, &[WORK_FOLDER, LOCK_FILE]).as_str(),
-            )),
-            other => StoreError::from(other),
+        let lock = create_child_file(&work, LOCK_FILE).map_err(|fault| {
+            if fault.kind() == FaultKind::Exists {
+                StoreError::LockHeld(Stripped::from_untrusted(
+                    joined(&real, &[WORK_FOLDER, LOCK_FILE]).as_str(),
+                ))
+            } else {
+                StoreError::from(fault)
+            }
         })?;
         // The writer exists from here, so a lock file whose process id cannot be written is
         // removed when it is dropped.
         let writer = StoreWriter { store, work };
-        writeln!(std::fs::File::from(lock), "{}", std::process::id())?;
+        writeln!(into_file(lock), "{}", std::process::id())?;
         Ok(writer)
     }
 }
 
 /// Opens `.alz` in the store, making it with mode `0700` when it is missing.
-fn open_work_folder(store: &OwnedFd) -> Result<OwnedFd, StoreError> {
-    match fs::mkdirat(store, WORK_FOLDER, Mode::RWXU) {
-        Ok(()) | Err(Errno::EXIST) => {}
-        Err(errno) => return Err(errno.into()),
-    }
-    open_folder(store, WORK_FOLDER).map_err(StoreError::from)
-}
-
-fn open_folder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Errno> {
-    fs::openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
+fn open_work_folder(store: &Handle) -> Result<Handle, StoreError> {
+    ensure_child_folder(store, WORK_FOLDER, FolderPermissions::OwnerOnly)?;
+    open_child_folder(store, WORK_FOLDER).map_err(StoreError::from)
 }
 
 /// Lists the store and reads its files, never following a link.
-fn read_store(store: &OwnedFd) -> Result<StoreRead, StoreError> {
-    let listed: Vec<(NoteName, FileType)> = fs::Dir::read_from(store)?
+fn read_store(store: &Handle) -> Result<StoreRead, StoreError> {
+    let listed: Vec<(NoteName, Option<EntryKind>)> = list_folder(store)?
         .map(|entry| entry.map_err(StoreError::from))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .filter_map(|entry| {
-            let name = entry.file_name().to_str().ok()?;
+            let name = entry.name().to_str()?;
             let note = NoteName::try_from(name).ok()?;
-            Some((note, entry.file_type()))
+            Some((note, entry.kind()))
         })
         .collect();
     let (indexes, notes): (Vec<_>, Vec<_>) =
@@ -335,14 +323,19 @@ fn read_store(store: &OwnedFd) -> Result<StoreRead, StoreError> {
 
 /// The first `cap` bytes of the regular file `name`, or nothing when it is not one or cannot be
 /// read.
-fn read_regular(store: &OwnedFd, name: &str, kind: FileType, cap: usize) -> Option<Vec<u8>> {
-    (kind == FileType::RegularFile)
+fn read_regular(
+    store: &Handle,
+    name: &str,
+    kind: Option<EntryKind>,
+    cap: usize,
+) -> Option<Vec<u8>> {
+    (kind == Some(EntryKind::RegularFile))
         .then(|| open_regular(store, name))
-        .and_then(Result::ok)
+        .flatten()
         .and_then(|file| {
             use std::io::Read as _;
             let mut bytes = Vec::new();
-            std::fs::File::from(file)
+            into_file(file)
                 .take(u64::try_from(cap).unwrap_or(u64::MAX))
                 .read_to_end(&mut bytes)
                 .ok()
@@ -352,18 +345,18 @@ fn read_regular(store: &OwnedFd, name: &str, kind: FileType, cap: usize) -> Opti
 
 /// All of the regular file `name`, which must be at most `cap` bytes.
 fn read_exact_regular(
-    store: &OwnedFd,
+    store: &Handle,
     name: &str,
-    kind: FileType,
+    kind: Option<EntryKind>,
     cap: usize,
 ) -> Result<Vec<u8>, StoreError> {
     use std::io::Read as _;
-    if kind != FileType::RegularFile {
+    if kind != Some(EntryKind::RegularFile) {
         return Err(StoreError::IndexNotRegular);
     }
-    let file = open_regular(store, name).map_err(|_not_regular| StoreError::IndexNotRegular)?;
+    let file = open_regular(store, name).ok_or(StoreError::IndexNotRegular)?;
     let mut bytes = Vec::new();
-    std::fs::File::from(file)
+    into_file(file)
         .take(u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() > cap {
@@ -374,20 +367,11 @@ fn read_exact_regular(
 }
 
 /// Opens `name` below the store without following a link, and checks with `fstat` that what was
-/// opened is a regular file.
-fn open_regular(store: &OwnedFd, name: &str) -> Result<OwnedFd, Errno> {
-    let file = fs::openat(
-        store,
-        name,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
-    let status = fs::fstat(&file)?;
-    if FileType::from_raw_mode(status.st_mode) == FileType::RegularFile {
-        Ok(file)
-    } else {
-        Err(Errno::INVAL)
-    }
+/// opened is a regular file. `None` when it cannot be opened or is not one.
+fn open_regular(store: &Handle, name: &str) -> Option<Handle> {
+    let file = open_child_file(store, name, Wait::Never).ok()?;
+    let status = status_of(&file).ok()?;
+    (status.kind() == EntryKind::RegularFile).then_some(file)
 }
 
 /// Why a run stopped part way, and what it had written. The files that were created stay, with the
@@ -444,8 +428,8 @@ pub struct Written {
 /// The store's one writer, holding its lock file. Dropping it removes the lock file.
 #[derive(Debug)]
 pub struct StoreWriter {
-    store: OwnedFd,
-    work: OwnedFd,
+    store: Handle,
+    work: Handle,
 }
 
 impl StoreWriter {
@@ -484,14 +468,14 @@ impl StoreWriter {
         for file in plan.new_files() {
             match create_new(&self.store, file.name().as_str(), file.bytes()) {
                 Ok(()) => written.push(file.name().clone()),
-                Err(Errno::EXIST) => {
+                Err(fault) if fault.kind() == FaultKind::Exists => {
                     return Err(failed(ApplyFailure::Clash(file.name().clone()), written));
                 }
-                Err(errno) => {
+                Err(fault) => {
                     return Err(failed(
                         ApplyFailure::Write {
                             name: file.name().clone(),
-                            error: errno.into(),
+                            error: fault.into(),
                         },
                         written,
                     ));
@@ -528,13 +512,10 @@ impl StoreWriter {
     /// Makes `.alz/backup/<time>/`, with mode `0700`, and puts the index and the ledger in it. A
     /// backup folder of that time that exists is an error: one run never writes into another's.
     fn take_backup(&self, time: &str, plan: &MigrationPlan, current: &StoreRead) -> io::Result<()> {
-        match fs::mkdirat(&self.work, BACKUP_FOLDER, Mode::RWXU) {
-            Ok(()) | Err(Errno::EXIST) => {}
-            Err(errno) => return Err(errno.into()),
-        }
-        let backups = open_folder(&self.work, BACKUP_FOLDER)?;
-        fs::mkdirat(&backups, time, Mode::RWXU)?;
-        let folder = open_folder(&backups, time)?;
+        ensure_child_folder(&self.work, BACKUP_FOLDER, FolderPermissions::OwnerOnly)?;
+        let backups = open_child_folder(&self.work, BACKUP_FOLDER)?;
+        create_child_folder(&backups, time, FolderPermissions::OwnerOnly)?;
+        let folder = open_child_folder(&backups, time)?;
         if let Some((name, bytes)) = &current.index {
             create_new(&folder, name.as_str(), bytes).map_err(io::Error::from)?;
         }
@@ -546,30 +527,21 @@ impl Drop for StoreWriter {
     fn drop(&mut self) {
         // A lock file that cannot be removed is reported by the next run; a destructor cannot
         // fail.
-        match fs::unlinkat(&self.work, LOCK_FILE, AtFlags::empty()) {
+        match unlink_child(&self.work, LOCK_FILE) {
             Ok(()) | Err(_) => {}
         }
     }
 }
 
 /// Creates `name` below `directory` with mode `0600`, only if it does not exist, and writes it.
-fn create_new(directory: &OwnedFd, name: &str, bytes: &[u8]) -> Result<(), Errno> {
-    let file = fs::openat(
-        directory,
-        name,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
-    let mut handle = std::fs::File::from(file);
+fn create_new(directory: &Handle, name: &str, bytes: &[u8]) -> Result<(), Fault> {
+    let file = create_child_file(directory, name)?;
+    set_file_permissions(&file, FilePermissions::OwnerOnly)?;
+    let mut handle = into_file(file);
     handle
         .write_all(bytes)
         .and_then(|()| handle.sync_all())
-        .map_err(|error| {
-            error
-                .raw_os_error()
-                .map_or(Errno::IO, Errno::from_raw_os_error)
-        })
+        .map_err(Fault::from)
 }
 
 /// Why the index was not replaced.
@@ -587,22 +559,21 @@ enum IndexFailure {
 /// failure after this run created it, and never when it was not this run's (`create_new`
 /// failed, so the name belongs to someone else).
 fn replace_index(
-    store: &OwnedFd,
+    store: &Handle,
     name: &str,
     bytes: &[u8],
     expected: Option<&[u8]>,
 ) -> Result<(), IndexFailure> {
     let temp = format!(".{name}.{}.tmp", std::process::id());
-    create_new(store, &temp, bytes).map_err(|errno| IndexFailure::Io(errno.into()))?;
+    create_new(store, &temp, bytes).map_err(|fault| IndexFailure::Io(fault.into()))?;
     let outcome = if index_is(store, name, expected) {
-        fs::renameat(store, temp.as_str(), store, name)
-            .map_err(|errno| IndexFailure::Io(errno.into()))
+        rename_child(store, temp.as_str(), name).map_err(|fault| IndexFailure::Io(fault.into()))
     } else {
         Err(IndexFailure::Changed)
     };
     if outcome.is_err() {
         // This run made the temporary file; a failure to remove it is reported by nothing else.
-        match fs::unlinkat(store, temp.as_str(), AtFlags::empty()) {
+        match unlink_child(store, temp.as_str()) {
             Ok(()) | Err(_) => {}
         }
     }
@@ -610,13 +581,10 @@ fn replace_index(
 }
 
 /// Whether the index `name` still holds `expected`, or does not exist when `expected` is `None`.
-fn index_is(store: &OwnedFd, name: &str, expected: Option<&[u8]>) -> bool {
+fn index_is(store: &Handle, name: &str, expected: Option<&[u8]>) -> bool {
     match expected {
-        Some(held) => read_regular(store, name, FileType::RegularFile, MAX_INDEX_BYTES)
+        Some(held) => read_regular(store, name, Some(EntryKind::RegularFile), MAX_INDEX_BYTES)
             .is_some_and(|now| now == held),
-        None => matches!(
-            fs::statat(store, name, AtFlags::SYMLINK_NOFOLLOW),
-            Err(Errno::NOENT)
-        ),
+        None => child_status(store, name).is_err_and(|fault| fault.kind() == FaultKind::Missing),
     }
 }

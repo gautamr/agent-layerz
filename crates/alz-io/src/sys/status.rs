@@ -83,7 +83,8 @@ impl Status {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::{FileId, Status};
     use crate::sys::{EntryKind, effective_user};

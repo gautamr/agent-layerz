@@ -10,14 +10,12 @@ mod provider;
 
 use std::ffi::OsString;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group};
 use thiserror::Error;
 
 use crate::env::EnvSnapshot;
@@ -25,6 +23,7 @@ use crate::env::EnvSnapshot;
 use self::environment::child_environment;
 use self::locate::locate;
 use self::pipes::{Gathered, gather, stream};
+use crate::sys::{Process, spawn_in_own_group};
 
 pub use self::environment::Purpose;
 
@@ -36,9 +35,9 @@ const PIPE_GRACE: Duration = Duration::from_millis(500);
 
 /// Ends every process of the program's group. A group that is already gone is not an error: that
 /// is the usual case when the program left nothing behind.
-fn end_group(group: Option<Pid>) {
+fn end_group(group: Option<Process>) {
     if let Some(group) = group {
-        kill_process_group(group, Signal::KILL).unwrap_or_default();
+        group.end_group();
     }
 }
 
@@ -129,14 +128,13 @@ impl ToolRunner {
             .env_clear()
             .envs(self.environment.iter())
             .current_dir(directory)
-            // Its own process group, so the deadline can end the program and what it started.
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let until = Instant::now() + self.deadline;
-        let mut child = command.spawn().map_err(ToolError::Spawn)?;
-        let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+        // Its own process group, so the deadline can end the program and what it started.
+        let mut child = spawn_in_own_group(&mut command).map_err(ToolError::Spawn)?;
+        let group = Process::from_id(child.id());
         let missing = || ToolError::Io(io::Error::other("a pipe of the program is missing"));
         let stdout = child.stdout.take().ok_or_else(missing)?;
         let stderr = child.stderr.take().ok_or_else(missing)?;

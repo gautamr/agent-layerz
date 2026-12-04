@@ -23,11 +23,6 @@ impl ListedEntry {
         &self.name
     }
 
-    /// The name, taken.
-    pub(crate) fn into_name(self) -> OsString {
-        self.name
-    }
-
     /// What the listing says the entry is; `None` when it does not say, and the entry has to be
     /// asked about.
     pub(crate) const fn kind(&self) -> Option<EntryKind> {

@@ -7,17 +7,14 @@
 //! on that same path, so the git that was checked is the git that runs.
 
 use std::ffi::OsStr;
-use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+use crate::sys::is_executable_file;
 
 /// The folders of `path`, a `:`-separated list, as the candidates for `git`: the absolute entries
 /// only, in order, each joined with `git`.
 fn candidates(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
-    path.as_bytes()
-        .split(|byte| *byte == b':')
-        .map(|entry| Path::new(OsStr::from_bytes(entry)))
+    std::env::split_paths(path)
         .filter(|entry| entry.is_absolute())
         .map(|entry| entry.join("git"))
 }
@@ -25,12 +22,6 @@ fn candidates(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
 /// The first candidate that `is_git` accepts.
 fn first_git(path: &OsStr, is_git: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     candidates(path).find(|candidate| is_git(candidate))
-}
-
-/// Whether `candidate` is a regular file, after links, that has an execute bit.
-fn is_executable_file(candidate: &Path) -> bool {
-    fs::metadata(candidate)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 /// The absolute path of the `git` that `path` leads to, or `None` when it leads to none.
