@@ -75,6 +75,20 @@ if [ "$declared" != "$pinned" ]; then
 fi
 '''
 
+[tasks."rust:check-windows"]
+description = "Cross-check the pure crates (alz-core, alz-adapter, alz-target-claude) for x86_64-pc-windows-msvc (decision-46 phase 1)"
+# alz-io and the binary do not build for Windows until the native port (TASK-175). This keeps the
+# pure crates building for Windows meanwhile. It needs the target's standard library in the pinned
+# toolchain: `mise exec -- rustup target add x86_64-pc-windows-msvc`. rustup checks that download
+# against the toolchain's signed manifest; mise.lock is not involved.
+run = '''
+if ! rustup target list --installed | grep -qx x86_64-pc-windows-msvc; then
+  echo "the pinned toolchain has no x86_64-pc-windows-msvc standard library; run: mise exec -- rustup target add x86_64-pc-windows-msvc" >&2
+  exit 1
+fi
+cargo check --locked --target x86_64-pc-windows-msvc -p alz-core -p alz-adapter -p alz-target-claude
+'''
+
 [tasks."rust:ci"]
 description = "Rust workspace, the full local set: rust:check, rust:doc, rust:msrv, rust:deny, rust:audit"
 run = [
