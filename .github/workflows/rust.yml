@@ -159,14 +159,22 @@ jobs:
     steps:
       # Sparse: some Backlog.md file names in backlog/ pass Windows' 260-character path limit, and
       # a full checkout fails with "Filename too long" (seen on windows-2025, 2026-12-04; TASK-175.16).
-      # Cone mode also brings the files at the repository root (Cargo.toml, Cargo.lock, mise.toml).
-      - name: Check out the code (crates and fixtures only)
+      # Cone mode also brings the files at the repository root (Cargo.toml, Cargo.lock, mise.toml, and
+      # the generated AGENTS.md, CLAUDE.md, .mcp.json and layer.lock that tests embed). The tests also
+      # embed docs/LAYERING-SPEC.md and docs/target-facts.md and read docs/spec-coverage.md, so docs is
+      # in the list (TASK-175.11); no test reads anything in backlog/.
+      # Git for Windows defaults to core.autocrlf=true, and the tests compare fixtures byte for byte.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - name: Check out the code (crates, fixtures and docs only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             crates
             fixtures
+            docs
 
       - name: Install the Rust toolchain pinned in mise.toml
         run: |
@@ -221,6 +229,76 @@ jobs:
             echo "::warning::alz.exe does not build on Windows yet: $errors compiler errors (TASK-175)"
           fi
 
+      # TASK-175.11: run the workspace tests on Windows and report how many pass, so each primitive
+      # of TASK-175.7 to 175.10 shows what it fixes. Report only: the step never fails the job, and
+      # `timeout` keeps a test that hangs on a missing primitive from using the whole job's time.
+      # --color never (also for the test binaries) because CARGO_TERM_COLOR=always would put colour
+      # codes in the "test result:" lines; the shell runs with pipefail, so every grep that may
+      # match nothing ends in `|| true`.
+      - name: Run the workspace tests (report only)
+        id: tests
+        timeout-minutes: 40
+        continue-on-error: true
+        run: |
+          set +e
+          timeout 30m cargo test --workspace --locked --no-fail-fast --color never \
+            --target x86_64-pc-windows-msvc -- --color never > test.log 2>&1
+          status=$?
+          # One line per test binary: name|passed|failed|ignored. A binary's name is its executable
+          # without the hash; the doc tests of a crate are named doc-tests.
+          awk '
+            /^[[:space:]]+Running / { name = $0; sub(/.*deps[\\\/]/, "", name); sub(/-[0-9a-f]+\.exe\)?$/, "", name); next }
+            /^[[:space:]]+Doc-tests / { name = "doc-tests " $2; next }
+            /^test result: / {
+              for (i = 1; i <= NF; i++) {
+                if ($i == "passed;") passed = $(i - 1)
+                if ($i == "failed;") failed = $(i - 1)
+                if ($i == "ignored;") ignored = $(i - 1)
+              }
+              print name "|" passed "|" failed "|" ignored
+            }
+          ' test.log > results.txt || true
+          grep -E '^test .* \.\.\. FAILED$' test.log | sed -E 's/^test (.*) \.\.\. FAILED$/\1/' > failing.txt || true
+          grep -E '^error(\[E[0-9]+\])?: ' test.log | grep -v '^error: could not compile' > errors.txt || true
+          passed=$(awk -F'|' '{ s += $2 } END { print s + 0 }' results.txt)
+          failed=$(awk -F'|' '{ s += $3 } END { print s + 0 }' results.txt)
+          ignored=$(awk -F'|' '{ s += $4 } END { print s + 0 }' results.txt)
+          binaries=$(wc -l < results.txt | tr -d ' ')
+          errors=$(wc -l < errors.txt | tr -d ' ')
+          {
+            echo "## Workspace tests on windows-2025"
+            echo
+            if [ "$binaries" -eq 0 ]; then
+              echo "The tests did not run: cargo exit $status, $errors compiler errors (TASK-175 tracks the port)."
+              if [ "$errors" -gt 0 ]; then
+                echo
+                echo '```'
+                sort errors.txt | uniq -c | sort -rn | head -20
+                echo '```'
+              fi
+            else
+              echo "Total: $passed passed, $failed failed, $ignored ignored in $binaries test binaries (cargo exit $status)."
+              if [ "$status" -eq 124 ]; then
+                echo
+                echo "The run was stopped at the 30-minute limit, so the counts are partial."
+              fi
+              echo
+              echo "| Test binary | Passed | Failed | Ignored |"
+              echo "| --- | ---: | ---: | ---: |"
+              awk -F'|' '{ printf "| %s | %s | %s | %s |\n", $1, $2, $3, $4 }' results.txt
+              if [ -s failing.txt ]; then
+                echo
+                echo "Failing tests (first 50 of $(wc -l < failing.txt | tr -d ' ')):"
+                echo
+                echo '```'
+                head -50 failing.txt
+                echo '```'
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::Windows tests: $passed passed, $failed failed"
+          exit 0
+
       - name: Show that alz.exe runs
         if: steps.build.outputs.built == 'true'
         run: target/x86_64-pc-windows-msvc/dist/alz.exe --version
@@ -240,6 +318,15 @@ jobs:
         with:
           name: windows-build-log
           path: build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload the test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-log
+          path: test.log
           if-no-files-found: ignore
           retention-days: 14
 
