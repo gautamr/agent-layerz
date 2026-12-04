@@ -8,7 +8,7 @@ use thiserror::Error;
 mod absolute;
 mod walk;
 
-pub use absolute::{AbsolutePath, AbsolutePathError};
+pub use absolute::{AbsolutePath, AbsolutePathError, PathStyle};
 pub use walk::{
     Entry, LinkTarget, LinkTargetError, Lstat, Name, Readlink, RealPathWalk, Resolved, Step, Stop,
 };
