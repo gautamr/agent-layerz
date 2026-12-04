@@ -1,20 +1,19 @@
 //! Listing folders below the repository root without following a link.
 
-use std::ffi::{CStr, CString};
-use std::os::fd::OwnedFd;
+use std::ffi::{OsStr, OsString};
 use std::rc::Rc;
 
 use alz_core::Stripped;
 use alz_core::path::SafeRelPath;
-use rustix::fs::{self, AtFlags, Dir, FileType};
 
 use crate::fs::repo_root::error::RepoError;
 use crate::fs::repo_root::probe::{Below, folder_at, step_into};
+use crate::sys::{EntryKind, Fault, Handle, child_status, duplicate, list_folder, os_str_bytes};
 
 /// One entry of a folder: its name as the file system holds it, and whether it is a folder. A link
 /// is no folder.
 struct Entry {
-    name: CString,
+    name: OsString,
     is_folder: bool,
 }
 
@@ -22,35 +21,34 @@ struct Entry {
 /// is told by the type the directory gives, and by `lstat` where it gives none, so a link is never
 /// a folder. Any number of entries is accepted.
 fn for_each_entry(
-    handle: &OwnedFd,
+    handle: &Handle,
     label: &dyn Fn() -> String,
-    mut each: impl FnMut(&CStr, bool),
+    mut each: impl FnMut(&OsStr, bool),
 ) -> Result<(), RepoError> {
-    let failed = |errno: rustix::io::Errno| RepoError::Io {
+    let failed = |fault: Fault| RepoError::Io {
         operation: "listing",
         path: label(),
-        source: errno.into(),
+        source: fault.into(),
     };
-    for entry in Dir::read_from(handle).map_err(failed)? {
+    for entry in list_folder(handle).map_err(failed)? {
         let entry = entry.map_err(failed)?;
-        if matches!(entry.file_name().to_bytes(), b"." | b"..") {
+        if matches!(os_str_bytes(entry.name()).as_ref(), b"." | b"..") {
             continue;
         }
-        let kind = entry.file_type();
-        let is_folder = if kind == FileType::Unknown {
-            let status =
-                fs::statat(handle, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
-            FileType::from_raw_mode(status.st_mode) == FileType::Directory
-        } else {
-            kind == FileType::Directory
+        let is_folder = match entry.kind() {
+            None => {
+                let status = child_status(handle, entry.name()).map_err(failed)?;
+                status.kind() == EntryKind::Folder
+            }
+            Some(kind) => kind == EntryKind::Folder,
         };
-        each(entry.file_name(), is_folder);
+        each(entry.name(), is_folder);
     }
     Ok(())
 }
 
 /// The entries of `handle`, which is `folder` (the repository root when `None`).
-fn listing(handle: &OwnedFd, folder: Option<&SafeRelPath>) -> Result<Vec<Entry>, RepoError> {
+fn listing(handle: &Handle, folder: Option<&SafeRelPath>) -> Result<Vec<Entry>, RepoError> {
     let mut found = Vec::new();
     for_each_entry(handle, &|| folder_label(folder), |name, is_folder| {
         found.push(Entry {
@@ -70,7 +68,7 @@ fn folder_label(folder: Option<&SafeRelPath>) -> String {
 
 /// The entries of `handle` when every name is valid Unicode, else the error for the folder.
 fn entries(
-    handle: &OwnedFd,
+    handle: &Handle,
     folder: Option<&SafeRelPath>,
 ) -> Result<Vec<(String, bool)>, RepoError> {
     listing(handle, folder)?
@@ -79,7 +77,6 @@ fn entries(
             entry
                 .name
                 .to_str()
-                .ok()
                 .map(|name| (name.to_owned(), entry.is_folder))
                 .ok_or_else(|| RepoError::UnnameableEntry {
                     folder: folder_label(folder),
@@ -100,7 +97,7 @@ fn join(folder: Option<&SafeRelPath>, name: &str) -> Option<SafeRelPath> {
 /// a link or not a folder lists nothing, and an entry whose name is no safe relative path is left
 /// out: it can be the same file as no path of a build.
 pub(super) fn names_in(
-    root: &OwnedFd,
+    root: &Handle,
     folder: Option<&SafeRelPath>,
 ) -> Result<Vec<SafeRelPath>, RepoError> {
     let listed = match folder {
@@ -127,7 +124,7 @@ pub(super) fn names_in(
 /// is listed as an entry like a file and never entered. A name that is not a safe relative path
 /// is an error, since it can be compared with nothing.
 pub(super) fn files_below(
-    root: &OwnedFd,
+    root: &Handle,
     folder: &SafeRelPath,
 ) -> Result<Vec<SafeRelPath>, RepoError> {
     let mut pending = vec![folder.clone()];
@@ -161,15 +158,15 @@ const NOT_WALKED: [&[u8]; 3] = [b".git", b".DS_Store", b"node_modules"];
 /// A folder the walk has still to enter: where it lies, and the open parent it is entered from.
 /// The parent stays open only while a sibling is pending, so a chain of folders holds one handle.
 struct Pending {
-    parent: Rc<OwnedFd>,
-    name: CString,
+    parent: Rc<Handle>,
+    name: OsString,
     path: Vec<u8>,
 }
 
 /// `parent` and `name` joined with `/`; `parent` is empty for the repository root.
-fn joined(parent: &[u8], name: &CStr) -> Vec<u8> {
+fn joined(parent: &[u8], name: &OsStr) -> Vec<u8> {
     let separator: &[u8] = if parent.is_empty() { b"" } else { b"/" };
-    [parent, separator, name.to_bytes()].concat()
+    [parent, separator, os_str_bytes(name).as_ref()].concat()
 }
 
 /// The path as a person reads it: control characters removed, a name that is no Unicode shown
@@ -192,12 +189,12 @@ fn walked_label(path: &[u8]) -> String {
 /// (empty for the root), the entry's name as bytes and whether it is a folder. A folder in
 /// [`NOT_WALKED`] is visited as an entry and not entered. A folder that is gone, or has become a
 /// link, since it was listed is passed over.
-fn walk(root: &OwnedFd, mut visit: impl FnMut(&[u8], &CStr, bool)) -> Result<(), RepoError> {
+fn walk(root: &Handle, mut visit: impl FnMut(&[u8], &OsStr, bool)) -> Result<(), RepoError> {
     let mut pending: Vec<Pending> = Vec::new();
-    let mut list = |handle: Rc<OwnedFd>, path: Vec<u8>, pending: &mut Vec<Pending>| {
+    let mut list = |handle: Rc<Handle>, path: Vec<u8>, pending: &mut Vec<Pending>| {
         for_each_entry(&handle, &|| walked_label(&path), |name, is_folder| {
             visit(&path, name, is_folder);
-            if is_folder && !NOT_WALKED.contains(&name.to_bytes()) {
+            if is_folder && !NOT_WALKED.contains(&os_str_bytes(name).as_ref()) {
                 pending.push(Pending {
                     parent: Rc::clone(&handle),
                     name: name.to_owned(),
@@ -206,14 +203,14 @@ fn walk(root: &OwnedFd, mut visit: impl FnMut(&[u8], &CStr, bool)) -> Result<(),
             }
         })
     };
-    let first = root.try_clone().map_err(|source| RepoError::Io {
+    let first = duplicate(root).map_err(|source| RepoError::Io {
         operation: "listing",
         path: walked_label(b""),
         source,
     })?;
     list(Rc::new(first), Vec::new(), &mut pending)?;
     while let Some(Pending { parent, name, path }) = pending.pop() {
-        let opened = step_into(&parent, name.as_c_str()).map_err(|source| RepoError::Io {
+        let opened = step_into(&parent, name.as_os_str()).map_err(|source| RepoError::Io {
             operation: "listing",
             path: walked_label(&path),
             source,
@@ -231,10 +228,10 @@ fn walk(root: &OwnedFd, mut visit: impl FnMut(&[u8], &CStr, bool)) -> Result<(),
 /// counts, a link included, since a link named so is read by the tool. A folder whose name is not
 /// valid Unicode or not a safe relative path is entered like any other: the walk goes by the
 /// names the file system holds, and only what it finds is shown.
-pub(super) fn files_named(root: &OwnedFd, name: &str) -> Result<Vec<Stripped>, RepoError> {
+pub(super) fn files_named(root: &Handle, name: &str) -> Result<Vec<Stripped>, RepoError> {
     let mut found: Vec<Vec<u8>> = Vec::new();
     walk(root, |folder, entry, is_folder| {
-        if !is_folder && entry.to_bytes() == name.as_bytes() {
+        if !is_folder && os_str_bytes(entry).as_ref() == name.as_bytes() {
             found.push(joined(folder, entry));
         }
     })?;

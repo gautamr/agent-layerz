@@ -1,13 +1,12 @@
 //! Opening a folder whose real path is already known, without trusting that nothing changed since
-//! it was found (decision-27): each component is opened relative to the one before it with
-//! `O_NOFOLLOW | O_DIRECTORY`, so a name that was swapped for a link after the real path was found
-//! is refused instead of followed.
+//! it was found (decision-27): each component is opened relative to the one before it, never
+//! through a link, so a name that was swapped for a link after the real path was found is refused
+//! instead of followed.
 
 use std::io;
-use std::os::fd::OwnedFd;
 use std::path::{Component, Path};
 
-use rustix::fs::{self, Mode, OFlags};
+use crate::sys::{Handle, open_child_folder, open_root_folder};
 
 /// Opens the folder at `real`, an absolute path with no link in it, one component at a time from
 /// `/`.
@@ -17,18 +16,15 @@ use rustix::fs::{self, Mode, OFlags};
 /// `InvalidInput` for a path that is not absolute or holds a `.` or `..` component, and the error
 /// of the operating system otherwise, `ELOOP` or `ENOTDIR` when a component is a link or not a
 /// folder.
-pub(crate) fn open_real_dir(real: &Path) -> io::Result<OwnedFd> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let root = fs::open("/", flags, Mode::empty()).map_err(io::Error::from)?;
+pub(crate) fn open_real_dir(real: &Path) -> io::Result<Handle> {
+    let root = open_root_folder().map_err(io::Error::from)?;
     if !real.is_absolute() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     real.components()
         .try_fold(root, |directory, component| match component {
             Component::RootDir => Ok(directory),
-            Component::Normal(name) => {
-                fs::openat(&directory, name, flags, Mode::empty()).map_err(io::Error::from)
-            }
+            Component::Normal(name) => open_child_folder(&directory, name).map_err(io::Error::from),
             Component::CurDir | Component::ParentDir | Component::Prefix(_) => {
                 Err(io::Error::from(io::ErrorKind::InvalidInput))
             }

@@ -7,12 +7,12 @@ use std::io;
 
 use alz_core::account::{AllowCommand, AllowFileProblem, Refusal, unwritable};
 use alz_core::{Message, Stripped};
-use rustix::io::Errno;
 use thiserror::Error;
 
 use super::files::{FileStatus, Loaded};
 use super::ignore::IgnoreReason;
 use super::resolved::ResolvedAllowState;
+use crate::sys::Fault;
 
 /// Why `allowed.yaml` cannot be used as a whole, as the reader found it: ignored, not a list, or
 /// holding ignored entries. `None` when it is absent or whole.
@@ -61,7 +61,7 @@ pub enum StateError {
     LockHeld(Stripped),
     /// The lock file cannot be created.
     #[error("{}", self.words())]
-    LockUnusable(Stripped, Errno),
+    LockUnusable(Stripped, Fault),
     /// The file or its place changed while it was being read.
     #[error("{}", self.words())]
     Changed,
@@ -79,7 +79,7 @@ pub enum StateError {
     TargetChanged,
     /// A system call failed.
     #[error("{}", self.words())]
-    Os(#[from] Errno),
+    Os(#[from] Fault),
     /// An I/O call failed.
     #[error("{}", self.words())]
     Io(#[from] io::Error),
@@ -124,7 +124,7 @@ impl StateError {
                     .then(folder.clone())
                     .then(" cannot be created"),
             ),
-            Self::Os(errno) => Words::Unwritable(system_text(&errno.to_string())),
+            Self::Os(fault) => Words::Unwritable(system_text(&fault.to_string())),
             Self::Io(error) => Words::Unwritable(system_text(&error.to_string())),
             Self::LinkedElsewhere => Words::Plain(Message::new(
                 "allowed.yaml is a link to a file that is not empty, [] or written by alz account allow; alz does not overwrite it",
@@ -132,11 +132,11 @@ impl StateError {
             Self::LockHeld(lock) => Words::Plain(Message::new(lock.clone()).then(
                 " exists, so another alz account allow may be running; if none is, delete that file and run this again",
             )),
-            Self::LockUnusable(lock, errno) => Words::Plain(
+            Self::LockUnusable(lock, fault) => Words::Plain(
                 Message::new("the lock file ")
                     .then(lock.clone())
                     .then(" cannot be created (")
-                    .then(Stripped::from_untrusted(&errno.to_string()))
+                    .then(Stripped::from_untrusted(&fault.to_string()))
                     .then(")"),
             ),
             Self::Changed => Words::Plain(Message::new("allowed.yaml changed while it was being read")),

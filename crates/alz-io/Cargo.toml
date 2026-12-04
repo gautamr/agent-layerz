@@ -11,8 +11,11 @@ publish = true
 
 [dependencies]
 alz-core.workspace = true
-rustix.workspace = true
 thiserror.workspace = true
+
+# decision-27: rustix is called from alz-io's platform seam (src/sys/unix) only, and only on Unix.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 alz-test-support.workspace = true

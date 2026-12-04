@@ -1,19 +1,18 @@
 //! A directory handle that only the component walk produces (decision-27, doc-6 §3.4; TASK-52).
 
 use std::io;
-use std::os::fd::OwnedFd;
 
 use alz_core::account::AccountFolders;
 use alz_core::git::ObjectFormat;
 use alz_core::layer::{LayerScan, Purpose};
 use alz_core::path::{AbsolutePath, SafeRelPath};
-use rustix::fs::{AtFlags, FileType, statat};
 
 use crate::fs::read_below::read_file_below;
 use crate::fs::read_error::ReadError;
 use crate::fs::scan::scan_layer;
 use crate::fs::walk::find;
 use crate::fs::walk_error::WalkError;
+use crate::sys::{EntryKind, Handle, child_status, duplicate};
 
 /// A handle on a directory found by the component walk, or inside such a directory. It has no
 /// method that writes, creates or removes anything. A name inside it is opened relative to the
@@ -24,7 +23,7 @@ use crate::fs::walk_error::WalkError;
 /// of a manifest's `path:` layer always comes through here.
 #[derive(Debug)]
 pub struct Dir {
-    handle: OwnedFd,
+    handle: Handle,
 }
 
 impl Dir {
@@ -73,22 +72,21 @@ impl Dir {
     #[must_use]
     pub fn holds_regular_file(&self, name: &str) -> bool {
         !name.contains('/')
-            && statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|status| {
-                FileType::from_raw_mode(status.st_mode) == FileType::RegularFile
-            })
+            && child_status(&self.handle, name)
+                .is_ok_and(|status| status.kind() == EntryKind::RegularFile)
     }
 
-    pub(super) const fn handle(&self) -> &OwnedFd {
+    pub(super) const fn handle(&self) -> &Handle {
         &self.handle
     }
 
-    pub(super) const fn from_handle(handle: OwnedFd) -> Self {
+    pub(super) const fn from_handle(handle: Handle) -> Self {
         Self { handle }
     }
 
     /// A second handle on the same directory.
     pub(super) fn try_clone(&self) -> io::Result<Self> {
-        self.handle.try_clone().map(Self::from_handle)
+        duplicate(&self.handle).map(Self::from_handle)
     }
 
     /// Reads the regular file at `path` below the directory, at most `cap` bytes: no link is

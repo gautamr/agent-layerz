@@ -12,11 +12,11 @@ use std::io;
 use std::path::Path;
 
 use alz_core::memory::migrate::{MAX_NOTE_BYTES, NoteName, SourceEntry, SourceNote, Unread};
-use rustix::fs::{AtFlags, Dir as Listing, FileType, statat};
 
 use crate::fs::read_below::read_segments_below;
 use crate::fs::read_error::ReadError;
 use crate::fs::real_dir::open_real_dir;
+use crate::sys::{EntryKind, Handle, child_status, list_folder, os_str_bytes};
 
 /// The most entries of a memory folder that are listed; a folder with more is refused.
 const MAX_ENTRIES: usize = 10_000;
@@ -30,13 +30,14 @@ const MAX_ENTRIES: usize = 10_000;
 /// holds more than 10 000 entries.
 pub(crate) fn read_entries(real: &Path) -> io::Result<Vec<SourceEntry>> {
     let handle = open_real_dir(real)?;
-    let listed = Listing::read_from(&handle)
+    let listed = list_folder(&handle)
         .map_err(io::Error::from)?
         .take(MAX_ENTRIES + 1)
         .map(|entry| {
-            entry
-                .map_err(io::Error::from)
-                .map(|entry| (entry.file_name().to_bytes().to_vec(), entry.file_type()))
+            entry.map_err(io::Error::from).map(|entry| {
+                let kind = entry.kind();
+                (os_str_bytes(entry.name()).into_owned(), kind)
+            })
         })
         .filter(|listed| {
             listed
@@ -57,7 +58,7 @@ pub(crate) fn read_entries(real: &Path) -> io::Result<Vec<SourceEntry>> {
 }
 
 /// What the folder's entry `raw` of listed kind `kind` is.
-fn entry_of(handle: &std::os::fd::OwnedFd, raw: Vec<u8>, kind: FileType) -> SourceEntry {
+fn entry_of(handle: &Handle, raw: Vec<u8>, kind: Option<EntryKind>) -> SourceEntry {
     let shown = String::from_utf8_lossy(&raw).into_owned();
     let unread = |why| SourceEntry::Unread {
         name: shown.clone(),
@@ -67,31 +68,23 @@ fn entry_of(handle: &std::os::fd::OwnedFd, raw: Vec<u8>, kind: FileType) -> Sour
         return unread(Unread::NotANoteName);
     };
     // A file system that does not report the kind of an entry is asked, without following links.
-    let kind = if kind == FileType::Unknown {
-        statat(handle, text.as_str(), AtFlags::SYMLINK_NOFOLLOW)
-            .map_or(FileType::Unknown, |status| {
-                FileType::from_raw_mode(status.st_mode)
-            })
-    } else {
-        kind
-    };
+    let kind = kind.or_else(|| {
+        child_status(handle, text.as_str())
+            .ok()
+            .map(|status| status.kind())
+    });
     match kind {
-        FileType::Symlink => unread(Unread::Link),
-        FileType::RegularFile => NoteName::try_from(text.as_str()).map_or_else(
+        Some(EntryKind::Link) => unread(Unread::Link),
+        Some(EntryKind::RegularFile) => NoteName::try_from(text.as_str()).map_or_else(
             |_not_a_note| unread(Unread::NotANoteName),
             |name| note_of(handle, &text, name),
         ),
-        FileType::Directory
-        | FileType::Fifo
-        | FileType::Socket
-        | FileType::CharacterDevice
-        | FileType::BlockDevice
-        | FileType::Unknown => unread(Unread::NotARegularFile),
+        Some(EntryKind::Folder | EntryKind::Other) | None => unread(Unread::NotARegularFile),
     }
 }
 
 /// Opens and reads the note `name`, which the listing said is a regular file.
-fn note_of(handle: &std::os::fd::OwnedFd, text: &str, name: NoteName) -> SourceEntry {
+fn note_of(handle: &Handle, text: &str, name: NoteName) -> SourceEntry {
     let unread = |why| SourceEntry::Unread {
         name: text.to_owned(),
         why,

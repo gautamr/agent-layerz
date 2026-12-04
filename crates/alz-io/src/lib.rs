@@ -1,5 +1,6 @@
 //! Every effect of agent-layerz: file system, processes and environment, each reached through
-//! a capability type (decision-23). Only this crate calls `rustix` (decision-27).
+//! a capability type (decision-23). Only the Unix half of the platform seam (`sys`) calls `rustix`
+//! (decision-27, decision-46).
 
 mod account;
 mod account_names;
@@ -14,6 +15,7 @@ mod memory_store;
 mod memory_store_dir;
 mod resolve;
 mod surroundings;
+mod sys;
 mod terminal;
 mod tool;
 
@@ -51,5 +53,6 @@ pub use resolve::{
 pub use surroundings::{
     client_root_of, observe_ancestors, observe_client_root, observe_workspace, resolve_below,
 };
+pub use sys::Fault;
 pub use terminal::{PersonAtTerminal, TerminalError};
 pub use tool::{Purpose, ToolError, ToolOutput, ToolRunner};

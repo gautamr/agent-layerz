@@ -1,14 +1,14 @@
 //! Reading a regular file below a directory handle, never through a link (decision-27).
 
-use std::fs::File;
 use std::io::Read;
-use std::os::fd::OwnedFd;
 
 use alz_core::path::SafeRelPath;
-use rustix::fs::{self, FileType, Mode, OFlags};
-use rustix::io::Errno;
 
 use crate::fs::read_error::ReadError;
+use crate::sys::{
+    EntryKind, Fault, FaultKind, Handle, Status, Wait, duplicate, into_file, open_child_file,
+    open_child_folder, status_of,
+};
 
 /// Reads the regular file at `path` below `root`, at most `cap` bytes.
 ///
@@ -27,7 +27,7 @@ use crate::fs::read_error::ReadError;
 /// link or not a folder), [`ReadError::TooLarge`] when the file is longer than `cap` bytes, and
 /// [`ReadError::Io`] for any other failure.
 pub(super) fn read_file_below(
-    root: &OwnedFd,
+    root: &Handle,
     path: &SafeRelPath,
     cap: usize,
 ) -> Result<Vec<u8>, ReadError> {
@@ -41,7 +41,7 @@ pub(super) fn read_file_below(
 pub struct ReadFile {
     bytes: Vec<u8>,
     owner: u32,
-    mode: Mode,
+    writable_by_group_or_others: bool,
 }
 
 impl ReadFile {
@@ -66,14 +66,14 @@ impl ReadFile {
     /// Whether group or others can write the file.
     #[must_use]
     pub const fn writable_by_group_or_others(&self) -> bool {
-        self.mode.intersects(Mode::WGRP.union(Mode::WOTH))
+        self.writable_by_group_or_others
     }
 }
 
 /// [`read_file_below`] for the components as they are, with the owner and mode of the file. A
 /// component that is `.` or `..` is refused: only names are opened.
 pub(super) fn read_segments_below(
-    root: &OwnedFd,
+    root: &Handle,
     segments: &[&str],
     cap: usize,
 ) -> Result<ReadFile, ReadError> {
@@ -82,54 +82,42 @@ pub(super) fn read_segments_below(
     }
     let (name, parents) = segments.split_last().ok_or(ReadError::Missing)?;
     let directory = parents.iter().try_fold(
-        root.try_clone().map_err(ReadError::Io)?,
-        |directory, segment| {
-            open_below(
-                &directory,
-                segment,
-                OFlags::DIRECTORY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            )
-        },
+        duplicate(root).map_err(ReadError::Io)?,
+        |directory, segment| open_child_folder(&directory, segment).map_err(refusal_of_open),
     )?;
-    let file = open_below(
-        &directory,
-        name,
-        OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-    )?;
-    let (owner, mode) = regular_status(&file)?;
-    read_at_most(File::from(file), cap).map(|bytes| ReadFile { bytes, owner, mode })
+    let file = open_child_file(&directory, name, Wait::Never).map_err(refusal_of_open)?;
+    let status = regular_status(&file)?;
+    read_at_most(into_file(file), cap).map(|bytes| ReadFile {
+        bytes,
+        owner: status.owner(),
+        writable_by_group_or_others: status.writable_by_group_or_others(),
+    })
 }
 
-/// Opens `name` read-only relative to `directory`. The refusal of a link surfaces as `ELOOP`
-/// (or `ENOTDIR` with `O_DIRECTORY`), which is [`ReadError::NotRegular`].
-fn open_below(directory: &OwnedFd, name: &str, flags: OFlags) -> Result<OwnedFd, ReadError> {
-    fs::openat(directory, name, OFlags::RDONLY | flags, Mode::empty()).map_err(
-        |errno| match errno {
-            Errno::NOENT => ReadError::Missing,
-            Errno::LOOP | Errno::NOTDIR => ReadError::NotRegular,
-            other => ReadError::Io(other.into()),
-        },
-    )
+/// What a refused open of a component is. The refusal of a link surfaces as `ELOOP` (or `ENOTDIR`
+/// for a folder), which is [`ReadError::NotRegular`].
+fn refusal_of_open(fault: Fault) -> ReadError {
+    let kind = fault.kind();
+    if kind == FaultKind::Missing {
+        ReadError::Missing
+    } else if matches!(kind, FaultKind::Link | FaultKind::NotAFolder) {
+        ReadError::NotRegular
+    } else {
+        ReadError::Io(fault.into())
+    }
 }
 
 /// The trust check of decision-27: `fstat` on the handle that is read, never on a name. It gives
-/// the permission bits of what it checked.
-pub(super) fn require_regular(file: &OwnedFd) -> Result<Mode, ReadError> {
-    regular_status(file).map(|(_owner, mode)| mode)
+/// the owner and the permissions of what it checked.
+pub(super) fn require_regular(file: &Handle) -> Result<Status, ReadError> {
+    regular_status(file)
 }
 
-/// [`require_regular`] with the owner of the file.
-fn regular_status(file: &OwnedFd) -> Result<(u32, Mode), ReadError> {
-    let status = fs::fstat(file).map_err(|errno| ReadError::Io(errno.into()))?;
-    match FileType::from_raw_mode(status.st_mode) {
-        FileType::RegularFile => Ok((status.st_uid, Mode::from_raw_mode(status.st_mode))),
-        FileType::Directory
-        | FileType::Symlink
-        | FileType::Fifo
-        | FileType::Socket
-        | FileType::CharacterDevice
-        | FileType::BlockDevice
-        | FileType::Unknown => Err(ReadError::NotRegular),
+fn regular_status(file: &Handle) -> Result<Status, ReadError> {
+    let status = status_of(file).map_err(|fault| ReadError::Io(fault.into()))?;
+    match status.kind() {
+        EntryKind::RegularFile => Ok(status),
+        EntryKind::Folder | EntryKind::Link | EntryKind::Other => Err(ReadError::NotRegular),
     }
 }
 

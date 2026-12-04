@@ -2,20 +2,22 @@
 //! the temporary cache entry reaches it.
 
 use std::io::{self, Write};
-use std::os::fd::OwnedFd;
 
 use alz_core::path::SafeRelPath;
-use rustix::fs::{self, Mode, OFlags};
-use rustix::io::Errno;
+
+use crate::sys::{
+    FilePermissions, FolderPermissions, Handle, create_child_file, duplicate, ensure_child_folder,
+    into_file, open_child_folder, set_file_permissions,
+};
 
 /// Creates the file `path` below `root` with `bytes` and the mode `0644`, or `0755` when
 /// `executable`.
 ///
-/// Each missing folder is made with `mkdirat` and mode `0700` and opened with `O_NOFOLLOW`, so a
-/// link is never followed. The file is created with `O_EXCL | O_NOFOLLOW`, written, set to its
-/// mode with `fchmod` (so the umask changes nothing) and synced.
+/// Each missing folder is made private to the owner (`0700`) and opened without following a link.
+/// The file is created exclusively and without following a link, set to its mode (so the umask
+/// changes nothing), written and synced.
 pub(super) fn write_file_below(
-    root: &OwnedFd,
+    root: &Handle,
     path: &SafeRelPath,
     bytes: &[u8],
     executable: bool,
@@ -26,34 +28,13 @@ pub(super) fn write_file_below(
         .ok_or_else(|| io::Error::other("an empty path"))?;
     let directory = parents
         .iter()
-        .try_fold(root.try_clone()?, |directory, segment| {
-            match fs::mkdirat(&directory, *segment, Mode::RWXU) {
-                Ok(()) | Err(Errno::EXIST) => {}
-                Err(errno) => return Err(io::Error::from(errno)),
-            }
-            fs::openat(
-                &directory,
-                *segment,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(io::Error::from)
+        .try_fold(duplicate(root)?, |directory, segment| {
+            ensure_child_folder(&directory, *segment, FolderPermissions::OwnerOnly)?;
+            open_child_folder(&directory, *segment).map_err(io::Error::from)
         })?;
-    let file = fs::openat(
-        &directory,
-        *name,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    fs::fchmod(
-        &file,
-        if executable {
-            Mode::from_raw_mode(0o755)
-        } else {
-            Mode::from_raw_mode(0o644)
-        },
-    )?;
-    let mut file = std::fs::File::from(file);
+    let file = create_child_file(&directory, *name)?;
+    set_file_permissions(&file, FilePermissions::shared(executable))?;
+    let mut file = into_file(file);
     file.write_all(bytes)?;
     file.sync_all()
 }

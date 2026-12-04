@@ -2,21 +2,15 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::fd::OwnedFd;
 
 use alz_test_support::ScratchDir;
 use proptest::prelude::*;
-use rustix::fs::{Mode, OFlags};
 
 use super::walk;
+use crate::sys::{Handle, open_folder_path};
 
-fn open_root(path: &std::path::Path) -> OwnedFd {
-    rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .expect("the folder opens")
+fn open_root(path: &std::path::Path) -> Handle {
+    open_folder_path(path).expect("the folder opens")
 }
 
 /// Every `(folder, name)` pair the walk reports, in the order it reports them.

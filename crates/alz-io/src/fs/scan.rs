@@ -4,22 +4,20 @@
 //! that handle, so no path is opened again by name. The walk records facts in a
 //! [`LayerScan`] and decides nothing: `alz-core`'s `scan_verdict` applies the order of checks.
 
-use std::ffi::OsStr;
-use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStrExt;
 
 use alz_core::git::{BlobId, ObjectFormat};
 use alz_core::has_control_or_format;
 use alz_core::layer::{GitFileFacts, LayerScan, MAX_FILE_BYTES, NameProblem, Purpose};
 use alz_core::lock::{is_env_file, is_skipped_name};
 use alz_core::path::{SafeRelPath, SafeRelPathError};
-use rustix::fs::{self, AtFlags, DirEntry, FileType, Mode, OFlags};
-use rustix::io::Errno;
 
 use crate::fs::read_below::{read_at_most, require_regular};
 use crate::fs::read_error::ReadError;
+use crate::sys::{
+    EntryKind, FaultKind, Handle, ListedEntry, Listing, Wait, child_status, duplicate, into_file,
+    list_folder, open_child_file, open_child_folder,
+};
 
 /// What a name is, for the walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,16 +29,11 @@ enum Kind {
 }
 
 impl Kind {
-    fn of(file_type: FileType) -> Option<Self> {
-        match file_type {
-            FileType::Directory => Some(Self::Directory),
-            FileType::RegularFile => Some(Self::RegularFile),
-            FileType::Symlink
-            | FileType::Fifo
-            | FileType::Socket
-            | FileType::CharacterDevice
-            | FileType::BlockDevice => Some(Self::Other),
-            FileType::Unknown => None,
+    const fn of(kind: EntryKind) -> Self {
+        match kind {
+            EntryKind::Folder => Self::Directory,
+            EntryKind::RegularFile => Self::RegularFile,
+            EntryKind::Link | EntryKind::Other => Self::Other,
         }
     }
 }
@@ -71,14 +64,14 @@ impl Place {
 /// A folder being listed: the handle its entries are opened relative to, and the listing, which
 /// is read one entry at a time so that the walk never reads past the entry limit.
 struct Frame {
-    handle: OwnedFd,
-    entries: fs::Dir,
+    handle: Handle,
+    entries: Listing,
     place: Place,
 }
 
 impl Frame {
-    fn new(handle: OwnedFd, place: Place) -> io::Result<Self> {
-        fs::Dir::read_from(&handle)
+    fn new(handle: Handle, place: Place) -> io::Result<Self> {
+        list_folder(&handle)
             .map_err(io::Error::from)
             .map(|entries| Self {
                 handle,
@@ -92,13 +85,11 @@ impl Frame {
 ///
 /// With a `format`, the blob id of each file's bytes and its executable bit are recorded too.
 pub(super) fn scan_layer(
-    root: &OwnedFd,
+    root: &Handle,
     purpose: Purpose,
     format: Option<ObjectFormat>,
 ) -> LayerScan {
-    let first = root
-        .try_clone()
-        .and_then(|handle| Frame::new(handle, Place::Root));
+    let first = duplicate(root).and_then(|handle| Frame::new(handle, Place::Root));
     match first {
         Ok(frame) => walk(vec![frame], purpose, format, LayerScan::new()),
         Err(_) => LayerScan::new().with_unreadable(),
@@ -141,16 +132,16 @@ fn walk(
 /// it as a folder to enter.
 fn visit(
     frame: &Frame,
-    entry: &DirEntry,
+    entry: &ListedEntry,
     purpose: Purpose,
     format: Option<ObjectFormat>,
     scan: LayerScan,
 ) -> (LayerScan, Option<Frame>) {
-    let raw = entry.file_name();
-    if matches!(raw.to_bytes(), b"." | b"..") {
+    let raw = entry.name();
+    if matches!(raw.to_str(), Some("." | "..")) {
         return (scan, None);
     }
-    match OsStr::from_bytes(raw.to_bytes()).to_str() {
+    match raw.to_str() {
         Some(name) if is_skipped_name(name) => (scan, None),
         Some(name) => {
             let path = frame.place.path_of(name);
@@ -187,7 +178,7 @@ fn visit(
 /// which is when it lies below a name that is a problem or is one itself.
 fn visit_named(
     frame: &Frame,
-    entry: &DirEntry,
+    entry: &ListedEntry,
     path: Option<SafeRelPath>,
     purpose: Purpose,
     format: Option<ObjectFormat>,
@@ -204,12 +195,12 @@ fn visit_named(
     }
 }
 
-fn kind_of(frame: &Frame, entry: &DirEntry) -> io::Result<Kind> {
-    match Kind::of(entry.file_type()) {
-        Some(kind) => Ok(kind),
+fn kind_of(frame: &Frame, entry: &ListedEntry) -> io::Result<Kind> {
+    match entry.kind() {
+        Some(kind) => Ok(Kind::of(kind)),
         // The file system does not say in the listing: ask, without following a link.
-        None => fs::statat(&frame.handle, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)
-            .map(|status| Kind::of(FileType::from_raw_mode(status.st_mode)).unwrap_or(Kind::Other))
+        None => child_status(&frame.handle, entry.name())
+            .map(|status| Kind::of(status.kind()))
             .map_err(io::Error::from),
     }
 }
@@ -218,19 +209,14 @@ fn kind_of(frame: &Frame, entry: &DirEntry) -> io::Result<Kind> {
 /// a problem is entered too (§5.3 "File names": the walk lists every entry), without a path.
 fn enter(
     frame: &Frame,
-    entry: &DirEntry,
+    entry: &ListedEntry,
     path: Option<SafeRelPath>,
     scan: LayerScan,
 ) -> (LayerScan, Option<Frame>) {
     let place = path.map_or(Place::Unnamed, Place::Named);
-    let opened = fs::openat(
-        &frame.handle,
-        entry.file_name(),
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(io::Error::from)
-    .and_then(|handle| Frame::new(handle, place));
+    let opened = open_child_folder(&frame.handle, entry.name())
+        .map_err(io::Error::from)
+        .and_then(|handle| Frame::new(handle, place));
     match opened {
         Ok(below) => (scan, Some(below)),
         Err(_) => (scan.with_unreadable(), None),
@@ -241,7 +227,7 @@ fn enter(
 /// no path to be hashed under or the byte budget is already used up.
 fn read_or_record(
     frame: &Frame,
-    entry: &DirEntry,
+    entry: &ListedEntry,
     path: Option<SafeRelPath>,
     purpose: Purpose,
     format: Option<ObjectFormat>,
@@ -300,19 +286,17 @@ fn remaining_bytes(purpose: Purpose, scan: &LayerScan) -> usize {
 /// Opens the file relative to the handle of its folder, with `O_NONBLOCK` so that a pipe swapped
 /// in after the listing cannot block the open, checks with `fstat` on that handle that it is a
 /// regular file, and reads at most `cap + 1` bytes. It gives the bytes and the owner-execute bit.
-fn read_file(frame: &Frame, entry: &DirEntry, cap: usize) -> Result<(Vec<u8>, bool), ReadError> {
-    let file = fs::openat(
-        &frame.handle,
-        entry.file_name(),
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|errno| match errno {
-        Errno::NOENT => ReadError::Missing,
-        Errno::LOOP | Errno::NOTDIR => ReadError::NotRegular,
-        other => ReadError::Io(other.into()),
+fn read_file(frame: &Frame, entry: &ListedEntry, cap: usize) -> Result<(Vec<u8>, bool), ReadError> {
+    let file = open_child_file(&frame.handle, entry.name(), Wait::Never).map_err(|fault| {
+        let kind = fault.kind();
+        if kind == FaultKind::Missing {
+            ReadError::Missing
+        } else if matches!(kind, FaultKind::Link | FaultKind::NotAFolder) {
+            ReadError::NotRegular
+        } else {
+            ReadError::Io(fault.into())
+        }
     })?;
-    let mode = require_regular(&file)?;
-    let executable = mode.contains(Mode::XUSR);
-    read_at_most(File::from(file), cap).map(|bytes| (bytes, executable))
+    let executable = require_regular(&file)?.executable_by_owner();
+    read_at_most(into_file(file), cap).map(|bytes| (bytes, executable))
 }
