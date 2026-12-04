@@ -5,6 +5,8 @@
 // as for every other one.
 #[cfg(test)]
 mod tests {
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::collections::BTreeMap;
     use std::fs;
     #[cfg(unix)]
@@ -19,7 +21,10 @@ mod tests {
     use alz_core::render::gitignore::Generated;
     use alz_core::render::header::GENERATED_MARK;
     use alz_core::render::protected::Protected;
-    use alz_core::render::tree::{FileMode, FileTree, GeneratedFile, OutputPath};
+    use alz_core::render::tree::{FileTree, GeneratedFile, OutputPath};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_core::render::tree::FileMode;
     use alz_core::render::write_plan::{Change, CollisionReason, Inputs, WritePlan, plan_writes};
     use alz_io::{RepoError, RepoRoot};
     use alz_test_support::ScratchDir;

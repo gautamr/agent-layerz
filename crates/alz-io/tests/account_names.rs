@@ -10,7 +10,10 @@ mod tests {
 
     use alz_core::env::EnvVars;
     use alz_io::{EnvSnapshot, blocked_folders, claude_account_folders};
-    use alz_test_support::{ScratchDir, running_as_root};
+    use alz_test_support::ScratchDir;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
 
     fn snapshot(home: &Path, configured: Option<&Path>) -> EnvSnapshot {
         EnvSnapshot::from_vars(

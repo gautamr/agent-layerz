@@ -11,7 +11,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use alz_test_support::{ScratchDir, copy_tree, running_as_root, snapshot};
+    use alz_test_support::{ScratchDir, copy_tree};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::{running_as_root, snapshot};
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
     const STORE: &str = "home/.local/share/agent-layerz/memory/_/billing-api";

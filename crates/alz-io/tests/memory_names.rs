@@ -14,7 +14,10 @@ mod tests {
     use alz_core::memory::{MemoryId, MemoryStore};
     use alz_core::path::AbsolutePath;
     use alz_io::{EnvSnapshot, RepoRoot, UnmigratedFolder, unmigrated_memory};
-    use alz_test_support::{ScratchDir, running_as_root};
+    use alz_test_support::ScratchDir;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
 
     /// The key of `<real scratch>/repo`, which is the root every test builds from.
     fn key_of(scratch: &ScratchDir) -> String {

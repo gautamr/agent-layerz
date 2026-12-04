@@ -11,6 +11,8 @@ mod machine;
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::ffi::OsStr;
     use std::fs;
     #[cfg(unix)]
@@ -18,6 +20,8 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::process::Command;
 
     use alz_core::account::{AccountFolders, CachedDeclaration, Ignored, Miss, MissReason};
@@ -29,7 +33,10 @@ mod tests {
     use alz_core::path::{AbsolutePath, SafeRelPath};
     use alz_core::stack::{GitRef, Manifest, Source};
     use alz_io::{CacheTrust, CacheView, CachedDeclarationReader, ReadOnlyDir};
-    use alz_test_support::{read_tree, running_as_root};
+    use alz_test_support::read_tree;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
 
     use super::machine::Machine;
 

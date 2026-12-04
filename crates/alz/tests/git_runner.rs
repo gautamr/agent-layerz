@@ -10,17 +10,24 @@ mod tests {
     use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString};
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use std::time::Instant;
 
     use alz_core::env::EnvVars;
     use alz_core::git::{CloneTransport, EntryMode, ObjectCheck, ObjectContent, ObjectKind};
     use alz_core::lock::ObjectId;
     use alz_core::path::SafeRelPath;
     use alz_core::stack::GitRef;
-    use alz_io::{
-        Deadlines, EnvSnapshot, GitFailure, GitRunner, GitRunnerError, Launcher, ReadScope,
-    };
-    use alz_test_support::{ScratchDir, start_silently, test_executable};
+    use alz_io::{Deadlines, EnvSnapshot, GitFailure, GitRunner, Launcher, ReadScope};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_io::GitRunnerError;
+    use alz_test_support::ScratchDir;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::{start_silently, test_executable};
     use assert_cmd::Command;
 
     const SHA: &str = "b8b1dadfa8feded6f6d93583dd449585eaafb9f8";

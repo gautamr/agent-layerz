@@ -12,7 +12,10 @@ mod tests {
     use std::time::Duration;
 
     use alz_io::{EnvSnapshot, StackResolver, WorkingDirectory};
-    use alz_test_support::{ScratchDir, running_as_root};
+    use alz_test_support::ScratchDir;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
     const LAYER: &str = "name: team\nkind: client\nvisibility: private\n";

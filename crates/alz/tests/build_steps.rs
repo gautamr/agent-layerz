@@ -14,7 +14,10 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use alz_test_support::{ScratchDir, copy_tree, read_tree, running_as_root};
+    use alz_test_support::{ScratchDir, copy_tree, read_tree};
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
     use assert_cmd::{Command, cargo::cargo_bin_cmd};
 
     struct Run {

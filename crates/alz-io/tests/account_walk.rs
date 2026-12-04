@@ -11,18 +11,25 @@ mod machine;
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     use alz_core::account::AccountFamily;
-    use alz_core::account::{AccountFolders, AccountName};
+    use alz_core::account::AccountFolders;
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
+    use alz_core::account::AccountName;
     use alz_core::path::AbsolutePath;
     use alz_io::{
         AccountFolderNames, ManifestState, NoRoot, OnDisk, Place, PlaceLookup, ReadOnlyDir,
         Repository, WorkingDirectory, find_root,
     };
+    // Used only by the tests that need Unix (TASK-175.11).
+    #[cfg(unix)]
     use alz_test_support::running_as_root;
     use proptest::prelude::*;
 
