@@ -157,10 +157,16 @@ jobs:
       # One self-contained alz.exe, without vcruntime140.dll (decision-46, release section).
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
-      - name: Check out the repository
+      # Sparse: some Backlog.md file names in backlog/ pass Windows' 260-character path limit, and
+      # a full checkout fails with "Filename too long" (seen on windows-2025, 2026-12-04; TASK-175.16).
+      # Cone mode also brings the files at the repository root (Cargo.toml, Cargo.lock, mise.toml).
+      - name: Check out the code (crates and fixtures only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            crates
+            fixtures
 
       - name: Install the Rust toolchain pinned in mise.toml
         run: |
