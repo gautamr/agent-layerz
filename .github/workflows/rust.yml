@@ -99,6 +99,43 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: mise run rust:msrv
 
+  # decision-46 phase 1 (TASK-175.1): the pure crates keep building for Windows until the native
+  # alz-io port lands. A cross-check on Linux is enough for crates with no I/O; a Windows runner
+  # joins when alz-io builds there (TASK-175.12). The Windows standard library is added in the job,
+  # as release.yml does per target, so the rust lockfile entry and the other jobs stay unchanged.
+  windows-cross-check:
+    name: pure crates build for Windows
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain through mise
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.PINNED_MISE_VERSION }}
+          sha256: ${{ env.PINNED_MISE_SHA256_LINUX_X64 }}
+          install_args: rust
+          cache: false
+          persist_github_token: "false"
+
+      # rustup checks the download against the signed manifest of the pinned toolchain version.
+      - name: Add the Windows standard library
+        run: mise exec -- rustup target add x86_64-pc-windows-msvc
+
+      - name: Cache cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: "false"
+
+      - name: Check the pure crates for x86_64-pc-windows-msvc
+        run: mise run rust:check-windows
+
   # This repository's own agent config (AGENTS.md, CLAUDE.md, .claude/, .mcp.json, layer.lock) must
   # match what the Rust alz of the same commit builds from .layer/ and the layers it stacks
   # (TASK-55.9.2, TASK-14). `alz check` rebuilds in memory and writes nothing. `--skip-identity`
