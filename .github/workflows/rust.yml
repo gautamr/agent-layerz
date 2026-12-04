@@ -189,12 +189,16 @@ jobs:
       - name: Build alz.exe (dist profile, --locked)
         id: build
         run: |
+          # --color never: the workflow sets CARGO_TERM_COLOR=always, and colour codes would hide the
+          # error lines from grep. The shell runs with pipefail, so every grep that may match nothing
+          # ends in `|| true`.
           set +e
-          cargo build --locked --keep-going --profile dist --target x86_64-pc-windows-msvc -p alz \
-            > build.log 2>&1
+          cargo build --locked --keep-going --color never --profile dist \
+            --target x86_64-pc-windows-msvc -p alz > build.log 2>&1
           status=$?
           set -e
-          errors=$(grep -cE '^error(\[E[0-9]+\])?:' build.log || true)
+          grep -E '^error(\[E[0-9]+\])?: ' build.log | grep -v '^error: could not compile' > errors.txt || true
+          errors=$(wc -l < errors.txt | tr -d ' ')
           {
             echo "## alz.exe build on windows-2025"
             echo
@@ -206,7 +210,7 @@ jobs:
               echo "Errors by kind:"
               echo
               echo '```'
-              grep -E '^error(\[E[0-9]+\])?:' build.log | sort | uniq -c | sort -rn | head -20
+              sort errors.txt | uniq -c | sort -rn | head -20
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
