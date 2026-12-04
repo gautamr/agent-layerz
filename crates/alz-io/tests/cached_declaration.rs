@@ -13,7 +13,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::ffi::OsStr;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -233,6 +235,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn set_mode(world: &World, relative: &str, mode: u32) {
         fs::set_permissions(
             world.machine.path(relative),
@@ -443,6 +447,8 @@ mod tests {
         assert_eq!(world.miss(), Some(MissReason::LayerInvalid));
     }
 
+    // Unix only: Unix APIs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_with_a_env_file_is_invalid_and_the_file_is_not_opened() {
         let world = World::new();
@@ -495,6 +501,8 @@ mod tests {
         assert_eq!(world.miss(), Some(MissReason::ContentHash));
     }
 
+    // Unix only: raw bytes in file names (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_name_that_is_not_valid_utf8_makes_the_layer_invalid() {
         let world = World::new();
@@ -550,6 +558,8 @@ mod tests {
         assert_eq!(declared_layer(&same).as_deref(), Some("acme"));
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_cache_root_that_group_or_others_can_write_is_not_read() {
         if running_as_root() {
@@ -675,6 +685,8 @@ mod tests {
         }
     }
 
+    // Unix only: Unix APIs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn reading_starts_no_process() {
         let world = World::new();

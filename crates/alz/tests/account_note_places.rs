@@ -4,6 +4,9 @@
 //! prints the note, so each silence is the place's doing. Runs go through a pseudo-terminal
 //! (`pty-run`), and every run has its own home and `XDG_*` folders.
 
+// Unix only: it is driven through a pseudo-terminal (`pty-run`) (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

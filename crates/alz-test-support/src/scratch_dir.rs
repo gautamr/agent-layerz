@@ -253,7 +253,7 @@ impl ScratchDir {
     /// privilege (an administrator, or developer mode), and the link is a folder link or a file
     /// link by what `target` is, resolved from the link's own folder, when it is made.
     pub fn make_link(&self, name: impl AsRef<Path>, target: impl AsRef<Path>) -> io::Result<()> {
-        symlink(target.as_ref(), &self.join(name))
+        make_symlink(target, self.join(name))
     }
 
     /// Makes a FIFO (named pipe) `name`. Opening it for reading blocks until a writer opens it,
@@ -273,15 +273,27 @@ impl ScratchDir {
     }
 }
 
-/// Makes the symbolic link `link` that points at `target`, as stored.
+/// Makes the symbolic link `link` that points at `target`, as stored, for a test that has no
+/// [`ScratchDir`] to make it in. See [`ScratchDir::make_link`] for Windows.
+///
+/// # Errors
+///
+/// The error of creating the link.
 #[cfg(unix)]
-fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+pub fn make_symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Windows has a link kind per target kind, so the target decides, read from the link's folder.
+/// Makes the symbolic link `link` that points at `target`, as stored, for a test that has no
+/// [`ScratchDir`] to make it in. Windows has a link kind per target kind, so the target decides,
+/// read from the link's folder, and creating a link needs the symbolic-link privilege.
+///
+/// # Errors
+///
+/// The error of creating the link.
 #[cfg(windows)]
-fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+pub fn make_symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
+    let (target, link) = (target.as_ref(), link.as_ref());
     let resolved = link
         .parent()
         .map_or_else(|| target.to_path_buf(), |folder| folder.join(target));

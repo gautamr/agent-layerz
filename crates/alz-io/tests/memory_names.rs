@@ -142,6 +142,8 @@ mod tests {
         );
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn links_subfolders_and_other_names_are_not_notes() {
         let scratch = scratch_with_repository();
@@ -272,6 +274,8 @@ mod tests {
     }
 
     /// A `.git` that is a pipe is not read: the open neither blocks nor fails the listing.
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_pipe_named_dot_git_neither_hangs_nor_fails() {
         let scratch = ScratchDir::new().expect("scratch");
@@ -288,6 +292,8 @@ mod tests {
     /// The path in the pointer is untrusted and is never opened: a pointer into an account folder,
     /// in the standard shape, whose `commondir` is a pipe (an open would hang) opens nothing. The
     /// pointer then names another main root, so the repository's own notes are not found.
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_pointer_into_an_account_folder_opens_nothing_there() {
         let scratch = scratch_with_repository();
@@ -340,6 +346,8 @@ mod tests {
         assert_eq!(list_at(&env(&scratch, &[]), &long).len(), 0);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn no_file_in_an_account_folder_or_the_store_is_opened() {
         if running_as_root() {

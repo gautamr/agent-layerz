@@ -56,6 +56,8 @@ mod tests {
             }
         }
 
+        // Unix only: executable shell scripts (TASK-175.11).
+        #[cfg(unix)]
         fn claude(&self, script: &str) -> PathBuf {
             self.scratch
                 .write_executable("fake-claude", script)
@@ -202,6 +204,8 @@ mod tests {
         );
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn doctor_warns_about_the_codex_blocked_folder_too_and_reads_nothing_inside_either() {
         if alz_test_support::running_as_root() {
@@ -257,6 +261,8 @@ mod tests {
         assert!(!with.stdout.contains("account/skills"), "{}", with.stdout);
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn doctor_prints_the_version_a_fake_claude_gives_and_whether_it_is_verified() {
         let workspace = live_workspace();
@@ -277,6 +283,8 @@ mod tests {
         ));
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn doctor_skips_the_version_check_when_claude_is_missing_or_prints_no_version() {
         let workspace = live_workspace();
@@ -303,6 +311,8 @@ mod tests {
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn doctor_never_prints_an_escape_sequence_from_claude_or_the_file_system() {
         let workspace = live_workspace();
@@ -355,6 +365,8 @@ mod tests {
         assert!(stdout.ends_with("doctor: 1 problem\n"), "{stdout}");
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ls_live_passes_when_claude_loaded_everything_and_shows_its_warnings() {
         let workspace = live_workspace();
@@ -389,6 +401,8 @@ mod tests {
 
     /// The names, never the values, of the variables the probe's child saw that belong to a
     /// cloud provider or to the planted `GITHUB_TOKEN`, sorted, one per line.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     fn cloud_names_the_probe_saw(switches: &[(&str, &str)]) -> String {
         let workspace = live_workspace();
         let seen = workspace.scratch.join("seen-names");
@@ -413,6 +427,8 @@ mod tests {
             .expect("the fake claude wrote the names it saw")
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ls_live_hands_claude_a_providers_variables_only_when_its_switch_is_on() {
         assert_eq!(cloud_names_the_probe_saw(&[]), "");
@@ -440,6 +456,8 @@ mod tests {
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ls_live_fails_naming_the_agent_claude_did_not_load() {
         let workspace = live_workspace();
@@ -459,6 +477,8 @@ mod tests {
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ls_live_is_an_error_when_claude_is_missing_or_prints_no_init_event() {
         let workspace = live_workspace();
@@ -482,6 +502,8 @@ mod tests {
         )));
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ls_live_never_prints_an_escape_sequence_from_claude() {
         let workspace = live_workspace();
@@ -508,6 +530,8 @@ mod tests {
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ls_without_live_does_not_start_claude() {
         let workspace = live_workspace();

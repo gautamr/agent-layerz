@@ -196,6 +196,8 @@ mod tests {
         assert_refused_as_not_regular(&dir, "layer.yaml");
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_to_a_fifo_is_refused_without_blocking() {
         let dir = scratch();
@@ -211,6 +213,8 @@ mod tests {
         assert_refused_as_not_regular(&dir, "layer.yaml");
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_fifo_is_refused_without_blocking() {
         let dir = scratch();
@@ -218,6 +222,8 @@ mod tests {
         assert_refused_as_not_regular(&dir, "layer.yaml");
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_fifo_in_the_middle_of_a_path_is_refused_without_blocking() {
         let dir = scratch();

@@ -173,6 +173,8 @@ mod tests {
         assert!(!run.stdout.contains("no changes"));
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_change_of_the_executable_bit_alone_prints_its_headers_and_no_hunk() {
         let workspace = Workspace::new();

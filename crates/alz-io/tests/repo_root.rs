@@ -7,6 +7,7 @@
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
 
@@ -79,7 +80,7 @@ mod tests {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).expect("made");
             }
-            std::os::unix::fs::symlink(target, path).expect("linked");
+            alz_test_support::make_symlink(target, path).expect("linked");
         }
     }
 
@@ -139,7 +140,11 @@ mod tests {
     }
 
     /// Every entry below `base`, links not followed: its kind and its bytes or target.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     fn snapshot(base: &Path) -> BTreeMap<String, String> {
+        // Unix only: file modes (TASK-175.11).
+        #[cfg(unix)]
         fn walk(base: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
             for entry in fs::read_dir(folder).expect("listed") {
                 let path = entry.expect("an entry").path();
@@ -171,6 +176,8 @@ mod tests {
         found
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_at_a_generated_path_is_a_collision_and_its_target_is_never_touched() {
         let place = Place::new();
@@ -189,6 +196,8 @@ mod tests {
         assert_eq!(snapshot(&place.base), before);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_above_a_generated_path_is_a_collision_and_nothing_is_made_through_it() {
         let place = Place::new();
@@ -207,6 +216,8 @@ mod tests {
         assert!(snapshot(&place.outside()).is_empty());
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_folder_that_becomes_a_link_after_the_plan_is_not_written_through() {
         let place = Place::new();
@@ -292,6 +303,8 @@ mod tests {
         assert!(place.read("layer.lock").is_none());
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_fifo_or_a_folder_at_a_path_is_refused_without_blocking() {
         let place = Place::new();
@@ -327,6 +340,8 @@ mod tests {
     /// Spec §5.3 "`.env` files": an env file is never read, whatever lists it. A file with no
     /// permission at all cannot be opened by anyone but its owner's superuser, so a path that was
     /// opened would be an error naming it.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_path_a_lock_lists_that_names_an_env_file_is_never_opened() {
         let place = Place::new();
@@ -354,6 +369,8 @@ mod tests {
         assert_eq!(format!("{observed:?}"), format!("{without:?}"));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_unmarked_file_a_lock_lists_with_another_hash_is_refused_and_left_alone() {
         let place = Place::new();
@@ -428,6 +445,8 @@ mod tests {
         assert!(place.repo().exists(), "the root stays");
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn files_get_their_mode_whatever_the_umask_and_the_lock_is_written_last() {
         let place = Place::new();
@@ -473,6 +492,8 @@ mod tests {
         assert_eq!(leftovers, 0);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_write_that_fails_part_way_leaves_no_partial_file_and_no_lock() {
         let place = Place::new();
@@ -600,6 +621,8 @@ mod tests {
 
     /// Spec §4.3 "The search for `AGENTS.override.md`": a folder that cannot be read is an error
     /// that names it. A user who is root can read every folder, so the case cannot arise there.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_folder_that_cannot_be_read_is_an_error_naming_it() {
         if alz_test_support::running_as_root() {
@@ -831,6 +854,8 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 48, max_global_rejects: 4096, ..ProptestConfig::default() })]
 
+        // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+        #[cfg(unix)]
         #[test]
         fn applying_a_plan_changes_only_the_paths_it_names(
             made in prop::collection::vec(prop::option::of("[a-c]{0,3}"), UNIVERSE.len()),

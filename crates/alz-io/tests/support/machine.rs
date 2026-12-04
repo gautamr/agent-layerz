@@ -2,8 +2,11 @@
 //! a folder for everything else, all under the real path of the scratch folder.
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 use alz_core::account::AccountFolders;
 use alz_core::path::AbsolutePath;
@@ -45,7 +48,7 @@ impl Machine {
     }
 
     pub fn link(&self, relative: &str, target: &str) {
-        std::os::unix::fs::symlink(target, self.path(relative)).expect("linked");
+        alz_test_support::make_symlink(target, self.path(relative)).expect("linked");
     }
 
     /// The account folders for `HOME=<root>/home` and the two variables, given relative to the
@@ -64,6 +67,8 @@ impl Machine {
 
     /// Makes the folder mode 000 until the returned guard is dropped, so any access inside it
     /// fails visibly and the scratch folder can still be removed.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     pub fn lock_down(&self, relative: &str) -> LockedDown {
         let path = self.path(relative);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("locked");
@@ -71,14 +76,17 @@ impl Machine {
     }
 }
 
+#[cfg(unix)]
 pub struct LockedDown(PathBuf);
 
+#[cfg(unix)]
 impl Drop for LockedDown {
     fn drop(&mut self) {
         restore(&self.0);
     }
 }
 
+#[cfg(unix)]
 fn restore(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap_or_default();
 }

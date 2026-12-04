@@ -11,6 +11,7 @@ mod machine;
 mod tests {
     use std::ffi::OsString;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
     use std::thread;
@@ -91,11 +92,15 @@ mod tests {
         machine.write(&kind.file(), text);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn mode(machine: &Machine, relative: &str, mode: u32) {
         fs::set_permissions(machine.path(relative), fs::Permissions::from_mode(mode))
             .expect("mode set");
     }
 
+    // Unix only: Unix file descriptors (TASK-175.11).
+    #[cfg(unix)]
     fn owner() -> u32 {
         rustix::process::geteuid().as_raw()
     }
@@ -292,6 +297,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_the_user_does_not_own_is_ignored() {
         let machine = Machine::new();
@@ -306,6 +313,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_that_group_or_others_can_write_is_ignored() {
         let machine = Machine::new();
@@ -323,6 +332,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_directory_that_group_or_others_can_write_is_ignored_for_the_folder_and_for_each_parent_below_home()
      {
@@ -349,6 +360,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_in_a_folder_outside_home_is_checked_in_that_folder_only() {
         let machine = Machine::new();
@@ -373,6 +386,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_is_followed_and_the_folder_of_its_target_is_checked_as_well() {
         let machine = Machine::new();
@@ -646,6 +661,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_warning_names_the_file_with_a_tilde_for_home_and_never_the_file_text() {
         let machine = Machine::new();
@@ -935,6 +952,8 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(24))]
 
         /// An ignored file contributes no entry, and nothing of its text reaches a warning.
+        // Unix only: file modes (TASK-175.11).
+        #[cfg(unix)]
         #[test]
         fn an_ignored_file_contributes_nothing_and_no_warning_holds_its_text(marker in "[A-Z]{8,12}") {
             let machine = Machine::new();

@@ -12,6 +12,7 @@ mod machine;
 mod tests {
     use std::cell::Cell;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
@@ -160,6 +161,8 @@ mod tests {
         assert_eq!(lines(&found), Vec::<String>::new());
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_walk_never_opens_a_layer_yaml_at_home_or_above_it() {
         let machine = Machine::new();
@@ -220,6 +223,8 @@ mod tests {
         machine
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn each_unusable_layer_yaml_stops_the_walk_with_one_warning_naming_the_file() {
         let machine = nested();
@@ -284,6 +289,8 @@ mod tests {
         assert_eq!(lines(&found), Vec::<String>::new());
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_working_directory_through_a_link_into_an_account_folder_finds_no_root_and_opens_nothing() {
         if running_as_root() {
@@ -365,6 +372,8 @@ mod tests {
         /// TASK-52 #4, account side: neither the place nor the root walk looks at a name inside
         /// an account folder, even through a link planted in the repository. The account folders
         /// have mode 000, so any `lstat`, readlink or open inside one would fail the lookup.
+        // Unix only: file modes (TASK-175.11).
+        #[cfg(unix)]
         #[test]
         fn nothing_inside_an_account_folder_is_looked_at_through_a_planted_link(
             target in planted_target(),
@@ -395,6 +404,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_listing_of_home_reads_names_only_and_skips_the_blocked_folder() {
         let machine = Machine::new();

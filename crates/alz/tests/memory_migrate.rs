@@ -5,6 +5,9 @@
 //! has its own `HOME` and `XDG_*` folders in a scratch folder, so the real `~/.claude*` is never
 //! touched, and the fixture is copied before it is used.
 
+// Unix only: it is driven through a pseudo-terminal (`pty-run`) (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

@@ -108,6 +108,8 @@ mod tests {
 
     /// Spec §6 "Validating the stack": an unpinned `path:` layer that holds a file that cannot be
     /// read is the same error `layer` as a name that is not allowed.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_unpinned_path_layer_with_a_file_that_cannot_be_read_is_the_error_layer() {
         let machine = Machine::new();
@@ -138,6 +140,8 @@ mod tests {
 
     /// Spec §6 "Other messages of resolution": a `layer.lock` that cannot be read is the error
     /// `lock` at `layer.lock`.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_lock_that_cannot_be_read_is_the_error_lock_cannot_be_read() {
         let machine = Machine::new();

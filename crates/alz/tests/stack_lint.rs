@@ -351,6 +351,8 @@ mod tests {
         assert_eq!(run.stdout, "lint ok: team\n");
     }
 
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_github_layer_is_cloned_through_the_users_git_configuration() {
         let world = World::new();
@@ -659,6 +661,8 @@ mod tests {
     // --- AC #2 and the refusals before any access ------------------------------------------------
 
     /// A `git` in front of the real one that records that it was run.
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     fn plant_git_spy(world: &World) {
         world
             .scratch
@@ -672,6 +676,8 @@ mod tests {
             .expect("written");
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_source_with_credentials_is_refused_before_git_or_the_cache_and_the_token_is_never_printed()
     {
@@ -698,6 +704,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_user_name_without_a_password_is_not_refused_as_credentials() {
         for source in [
@@ -719,6 +727,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_transport_helper_url_is_a_manifest_error_and_git_never_runs() {
         let world = World::new();
@@ -739,6 +749,8 @@ mod tests {
         assert!(!world.scratch.exists("xdg"));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_in_an_account_folder_or_at_home_is_refused_before_anything_is_read() {
         let world = World::new();
@@ -778,6 +790,8 @@ mod tests {
         assert!(!world.scratch.exists("xdg"));
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_in_the_target_of_a_link_named_like_an_account_folder_is_refused_before_anything_is_read()
      {
@@ -821,6 +835,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_local_git_path_with_dot_dot_and_a_file_url_without_a_path_are_refused() {
         let world = World::new();

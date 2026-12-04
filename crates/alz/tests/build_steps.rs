@@ -164,6 +164,8 @@ mod tests {
     /// that cannot be written) ends with the error `write`, exit 1, no lock, no temporary entry
     /// (`.alz-<pid>-<n>.tmp`) anywhere in the repository, and no generated file below the folder
     /// that failed; a file that was written before is complete (the whole generated text).
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_write_that_fails_part_way_leaves_no_lock_no_temporary_entry_and_no_half_written_file() {
         if running_as_root() {

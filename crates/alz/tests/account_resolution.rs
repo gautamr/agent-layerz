@@ -67,6 +67,8 @@ mod tests {
             Self { scratch, root }
         }
 
+        // Unix only: file modes (TASK-175.11).
+        #[cfg(unix)]
         fn accounts(&self, text: &str) {
             let text = text.replace("{root}", &self.root.display().to_string());
             self.scratch
@@ -156,6 +158,8 @@ mod tests {
 
     /// Spec §13 item 19: a `folders` entry of the user config decides, with the source `user
     /// config`; it matches whole path segments, and the longest entry wins.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_folders_entry_matches_whole_segments_and_the_longest_wins() {
         let world = World::new();
@@ -181,6 +185,8 @@ mod tests {
     }
 
     /// Spec §13 item 19: a symlinked working directory resolves to the real folder.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_working_directory_resolves_to_the_real_folder() {
         let world = World::new();
@@ -200,6 +206,8 @@ mod tests {
 
     /// Spec §13 item 19: a missing named account folder fails closed (exit 1), while a missing
     /// default folder never fails.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_missing_named_folder_fails_closed_and_a_missing_default_folder_does_not() {
         let world = World::new();
@@ -225,6 +233,8 @@ mod tests {
     /// Spec §13 item 19: a user config inside the repository, one that group or others can
     /// write, and one under a parent that group or others can write are each ignored with the
     /// reason, and the folders entry does not apply.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_unsafe_user_config_is_ignored_with_its_reason() {
         let inside = World::new();
@@ -297,6 +307,8 @@ mod tests {
 
     /// Spec §13 item 19: an `allowed.yaml` entry with a relative root, or an account name that
     /// breaks the rule, is ignored with a warning that says why.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_allowed_entry_with_a_relative_root_or_a_bad_account_name_is_ignored() {
         let world = World::new();
@@ -329,6 +341,8 @@ mod tests {
     /// Spec §13 item 19: with mise or direnv active, a user config that an `XDG_CONFIG_HOME`
     /// other than the default locates is ignored with a warning that says so, one at the
     /// default location is read, and the marker string appears in no output.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn mise_or_direnv_ignores_a_moved_user_config_and_the_marker_is_never_printed() {
         let marker = "SECRET-MARKER-4242";
@@ -400,6 +414,8 @@ mod tests {
     /// Spec §13 item 19: a `layer.yaml` on the way to the root that cannot be used stops the
     /// walk, and a root that is not allowed gets the default account, never the outer
     /// repository's.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_unusable_layer_yaml_stops_the_walk_and_the_outer_repository_is_not_used() {
         let world = World::new();
@@ -426,6 +442,8 @@ mod tests {
     }
 
     /// Spec §13 item 19: the build output is byte-identical with and without account settings.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_build_is_byte_identical_with_and_without_account_settings() {
         let plain = World::new();
@@ -448,6 +466,8 @@ mod tests {
 
     /// An allowed repository whose private client layer outside the repository declares
     /// `client-a`: the build has recorded it in `layer.lock`, and `allowed.yaml` approves it.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn allowed_world() -> World {
         let world = World::new();
         world.account_folders(&["client-a"]);
@@ -487,6 +507,8 @@ mod tests {
 
     /// Spec §13 item 19: the source `layer` decides for an allowed repository, and the report
     /// shows both files.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_allowed_repository_gets_the_account_its_layer_names_with_the_source_layer() {
         let world = allowed_world();
@@ -508,6 +530,8 @@ mod tests {
 
     /// Spec §13 item 19: a cache that `XDG_CACHE_HOME` moves away from `~/.cache` while
     /// `__MISE_DIFF` exists is a cache miss, which fails closed for an allowed repository.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_moved_cache_under_mise_is_a_cache_miss_that_fails_closed() {
         let world = allowed_world();
@@ -556,6 +580,8 @@ mod tests {
 
     /// Spec §13 item 19: a repository that only contains a configured account folder stays a
     /// root, and step 4 for it is a cache miss, so an allowed repository fails closed.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_repository_that_only_contains_a_configured_account_folder_fails_closed() {
         let world = allowed_world();
@@ -701,6 +727,8 @@ mod tests {
     /// Spec §13 item 24: `alz account which` ignores a refused declaration (here the repository's
     /// own layer) with one warning, whatever the number of targets, and the client's allowed
     /// account still applies.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_refused_declaration_is_ignored_with_one_warning_and_the_client_account_still_applies() {
         let world = allowed_world();
@@ -740,6 +768,8 @@ mod tests {
         "unreadable",
     ];
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn plant_unusable(world: &World, kind: &str) -> &'static str {
         let manifest = "repo/nested/layer.yaml";
         world.scratch.remove_file(manifest).unwrap_or_default();
@@ -807,6 +837,8 @@ mod tests {
     /// the schema stops the walk. An allowed root fails closed on the blocked folder, and names
     /// the file to repair; a root that is not allowed gets the default account, and neither run
     /// reads the outer repository's configuration.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_unusable_layer_yaml_makes_an_allowed_root_fail_closed_and_a_root_not_allowed_default() {
         if alz_test_support::running_as_root() {

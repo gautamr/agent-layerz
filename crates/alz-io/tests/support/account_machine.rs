@@ -43,6 +43,6 @@ impl Machine {
     }
 
     pub fn link(&self, relative: &str, target: &str) {
-        std::os::unix::fs::symlink(target, self.path(relative)).expect("linked");
+        alz_test_support::make_symlink(target, self.path(relative)).expect("linked");
     }
 }

@@ -30,6 +30,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_inside_an_account_folder_is_refused_before_anything_in_it_is_looked_at() {
         let machine = Machine::new();
@@ -70,6 +72,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_planted_in_the_repository_into_an_account_folder_is_refused_before_it_is_looked_at() {
         let machine = Machine::new();
@@ -102,6 +106,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_that_holds_a_configured_folder_is_refused_and_one_inside_it_too() {
         let machine = Machine::new();

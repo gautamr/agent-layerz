@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod tests {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
@@ -61,6 +62,8 @@ mod tests {
         SafeRelPath::try_from(path).expect("a safe path")
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_is_created_with_its_folders_mode_0644_and_no_temporary_file_left() {
         let place = Place::new();
@@ -96,7 +99,8 @@ mod tests {
     #[test]
     fn a_link_at_the_path_is_refused_and_its_target_is_not_written() {
         let place = Place::new();
-        std::os::unix::fs::symlink("../outside/target", place.repo("layer.yaml")).expect("linked");
+        alz_test_support::make_symlink("../outside/target", place.repo("layer.yaml"))
+            .expect("linked");
         let result = place.root().create_new(&safe("layer.yaml"), b"generated\n");
         assert!(
             matches!(result, Err(RepoError::Exists { .. })),
@@ -109,7 +113,7 @@ mod tests {
     #[test]
     fn a_link_in_a_folder_above_the_path_is_never_written_through() {
         let place = Place::new();
-        std::os::unix::fs::symlink("../outside", place.repo("sub")).expect("linked");
+        alz_test_support::make_symlink("../outside", place.repo("sub")).expect("linked");
         let result = place.root().create_new(&safe("sub/a.md"), b"generated\n");
         assert!(
             matches!(result, Err(RepoError::Changed { .. })),
@@ -133,7 +137,7 @@ mod tests {
     fn what_is_at_a_path_is_looked_at_without_following_a_link() {
         let place = Place::new();
         fs::write(place.base.join("outside/target"), "x").expect("written");
-        std::os::unix::fs::symlink("../outside/target", place.repo("link")).expect("linked");
+        alz_test_support::make_symlink("../outside/target", place.repo("link")).expect("linked");
         fs::write(place.repo("file"), "x").expect("written");
         let root = place.root();
         assert_eq!(root.look_at(&safe("link")).expect("looked"), Observed::Link);

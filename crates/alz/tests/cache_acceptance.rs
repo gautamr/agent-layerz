@@ -229,6 +229,8 @@ mod tests {
 
     /// A repository with a committed layer and manifest, ready for a hook: the hook runs `alz
     /// <command>` and compares the index it sees before and after.
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     fn hooked_checkout(world: &World, command: &str) {
         world.manifest("path:./.layer");
         world.put(
@@ -259,6 +261,8 @@ mod tests {
             .expect("a hook");
     }
 
+    // Unix only: a hook that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     fn hook_leaves_index_and_tree_alone(command: &str, linked: bool) {
         let world = World::new();
         hooked_checkout(&world, command);
@@ -308,24 +312,32 @@ mod tests {
 
     /// Spec §13 item 28: run as a pre-commit hook in a main checkout, `alz lint` leaves the index
     /// and the working tree byte-identical.
+    // Unix only: a hook that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn lint_as_a_pre_commit_hook_in_a_main_checkout_leaves_the_index_and_the_tree_alone() {
         hook_leaves_index_and_tree_alone("lint", false);
     }
 
     /// Spec §13 item 28: the same in a linked worktree.
+    // Unix only: a hook that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn lint_as_a_pre_commit_hook_in_a_linked_worktree_leaves_the_index_and_the_tree_alone() {
         hook_leaves_index_and_tree_alone("lint", true);
     }
 
     /// Spec §13 item 28: the pre-commit hook case holds for `alz check` in a main checkout.
+    // Unix only: a hook that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn check_as_a_pre_commit_hook_in_a_main_checkout_leaves_the_index_and_the_tree_alone() {
         hook_leaves_index_and_tree_alone("check", false);
     }
 
     /// Spec §13 item 28: and in a linked worktree.
+    // Unix only: a hook that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn check_as_a_pre_commit_hook_in_a_linked_worktree_leaves_the_index_and_the_tree_alone() {
         hook_leaves_index_and_tree_alone("check", true);

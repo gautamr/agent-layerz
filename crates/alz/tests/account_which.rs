@@ -2,6 +2,9 @@
 //! standard error only, and that nothing is fetched, run or written. Every run has its own home,
 //! `XDG_*` folders and a `PATH` that holds only a stand-in `git` which records each call.
 
+// Unix only: the stand-in `git` is a shell script, and file modes (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

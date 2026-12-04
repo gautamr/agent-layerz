@@ -10,7 +10,9 @@ mod machine;
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     use std::os::unix::net::UnixListener;
     use std::path::Path;
     use std::process::Command;
@@ -112,6 +114,8 @@ mod tests {
         assert_eq!(names(read.files()), ["a.md"]);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_skipped_name_that_cannot_be_opened_is_never_opened() {
         let machine = layer();
@@ -122,6 +126,8 @@ mod tests {
         assert!(verdict(&machine, Purpose::Resolution).is_ok());
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_env_file_at_any_depth_is_recorded_and_never_opened() {
         let machine = layer();
@@ -174,6 +180,8 @@ mod tests {
         assert_eq!(read.env_files(), []);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_fifo_and_a_socket_are_counted_and_do_not_block_the_walk() {
         let machine = layer();
@@ -200,6 +208,8 @@ mod tests {
         assert_eq!(read.env_files(), []);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_folder_that_cannot_be_opened_and_a_file_that_cannot_be_read_are_unreadable() {
         let machine = layer();
@@ -237,6 +247,8 @@ mod tests {
         assert_eq!(scan(&machine, Purpose::Build).listed(), 151);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_walk_against_a_tree_records_blob_ids_executable_bits_and_other_entries() {
         let machine = layer();
@@ -267,6 +279,8 @@ mod tests {
         assert_eq!(open(&machine).scan(Purpose::Build).git_files().len(), 0);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_with_the_owner_execute_bit_keeps_it_in_the_layer_contents() {
         let machine = layer();
@@ -453,6 +467,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn too_many_entries_win_over_a_bad_name_which_wins_over_an_unreadable_file_in_resolution() {
         let machine = layer();

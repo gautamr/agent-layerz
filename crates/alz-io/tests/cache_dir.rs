@@ -8,6 +8,7 @@ mod machine;
 #[cfg(test)]
 mod tests {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use alz_core::account::AccountFolders;
@@ -21,6 +22,8 @@ mod tests {
         ObjectId::try_from(digit.to_string().repeat(40).as_str()).expect("an object id")
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn mode(machine: &Machine, relative: &str) -> u32 {
         fs::metadata(machine.path(relative))
             .expect("exists")
@@ -29,6 +32,8 @@ mod tests {
             & 0o777
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn set_mode(machine: &Machine, relative: &str, mode: u32) {
         fs::set_permissions(machine.path(relative), fs::Permissions::from_mode(mode)).expect("set");
     }
@@ -73,6 +78,8 @@ mod tests {
         names
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_cache_root_inside_an_account_folder_is_refused_before_anything_in_it_is_looked_at() {
         let machine = Machine::new();
@@ -120,6 +127,8 @@ mod tests {
         assert_eq!(listing(&machine, ""), ["home", "other", "repo"]);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn missing_folders_of_the_default_root_are_created_with_mode_0700_and_an_existing_one_keeps_its_mode()
      {
@@ -165,6 +174,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_in_the_roots_own_path_is_followed_and_the_root_is_made_where_it_leads() {
         let machine = Machine::new();
@@ -226,6 +237,8 @@ mod tests {
         );
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_cache_root_that_group_or_others_can_write_is_refused_and_one_that_they_can_only_read_is_not()
      {
@@ -249,6 +262,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_refused_cache_root_is_the_error_cache_with_the_spec_text() {
         let machine = Machine::new();
@@ -291,6 +306,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_temporary_entry_is_made_with_mode_0700_and_removed_with_its_content_on_drop() {
         let machine = Machine::new();
@@ -389,6 +406,8 @@ mod tests {
         DirKey::of(&machine.abs("repo"))
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_index_is_written_through_an_exclusive_temporary_file_and_a_rename() {
         let machine = Machine::new();
@@ -475,6 +494,8 @@ mod tests {
         assert!(cache.read_index(key, id('c')).is_some());
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_cache_that_cannot_be_written_is_the_cache_index_warning() {
         let machine = Machine::new();

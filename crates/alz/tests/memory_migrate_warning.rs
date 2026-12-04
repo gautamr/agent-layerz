@@ -210,6 +210,8 @@ mod tests {
 
     /// Spec §9.1: only names are read, so notes that cannot be opened still give the warning and
     /// no error, and neither command changes anything in the account folder or the store.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn build_and_doctor_open_no_note_and_change_nothing_outside_the_repository() {
         if running_as_root() {
@@ -245,6 +247,8 @@ mod tests {
 
     /// Spec §7.14 "Detecting unmigrated memory": a memory folder that cannot be listed gives no
     /// warning and no error, and nothing changes in HOME.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_memory_folder_with_mode_000_gives_no_warning_and_no_error() {
         if running_as_root() {

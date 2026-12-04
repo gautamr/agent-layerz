@@ -245,6 +245,8 @@ mod tests {
     /// §4.3 "Adoption, in detail": `layer.yaml` is written last. A step that fails after the layer
     /// files are written (here the old name of the agent cannot be unlinked, as its folder is
     /// read-only) leaves `layer.yaml` as it was, though the plan edits it.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn layer_yaml_is_written_after_the_layer_files_and_the_moves() {
         if running_as_root() {

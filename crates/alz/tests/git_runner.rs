@@ -64,6 +64,8 @@ mod tests {
     }
 
     /// Plants `script` as `<dir>/bin/git`.
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     fn install_git(dir: &ScratchDir, script: &str) {
         dir.make_dir("bin").unwrap();
         dir.write_executable("bin/git", script).unwrap();
@@ -99,6 +101,8 @@ printf '%b' "$ALZ_TEST_REPLY"
 
     /// Runs `call` with the recording git on `PATH`; `extra` joins the snapshot, which holds
     /// nothing else but `PATH`, `HOME` and the two variables the stand-in reads.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     fn recorded<T>(
         reply: &str,
         extra: &[(&str, &OsStr)],
@@ -136,6 +140,8 @@ printf '%b' "$ALZ_TEST_REPLY"
         (result, recorded)
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn every_call_runs_git_with_the_argument_array_of_its_type_and_standard_input_only_for_batches()
     {
@@ -210,6 +216,8 @@ printf '%b' "$ALZ_TEST_REPLY"
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_tree_and_object_calls_run_git_with_the_argument_array_of_their_type_and_batches_feed_standard_input()
      {
@@ -268,6 +276,8 @@ printf '%b' "$ALZ_TEST_REPLY"
         assert_eq!(call.stdin, format!("{SHA}\n"));
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn git_gets_a_cleared_environment_plus_the_child_environment_of_its_operation() {
         let nowhere = OsString::from("/nowhere");
@@ -375,6 +385,8 @@ exit 0
 "#;
 
     /// The result of making a runner with a git that prints `version`, and the calls it logged.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     fn runner_with_version(version: &str) -> (Result<GitRunner, GitRunnerError>, Vec<String>) {
         let dir = scratch();
         install_git(&dir, VERSIONED_GIT);
@@ -398,6 +410,8 @@ exit 0
         (result, calls)
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_git_below_2_30_is_refused_naming_the_found_and_the_minimum_version_before_any_other_call()
     {
@@ -410,6 +424,8 @@ exit 0
         assert_eq!(calls, ["version"]);
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_git_at_2_30_is_accepted_and_asked_for_its_version_once() {
         let (result, calls) = runner_with_version("git version 2.30.0\\n");
@@ -419,6 +435,8 @@ exit 0
         assert_eq!(calls, ["version"]);
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_git_that_prints_no_version_is_refused_as_unreadable() {
         let (result, _) = runner_with_version("hello\\n");
@@ -442,6 +460,8 @@ exit 0
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_empty_or_relative_path_entry_never_finds_git() {
         let dir = scratch();
@@ -458,6 +478,8 @@ exit 0
         );
     }
 
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_git_that_is_version_checked_is_the_git_that_runs() {
         // Two gits on PATH; the first is the one that answers the version and runs the call, the
@@ -487,6 +509,8 @@ exit 0
         assert_eq!(lines(&dir.read("log").unwrap()), ["first", "first"]);
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_launcher_that_cannot_be_started_is_told_as_the_executable_that_alz_cannot_find() {
         let dir = scratch();
@@ -511,6 +535,8 @@ sleep 8 &
 echo /the/top
 "#;
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_process_that_outlives_git_and_keeps_its_streams_does_not_hold_the_call_to_its_deadline() {
         let dir = scratch();
@@ -579,6 +605,8 @@ exec sleep 300
         })
     }
 
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_call_past_its_deadline_is_killed_with_its_whole_process_group_ssh_included() {
         let dir = scratch();
@@ -652,6 +680,8 @@ exec sleep 300
             .to_owned()
     }
 
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn interrupting_alz_during_a_slow_clone_leaves_no_git_or_ssh() {
         let dir = scratch();
@@ -756,6 +786,8 @@ exit 1
         assert!(matches!(failure, GitFailure::Exited { .. }), "{failure:?}");
     }
 
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_fake_ssh_cannot_open_the_terminal_git_runs_under() {
         let dir = scratch();
@@ -1042,6 +1074,8 @@ head -c "$ALZ_TEST_BYTES" /dev/zero | tr '\0' a
     const LISTING_LIMIT: usize = 64 * 1024 * 1024;
 
     /// A runner whose `git` writes `bytes` bytes of standard output for each call.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     fn runner_that_writes(dir: &ScratchDir, bytes: usize) -> GitRunner {
         install_git(dir, WRITING_GIT);
         let path = path_with_bin(dir);
@@ -1057,6 +1091,8 @@ head -c "$ALZ_TEST_BYTES" /dev/zero | tr '\0' a
 
     /// Spec §6 "Pinned `path:` layers": standard output of a call that answers with one line is
     /// read up to 64 KiB; more is a failed read, `git wrote more output than alz accepts`.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_one_line_answer_of_more_than_64_kib_is_a_failed_read() {
         let dir = scratch();
@@ -1073,6 +1109,8 @@ head -c "$ALZ_TEST_BYTES" /dev/zero | tr '\0' a
 
     /// Spec §6 "Pinned `path:` layers": an answer of exactly 64 KiB is still read (it is not a
     /// path that git can have answered, so the call fails in another way, never as too large).
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_one_line_answer_of_exactly_64_kib_is_not_too_large() {
         let dir = scratch();
@@ -1088,6 +1126,8 @@ head -c "$ALZ_TEST_BYTES" /dev/zero | tr '\0' a
 
     /// Spec §6 "Pinned `path:` layers": the listing of a tree is read up to 64 MiB; more is a
     /// failed read.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_listing_of_more_than_64_mib_is_a_failed_read() {
         let dir = scratch();
@@ -1100,6 +1140,8 @@ head -c "$ALZ_TEST_BYTES" /dev/zero | tr '\0' a
 
     /// Spec §6 "Pinned `path:` layers": a listing of exactly 64 MiB is still read; a listing of
     /// the letter `a` is no listing, so the call fails in another way, never as too large.
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_listing_of_exactly_64_mib_is_not_too_large() {
         let dir = scratch();
