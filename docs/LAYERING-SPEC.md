@@ -919,6 +919,37 @@ resolution (§7.13):
 own name (`git2-<hex>@<sha>`, `tree2@<id>` or `pathref@<hex>-<sha>`). The entries inside the
 cache are never followed through a link (above).
 
+**The layer cache on Windows** (planned: TASK-175.9 builds it, after TASK-175.6 and TASK-175.7;
+decision-53). A Windows build of alz locates and trusts the cache differently. Every other rule of
+"The layer cache" holds there.
+- The cache root is `%LOCALAPPDATA%\agent-layerz\cache`. `XDG_CACHE_HOME` and `HOME` are not read
+  on Windows. Git Bash sets `HOME` and PowerShell and `cmd` do not (`docs/windows-spike.md` fact
+  7), so reading it would give one machine two caches.
+- `LOCALAPPDATA` must be an absolute path: a drive and a root (`C:\…`) or a UNC path
+  (`\\server\share\…`), after a `\\?\` prefix is removed. An unset or empty value, a path relative
+  to a drive (`C:x`) and a path from the root of the current drive (`\x`) are not absolute. The
+  command then stops with the error `cache`, no location, and the message `cannot locate the layer
+  cache: set LOCALAPPDATA to an absolute path`.
+- No folder on the way to the cache root may be a link (§9.1 "Links on Windows"), from the root
+  of the drive or share down to the cache root itself. Unlike on Unix, a link in the cache root's
+  own path is not followed. A link on the way is the error `cache`, no location: `the layer cache
+  at <dir> lies under a link (a junction, a symbolic link or another reparse point), which alz
+  does not follow on Windows; set LOCALAPPDATA to a path without one`.
+- A cache root that touches an account folder (§9.1) or lies inside the repository is refused as
+  above. Those messages name `LOCALAPPDATA` where they name `XDG_CACHE_HOME`.
+- A missing folder of the cache root is created with no security descriptor of its own, so it
+  inherits the access control list of the folder above it.
+- alz trusts the cache root by its location. On Windows it checks neither the owner nor the mode
+  of the cache root or of an entry, and no `fstat` rule above applies there. The access control
+  list of `%LOCALAPPDATA%` grants full control to `SYSTEM`, `Administrators` and the user only, and
+  a new folder below it inherits that list (fact 7b). An owner check would refuse the cache in
+  every elevated session, where Windows makes `Administrators` the owner of a new folder, not the
+  user (fact 7b). What a stranger could plant in an entry is still checked against `layer.lock`
+  (§5.3) and against a fresh clone (above). macOS and Linux keep the owner and mode checks.
+- Limit: a `%LOCALAPPDATA%` whose access control list was widened by hand is trusted anyway,
+  because alz reads no access control list. A later decision may add a check if a maintained crate
+  offers one by handle through a safe API (decision-53).
+
 **Layers in or around an account folder** (TASK-52). Every command that resolves the stack
 finds the directory of a `path:` layer, pinned or not, and of a local `git:` source, from the
 path as written:
@@ -1070,6 +1101,43 @@ before paths. Refs and object ids are validated before they are used (§5.2, §5
     within <n> seconds`.
 - Only the machine-readable output that each call asks for is read from git's standard
   output. Its standard error is read only as "A failed fetch" says.
+
+**Git subprocesses on Windows** (planned, TASK-175.10; decision-53). A Windows build of alz runs
+git as "Git subprocesses" says, with these differences:
+- **Which git.** The lookup takes the first file named `git.exe` in a `PATH` folder, since
+  Windows has no execute bit. Empty and relative entries are skipped, as on Unix. `PATHEXT` is not
+  read, so a `git.cmd` or `git.bat` is never run: a batch file runs through `cmd.exe`, which
+  splits arguments by its own rules, not by the argument list alz passes.
+- **No terminal.** alz starts git directly, not through a copy of itself, because Windows has no
+  session to start. git is created with the flag `CREATE_NO_WINDOW`, so neither git nor a program
+  it starts gets alz's console or opens a console window. Standard input is the null device,
+  except for the batch calls whose input alz writes. Git Credential Manager can still wait for a
+  person who cannot see it, so the environment also sets `GCM_INTERACTIVE=never`. Without it, a
+  fetch that needs credentials hangs until its deadline. `GIT_TERMINAL_PROMPT=0` alone does not
+  stop it (`docs/windows-spike.md` facts 6b and 6e). With it, such a fetch fails at once with the
+  message of "A failed fetch".
+- **Environment.** Each call gets its environment explicitly: the environment of "Git
+  subprocesses", with the same variables removed and set, plus `GCM_INTERACTIVE=never`. Windows
+  ignores case in variable names, so a variable is removed or replaced whatever the case of its
+  name.
+- **Deadlines and abandoned calls.** Windows has no process group to end. When a call runs past
+  its deadline, or alz abandons it (an error or a panic), alz runs
+  `%SystemRoot%\System32\taskkill.exe /T /F /PID <pid>` by that absolute path, where `<pid>` is
+  git's process id. That ends git and the processes it started (fact 6d). Then alz ends git
+  itself. alz still holds git's process handle while it does this, so the id cannot name another
+  process. When `SystemRoot` is not an absolute path, alz runs no `taskkill` and ends git alone.
+  The deadlines and their messages are those of "Git subprocesses".
+- **Pipes.** alz reads git's standard output and standard error in threads. Once git has exited,
+  or alz has ended it, alz reads for half a second more at most, as on Unix, then returns. A
+  process that outlived git can hold the pipes open (fact 6f).
+- Limit: `taskkill` finds the processes git started through their parent process id only, so a
+  process whose parent has already exited survives it. No copy of alz waits beside git. A Ctrl-C
+  at alz's console does not reach git, so when alz itself is interrupted or killed, git and every
+  process it started run on until they end. The deadline and the half second bound how long alz
+  waits, not how long such a process lives. A Windows Job Object would end them all, but only
+  foreign-function code reaches one, and alz has none (decision-46). `ssh` was not run on Windows:
+  a prompt of `ssh` (an unknown host key, a passphrase) may wait unseen until the deadline
+  (UNVERIFIED).
 
 **Other messages of resolution** (TASK-55.4.11). Each is stripped as every diagnostic is
 (decision-26, class 1) and has no location unless it says so:
