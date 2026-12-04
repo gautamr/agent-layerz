@@ -2495,6 +2495,34 @@ by a layer applies only after `alz account allow` in that repository:
   account folder by name, is not allowed either. The default account is the safe outcome for
   a repository that is not allowed, but it is a different account from the one the person
   approved, so these cases are visible only in the warning.
+
+**Account files and `alz account allow` on Windows** (planned, TASK-175.9; decision-53).
+- On Windows alz's state directory, the folder that holds `allowed.yaml`, is
+  `%LOCALAPPDATA%\agent-layerz\state`, and `accounts.yaml` belongs in
+  `%LOCALAPPDATA%\agent-layerz\config`. `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are not
+  read on Windows (§6 "The layer cache on Windows" says why). The state directory follows the
+  cache root's rules there: `LOCALAPPDATA` must be an absolute path with no link on the way, and
+  the folder is trusted by its location, with no owner or mode check.
+- Both files are ignored on Windows, before any file system call on them, with the reason `the
+  owner of the file cannot be checked on this platform` (the warning `account-file-ignored`, "Both
+  files"). Trust by location does not cover them. A cache entry is checked against `layer.lock`
+  and a fresh clone (§6). Nothing checks who wrote `accounts.yaml` or `allowed.yaml`, yet they
+  choose whose logins and MCP connections a session gets. So resolution steps 3 and 4 never apply
+  on Windows, and a layer-named account never applies there.
+- `alz account which` prints the two paths as `%LOCALAPPDATA%\agent-layerz\config\accounts.yaml`
+  and `%LOCALAPPDATA%\agent-layerz\state\allowed.yaml`, with `LOCALAPPDATA` neither read nor
+  expanded. Each is followed by ` (ignored: the owner of the file cannot be checked on this
+  platform)`.
+- `alz account allow` and `alz account allow --remove` are not available on Windows. Each one
+  refuses after its arguments are parsed, before the terminal checks, any file system call or
+  reading the stack. The refusal is `error [account-allow] <command> is not available on Windows,
+  where alz ignores allowed.yaml; nothing was changed`, where `<command>` is `alz account allow`
+  or `alz account allow --remove`. It exits 69 (§10.1 "Exit code 69"), not 1. The prompt needs the
+  console: Rust's standard library has no safe way on Windows to discard type-ahead or to turn
+  Ctrl-C into an answer (above). The file it would write is ignored on Windows anyway.
+- `alz build` and `alz check` print no `account-allow` note on Windows, because the command it
+  names refuses there.
+
 **Resolution** (built as a resolver and `alz account which`, TASK-50.10; `alz run`,
 TASK-50.3, and `alz use` with the hook, TASK-50.6, call the same resolver), for each target,
 first match wins:
@@ -2689,7 +2717,10 @@ unset `HOME` is the home directory that the user database records for the real u
 (`getpwuid_r` of `getuid()`, as Rust's `std::env::home_dir` does; TASK-55.7), not for the
 effective user id. When the database has no entry for that id, or its
 home directory is not absolute (an empty one included), alz acts as for a `HOME` that is not
-an absolute path (TASK-72).
+an absolute path (TASK-72). On Windows (planned, decision-53) resolution reads none of `HOME`,
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME`. It reads `LOCALAPPDATA` to find the
+layer cache (§6 "The layer cache on Windows"). Where the home folder and the account folders lie
+on Windows is not specified yet (TASK-175.6).
 **A named account that cannot apply fails closed** (resolver and `alz account which` built,
 TASK-50.10; `alz run`, TASK-50.3; `alz use` and the hook, TASK-50.6; decision-16). A named account cannot apply when its folder does not exist, explicit (steps
 1 and 2) or implicit (steps 3 and 4), or when, in an allowed repository, step 4 is skipped
@@ -3662,7 +3693,9 @@ never by `build`, `check`, `alz run` or the shell hook:
   a directory with mode `0700` (§7.13 "Both files" has the rest). Nothing else outside the
   repository is written by them. The file is never inside the repository, an account folder or
   a git work tree or, for a linked `allowed.yaml`, the directory of its real path, which passes
-  the same checks; missing parent folders are created with mode `0700`.
+  the same checks; missing parent folders are created with mode `0700`. On Windows (planned)
+  both refuse (§7.13 "Account files and `alz account allow` on Windows"), so alz writes nothing
+  in the state directory there.
 - Planned: `alz account init <name>` creates the account folders for `<name>` with mode `0700`
   (TASK-50.5). Only for the items named with `--share` does it create a link, create the
   real `skills/` or `plugins/` folder that holds per-entry links, or move a whole item it
@@ -3940,7 +3973,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz use <tool> --account <name>`, `alz use <tool> --reset` | *Planned (TASK-50.6).* Set that tool's account for the current terminal until `--reset`; a `cd` does not undo it. The choice lives in unexported variables of the `alz` shell function, never in the environment. It fails closed as `alz run` does. Needs the hook from `alz activate`; without it, changes nothing, prints the `eval` line to add, and exits non-zero. |
 | `alz activate zsh\|bash` | *Planned (TASK-50.6).* Print the shell hook for `eval "$(alz activate zsh)"`. It defines the `alz` shell function that `alz use` needs and, when loaded and at each prompt where the working directory changed, sets or unsets each target's account variable and its `ALZ_SET_*` marker (§7.13). When a named account cannot apply it warns and always sets the variable to the missing named folder, the recorded account (cache miss, same source) or the blocked folder, never to a newly declared account or the default account. Its evaluated output holds only `export NAME='value'` and `unset NAME` lines; messages go to standard error. |
 | `alz account which [--use <target>=<name>]…` | Print the resolved account per target and its source (`use`, `environment`, `user config`, `layer`, `default`), the reason for each skipped step, and the paths of `accounts.yaml` and `allowed.yaml` (§7.13). `--use` is how the `alz` shell function passes an `alz use` choice (TASK-50.6); nothing in the environment is read as one. When a named account fails closed it prints `layer step skipped (<reason>); fails closed`, what the hook applies (the missing folder, the recorded account or the blocked folder) and the fix command. Prints the `alz account allow` command only when an allowed entry has changed, and lists each valid `allowed.yaml` entry whose root does not exist here as a stale approval (root quoted, `~` for `$HOME`). Warnings go to standard error. Never fetches, runs git or writes. Exits 0 when every target resolves (warnings included), 1 when any target fails closed, 2 for a usage error. |
-| `alz account allow [--remove]` | Show the account this repository's layers name per target, the declaring layer, its source, `ref` and revision, and ask the person to confirm by typing each distinct account name; then, under a lock file, record the repository's real root, the per-target map and the source in `allowed.yaml`, replacing any entry for that root (§7.13, §9.1). `--remove` shows the recorded entry, asks for its names the same way, and removes this root's entry under the same lock file. Both refuse and change nothing without a terminal (standard input and standard error the same terminal) or inside an agent session, checked before any file system call; there is no `--yes`, and `--yes`, `-y` or any other option or argument is a usage error. They refuse, changing nothing, in every state of `allowed.yaml` that the reader ignores, and never repair it. On a cache miss `allow` changes nothing and says to run `alz build`. Until it runs, and after the map or the source changes, a layer-named account does not apply. Exits 0 when done, when it is already allowed or when there is nothing to remove, 1 when it refuses or the person does not confirm, 2 for a usage error. |
+| `alz account allow [--remove]` | Show the account this repository's layers name per target, the declaring layer, its source, `ref` and revision, and ask the person to confirm by typing each distinct account name; then, under a lock file, record the repository's real root, the per-target map and the source in `allowed.yaml`, replacing any entry for that root (§7.13, §9.1). `--remove` shows the recorded entry, asks for its names the same way, and removes this root's entry under the same lock file. Both refuse and change nothing without a terminal (standard input and standard error the same terminal) or inside an agent session, checked before any file system call; there is no `--yes`, and `--yes`, `-y` or any other option or argument is a usage error. They refuse, changing nothing, in every state of `allowed.yaml` that the reader ignores, and never repair it. On a cache miss `allow` changes nothing and says to run `alz build`. Until it runs, and after the map or the source changes, a layer-named account does not apply. Exits 0 when done, when it is already allowed or when there is nothing to remove, 1 when it refuses or the person does not confirm, 2 for a usage error. *Planned (TASK-175.9):* on Windows both refuse before anything else and exit 69 (§7.13, §10.1). |
 | `alz account init <name> [--share <item>]… [--dry-run]` | *Planned (TASK-50.5).* Create the account folders for `<name>` with mode `0700`; by default nothing else (decision-17). Each `--share <item>` links that item to the default folder's copy, if it exists there, with a warning that names its limits; it accepts only the items listed in §7.13 (`agents`, `commands`, `CLAUDE.md`, `skills`, `plugins`, `settings.json`, `projects`, `AGENTS.md`, `sessions`, `memories`) and rejects any other before planning. Claude's `skills/` and `plugins/` are linked entry by entry, keeping `synced/` and `.trash/` per account. Refuses the names `default`, `alz-blocked` and the configured `default_name`. `--dry-run` lists every folder it would create, every item it would link and every existing item it would move aside (rename in the same folder to `<item>.alz-backup-<UTC timestamp>`), and changes nothing. Otherwise it plans everything first, stops on any problem, and prints each backup's path. Rerunning it with the same arguments changes nothing, except to link entries added since to a shared `skills/` or `plugins/`. |
 | `alz memory migrate [--apply <plan>]` | *Built (TASK-153.9.3, decision-51).* Copy this repository's Claude auto memory from every account folder into the project store (§7.14 "Migrating existing memory"). Without `--apply`, print the plan (each note to copy, keep under a suffixed name, skip with its reason, and the `MEMORY.md` lines to add) and change nothing; `--apply <plan>` applies it only when the plan is still the one printed. Never overwrites a store file other than `MEMORY.md`, which it backs up first and merges, and never changes an account folder. Needs `memory` in the repo manifest; never fetches. Refuses and changes nothing without a terminal or inside an agent session, as `alz account allow` does; there is no `--yes`. Exits 0 when done or when there is nothing to migrate, 1 when it refuses, the plan changed, a note was skipped for a secret finding or a write failed, 2 for a usage error. |
 | `alz memory use account\|project` | *Built (TASK-153.9.5.2, decision-52).* Print the line to add to, or the key to remove from, your `.claude/settings.local.json` so that Claude's memory for this repository is your account's own folder (account mode) or the project store (project mode); alz never writes that file (§4.5). Prints the file's state (whether it exists and whether git tracks it), the mode today and a reminder to keep the file out of git, and writes nothing. Needs `memory.id`. Reads no account folder, so an agent may run it. Exits 0 when it printed, 1 when it refuses (`memory-use`: no repository, a `layer.yaml` it cannot use, no `memory.id`), 2 for a usage error (§7.14 "Memory mode"). |
@@ -4121,6 +4154,12 @@ layers did not opt out of (§7.6, §8.0). These reasons add no code to the table
 - 70: an internal failure, which is a bug in alz.
 
 A command whose own text states other codes, such as `alz account which` (§10), uses those.
+
+**Exit code 69** (planned, TASK-175.9; decision-53). 69 means that the command is not available on
+this platform. Only `alz account allow` and `alz account allow --remove` on Windows exit with it
+(§7.13 "Account files and `alz account allow` on Windows"). It is `EX_UNAVAILABLE` of
+`sysexits.h`, as 70 is `EX_SOFTWARE`. A script can tell it apart from 1, which `allow` gives when
+it refuses for a reason a person can fix or when the person does not confirm.
 
 **Untrusted text** is printed in exactly one of three classes:
 1. **Stripped**, in diagnostics. Every control and format character is removed, line feed
@@ -4655,7 +4694,8 @@ path with `~` for `$HOME`. Standard output, in this order:
   resolved`; `it is not a regular file of at most 1 MiB that can be read`; `it is not owned by
   you`; `group or others can write it`; `it is not valid YAML`. A file that was read but is not valid
   YAML is reported as ` (ignored: it is not valid YAML)`, never ` (read)`, and contributes
-  nothing.
+  nothing. On Windows (planned) both lines take the form that §7.13 "Account files and `alz
+  account allow` on Windows" gives.
 - For each valid `allowed.yaml` entry whose root does not exist here: `  stale approval:
   "<path>" does not exist here`.
 - One block for `claude`, then one for `codex`. A target that resolves is `<target>: <account>
@@ -4759,7 +4799,9 @@ usage error.
 **`alz account allow` and `alz account allow --remove`.** Text from the repository is quoted as
 §10.1 class 2 (`"<…>"`, every character other than printable ASCII as `\u{XXXX}`), `<root>` is
 the repository's real root with `~` for `$HOME`, and `<map>` is as above. A refusal is
-`error [account-allow] <text>` on standard error with exit 1, and changes nothing:
+`error [account-allow] <text>` on standard error with exit 1, and changes nothing. On Windows
+(planned) both refuse first, with the text of §7.13 "Account files and `alz account allow` on
+Windows" and exit 69. The refusals are:
 - `<command> must be run by a person at a terminal: <reasons>`, where `<command>` is `alz
   account allow` or `alz account allow --remove` and `<reasons>` joins with `; ` each that
   applies: `standard input is not a terminal`, `standard error is not the terminal that
