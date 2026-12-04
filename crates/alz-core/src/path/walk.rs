@@ -18,7 +18,7 @@
 
 use thiserror::Error;
 
-use super::AbsolutePath;
+use super::{AbsolutePath, PathStyle};
 use crate::account::{AccountFolders, Relation};
 
 /// Links followed before the walk gives up: the limit Linux itself uses.
@@ -44,9 +44,9 @@ enum Part {
     Name(Name),
 }
 
-/// The parts of `/`-separated text that holds no NUL: empty parts are left out.
-fn parts(text: &str) -> impl DoubleEndedIterator<Item = Part> + '_ {
-    text.split('/')
+/// The parts of text that holds no NUL, separated as `style` does: empty parts are left out.
+fn parts(style: PathStyle, text: &str) -> impl DoubleEndedIterator<Item = Part> + '_ {
+    text.split(move |character| style.is_separator(character))
         .filter(|part| !part.is_empty())
         .map(|part| match part {
             "." => Part::Current,
@@ -175,17 +175,19 @@ enum Intent {
 pub struct RealPathWalk<'f> {
     folders: &'f AccountFolders,
     intent: Intent,
-    /// What is resolved. Every name in it is a directory, not a link.
+    /// The root of the path the walk started from: its style and its volume. Every path the walk
+    /// builds is below it, so a Windows path stays on its drive or share.
+    root: AbsolutePath,
+    /// What is resolved below the root. Every name in it is a directory, not a link.
     real: Vec<Name>,
     /// What is left, the next part last.
     pending: Vec<Part>,
     links: u8,
 }
 
-/// The absolute path of names: `/` for none.
-fn path_of<'n>(names: impl IntoIterator<Item = &'n Name>) -> AbsolutePath {
-    let names = names.into_iter().map(Name::as_str).collect::<Vec<_>>();
-    AbsolutePath::from_checked(format!("/{}", names.join("/")))
+/// The absolute path of names below `root`: `root` itself for none.
+fn path_of<'n>(root: &AbsolutePath, names: impl IntoIterator<Item = &'n Name>) -> AbsolutePath {
+    root.below(names.into_iter().map(Name::as_str))
 }
 
 impl<'f> RealPathWalk<'f> {
@@ -207,7 +209,7 @@ impl<'f> RealPathWalk<'f> {
     fn begin(path: &AbsolutePath, folders: &'f AccountFolders, intent: Intent) -> Step<'f> {
         let pending = path
             .components()
-            .flat_map(parts)
+            .flat_map(|name| parts(path.style(), name))
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
@@ -215,6 +217,7 @@ impl<'f> RealPathWalk<'f> {
         Self {
             folders,
             intent,
+            root: path.root_of(),
             real: Vec::new(),
             pending,
             links: 0,
@@ -239,7 +242,7 @@ impl<'f> RealPathWalk<'f> {
     }
 
     fn ask(self, name: Name) -> Step<'f> {
-        let prefix = path_of(self.real.iter().chain([&name]));
+        let prefix = path_of(&self.root, self.real.iter().chain([&name]));
         match self.folders.relation(&prefix) {
             Some(relation) if relation.is_inside() => Step::Stopped(match self.intent {
                 Intent::Open => Stop::Refused(relation),
@@ -273,7 +276,7 @@ impl<'f> RealPathWalk<'f> {
     }
 
     fn finish(self) -> Step<'f> {
-        let path = path_of(self.real.iter());
+        let path = path_of(&self.root, self.real.iter());
         self.conclude(&path.clone(), Resolved::Existing(path))
     }
 }
@@ -319,8 +322,8 @@ impl<'f> Lstat<'f> {
                             Part::Current | Part::Parent => None,
                         }))
                         .collect();
-                    let existing = path_of(walk.real.iter());
-                    let whole = path_of(walk.real.iter().chain(below.iter()));
+                    let existing = path_of(&walk.root, walk.real.iter());
+                    let whole = path_of(&walk.root, walk.real.iter().chain(below.iter()));
                     walk.conclude(&whole, Resolved::Missing { existing, below })
                 }
             }
@@ -340,13 +343,32 @@ impl<'f> Readlink<'f> {
     pub fn answer(self, target: &LinkTarget) -> Step<'f> {
         let mut walk = self.walk;
         walk.links = walk.links.saturating_add(1);
-        if target.0.starts_with('/') {
-            walk.real.clear();
+        let style = walk.root.style();
+        let text = target.0.as_str();
+        match AbsolutePath::parse(text, style) {
+            // An absolute target starts at its own root: on Windows another drive or share.
+            Ok(absolute) => {
+                walk.root = absolute.root_of();
+                walk.real.clear();
+                let names = absolute
+                    .components()
+                    .flat_map(|name| parts(style, name))
+                    .collect::<Vec<_>>();
+                walk.pending.extend(names.into_iter().rev());
+            }
+            // A target from the root of the current volume (`\x`) starts at this walk's root.
+            Err(_not_absolute) if text.starts_with(|character| style.is_separator(character)) => {
+                walk.real.clear();
+                walk.pending.extend(parts(style, text).rev());
+            }
+            Err(_not_absolute) => walk.pending.extend(parts(style, text).rev()),
         }
-        walk.pending.extend(parts(&target.0).rev());
         walk.advance()
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod windows_tests;
