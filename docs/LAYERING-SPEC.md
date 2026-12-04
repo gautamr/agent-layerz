@@ -947,9 +947,9 @@ decision-53). A Windows build of alz locates and trusts the cache differently. E
 - A missing folder of the cache root is created with no security descriptor of its own, so it
   inherits the access control list of the folder above it.
 - alz trusts the cache root by its location. On Windows it checks neither the owner nor the mode
-  of the cache root or of an entry, and no `fstat` rule above applies there. The access control
-  list of `%LOCALAPPDATA%` grants full control to `SYSTEM`, `Administrators` and the user only, and
-  a new folder below it inherits that list (fact 7b). An owner check would refuse the cache in
+  of the cache root or of an entry, so the owner and mode rule above does not apply there. The
+  access control list of `%LOCALAPPDATA%` grants full control to `SYSTEM`, `Administrators` and
+  the user only, and a new folder below it inherits that list (fact 7b). An owner check would refuse the cache in
   every elevated session, where Windows makes `Administrators` the owner of a new folder, not the
   user (fact 7b). What a stranger could plant in an entry is still checked against `layer.lock`
   (§5.3) and against a fresh clone (above). macOS and Linux keep the owner and mode checks.
