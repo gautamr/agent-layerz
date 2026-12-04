@@ -267,7 +267,9 @@ component at a time from the repository root without following links (decision-2
 build writes whose entry, or any folder above it inside the repository, is a symbolic link is a
 collision, with the message `is a link or lies under one; alz never writes through a link`. An
 entry where the build writes a file that is not a regular file (a folder, a FIFO, a device) is a
-collision too, with the message `is not a regular file`. A link is never alz's own.
+collision too, with the message `is not a regular file`. A link is never alz's own. On Windows
+(planned) every reparse point is a link, and alz holds each folder above a path while it writes
+below it (§9.1 "Links on Windows").
 
 **Paths that differ only in case.** Generated paths, the paths on disk they are compared with,
 and protected paths (§4.5) are compared after case folding: two paths are the same when their NFD
@@ -3698,6 +3700,56 @@ folder").
 Both find real paths one component at a time, and check each resolved prefix before they look
 at the next one. So no name inside an account folder is looked at, even through a link
 (decision-27).
+
+**Links on Windows** (planned: TASK-175.7 for reads, TASK-175.8 for writes; decision-53). On
+Windows every reparse point counts as a link, wherever this spec says link. That covers a
+junction, a symbolic link to a file or a folder, a dangling one, and every other kind
+(`docs/windows-spike.md` fact 2a). A OneDrive Files On-Demand placeholder is a reparse point too,
+so a repository, layer or cache kept in a OneDrive folder may be refused as a link (UNVERIFIED: no
+such machine was tried, fact U4).
+- Each component of a path is opened by its full `\\?\` path without following a reparse point,
+  and checked on its handle. A handle with any reparse attribute is a link, and its type must be
+  the one expected (a folder or a regular file). Windows applies "do not follow" to the last
+  component of a path only, so every name is opened on its own (fact 2b).
+- Every rule for a link holds. The build never writes through one (§4.3), a layer's links are
+  skipped (§6), and a cache entry must not be one (§6).
+- On Unix, alz follows a link on the way to a layer's directory or a local `git:` source itself
+  and checks where it leads (§6). A Windows build refuses that link instead, with the error
+  `source`, no location: `layer directory for '<source>' lies under a link (a junction, a
+  symbolic link or another reparse point), which alz does not follow on Windows`. A caller that
+  uses the walk's own words says `layer '<source>' cannot be opened` (§6). The cache root follows
+  §6 "The layer cache on Windows".
+- While alz works below a folder, it holds a handle to that folder and to every folder above it
+  on the way. Each handle shares read access only, so no other process can rename, delete or
+  replace a folder on the way (facts 1a to 1c). alz removes a folder it holds only after it has
+  closed the handle.
+- alz checks the held folders again after it creates the first entry in a folder it holds, and
+  after each write or rename below such a folder. One that became a link stops the command with
+  an error, before any later rename. That error is `write` in a build (§4.3) and `cache`, `cannot
+  store '<source>' in the layer cache at <dir>`, in the cache (§6). "Limit on Windows" below says
+  what this check cannot see.
+
+**Limit on Windows** (decision-53; TASK-175.17 closes it). On Windows the walk refuses every link
+present in the tree and pins every name it holds. It does not fully stop a process that runs at
+the same time and can write to a folder alz has just created:
+- While that folder is empty, such a process can turn it into a junction. That needs only the
+  right to change the folder's attributes, and no share mode stops it (`docs/windows-spike.md`
+  fact 1d). A folder that holds an entry cannot become a junction (fact 1f).
+- alz creates the folder's first entry by path, so that entry can land wherever the junction
+  leads. A later rename by path can follow it there too, and replace an existing file there (fact
+  3a).
+- alz's check of the held folders (above) detects a junction that is still in place, and alz
+  then stops before any rename that would follow it. It does not detect a junction that was set
+  and removed again between the create and the check: Rust's standard library has no stable file
+  identity on Windows to compare (fact S1).
+- A process that can do this already has write access to the repository's folders, usually as
+  the same user. The case that matters is a sandboxed agent whose writes are confined to the
+  repository.
+- An open relative to the held folder refuses a folder that became a junction, and so closes the
+  gap (fact 1k). It needs foreign-function code, which only a vetted crate can bring (decision-27,
+  decision-46). TASK-175.17 adopts one under its own dependency decision, and this limit is
+  removed then. On macOS and Linux every entry is already opened relative to its folder
+  (decision-27), so they have no such gap.
 
 ### 9.2 Leak guard
 For layers with `visibility: public`:
