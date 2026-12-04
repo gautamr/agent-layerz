@@ -7,12 +7,10 @@
 //! refuse. Nothing is repaired.
 
 use std::io;
-use std::os::fd::OwnedFd;
+use std::path::Path;
 
 use alz_core::account::lies_within;
 use alz_core::path::AbsolutePath;
-use rustix::fs::{self, Mode, OFlags};
-use rustix::io::Errno;
 
 use super::files::{
     AccountFiles, FileStatus, Which, canonical, display, joined, parent, settled, weak_directory,
@@ -21,6 +19,9 @@ use super::files::{
 use super::home::Home;
 use super::ignore::IgnoreReason;
 use super::state_error::StateError;
+use crate::sys::{
+    FolderPermissions, ensure_child_folder, open_child_folder, open_folder_path_without_final_link,
+};
 
 /// Where the file is, as real paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,8 +80,8 @@ pub(super) fn place(files: &AccountFiles, create: bool) -> Result<Place, StateEr
 
 fn is_absent(error: &io::Error) -> bool {
     matches!(
-        error.raw_os_error().map(Errno::from_raw_os_error),
-        Some(Errno::NOENT | Errno::NOTDIR)
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
     )
 }
 
@@ -191,27 +192,14 @@ pub(crate) fn nearest_existing(
         .ok_or(StateError::FolderUnusable)
 }
 
-/// Each missing folder below `real_ancestor`, made with `mkdirat` and mode `0700` and opened with
-/// `O_NOFOLLOW`, so a link that appeared is never followed.
+/// Each missing folder below `real_ancestor`, made private to the owner (`0700`) and opened
+/// without following a link, so a link that appeared is never followed.
 pub(crate) fn make_folders(real_ancestor: &AbsolutePath, rest: &[String]) -> io::Result<()> {
-    let start = fs::open(
-        real_ancestor.as_str(),
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
+    let start = open_folder_path_without_final_link(Path::new(real_ancestor.as_str()))?;
     rest.iter()
-        .try_fold(start, |directory: OwnedFd, name| {
-            match fs::mkdirat(&directory, name.as_str(), Mode::RWXU) {
-                Ok(()) | Err(Errno::EXIST) => {}
-                Err(errno) => return Err(io::Error::from(errno)),
-            }
-            fs::openat(
-                &directory,
-                name.as_str(),
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(io::Error::from)
+        .try_fold(start, |directory, name| {
+            ensure_child_folder(&directory, name.as_str(), FolderPermissions::OwnerOnly)?;
+            open_child_folder(&directory, name.as_str()).map_err(io::Error::from)
         })
         .map(drop)
 }

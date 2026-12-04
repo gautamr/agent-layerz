@@ -5,7 +5,7 @@
 //! and its owner and mode are those of the handle that was read.
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt;
+use std::io;
 use std::path::Path;
 
 use alz_core::account::{
@@ -14,7 +14,6 @@ use alz_core::account::{
 use alz_core::path::AbsolutePath;
 use alz_core::yaml::Node;
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
-use rustix::io::Errno;
 
 use super::home::Home;
 use super::ignore::{DirectoryProblem, IgnoreReason};
@@ -22,6 +21,7 @@ use super::resolved::{ResolvedAllowState, ResolvedUserConfig};
 use crate::EnvSnapshot;
 use crate::fs::{ReadError, ReadOnlyDir, RepositoryPaths};
 use crate::resolve::folders::{account_folders, account_folders_at};
+use crate::sys::{effective_user, path_status};
 
 /// The most a file may hold (spec §7.13 "Both files").
 const CAP: usize = 1_048_576;
@@ -151,7 +151,7 @@ impl AccountFiles {
             env: env.clone(),
             repository,
             folders,
-            owner: Some(rustix::process::geteuid().as_raw()),
+            owner: effective_user(),
         }
     }
 
@@ -516,12 +516,16 @@ impl From<Lookup> for Stop {
 /// The real path of `path`: only the names on the way are looked at.
 pub(crate) fn canonical(path: &AbsolutePath) -> Result<AbsolutePath, Lookup> {
     std::fs::canonicalize(path.as_str())
-        .map_err(
-            |error| match error.raw_os_error().map(Errno::from_raw_os_error) {
-                Some(Errno::NOENT | Errno::NOTDIR) => Lookup::Missing,
-                Some(_) | None => Lookup::Unresolvable,
-            },
-        )
+        .map_err(|error| {
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) {
+                Lookup::Missing
+            } else {
+                Lookup::Unresolvable
+            }
+        })
         .and_then(|real| {
             real.to_str()
                 .and_then(|text| AbsolutePath::try_from(text).ok())
@@ -591,10 +595,12 @@ pub(super) fn weak_directory(
 }
 
 fn problem_with(directory: &AbsolutePath, owner: u32, below: bool) -> Option<DirectoryProblem> {
-    match std::fs::symlink_metadata(directory.as_str()) {
+    match path_status(Path::new(directory.as_str())) {
         Err(_) => Some(DirectoryProblem::CannotBeChecked),
-        Ok(status) if status.mode() & 0o022 != 0 => Some(DirectoryProblem::GroupOrOthersCanWrite),
-        Ok(status) if status.uid() == owner || (!below && status.uid() == 0) => None,
+        Ok(status) if status.writable_by_group_or_others() => {
+            Some(DirectoryProblem::GroupOrOthersCanWrite)
+        }
+        Ok(status) if status.owner() == owner || (!below && status.owner() == 0) => None,
         Ok(_) => Some(DirectoryProblem::NotOwned),
     }
 }
@@ -623,7 +629,7 @@ mod tests {
         let at = |relative: &str| {
             AbsolutePath::try_from(real.join(relative).to_str().expect("text")).expect("absolute")
         };
-        let owner = rustix::process::geteuid().as_raw();
+        let owner = crate::sys::effective_user().expect("a user id on Unix");
         let reason = weak_directory(
             &at("home/a/b"),
             &at("home"),

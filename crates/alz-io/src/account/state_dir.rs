@@ -11,20 +11,22 @@
 
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use alz_core::account::{AllowEntry, AllowFile, AllowState};
 use alz_core::path::AbsolutePath;
 use alz_core::{Stripped, Where};
-use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, Stat};
-use rustix::io::Errno;
 
 use super::files::{AccountFiles, FileStatus, Loaded, display, joined, settled};
 use super::resolved::ResolvedAllowState;
 use super::state_error::{StateError, allow_file_problem, ignored};
 use super::state_place::{Place, place};
+use crate::sys::{
+    EntryKind, FaultKind, FilePermissions, Handle, Status, Wait, child_status, create_child_file,
+    duplicate, into_file, open_child_file, open_folder_path_without_final_link, rename_child,
+    set_file_permissions, status_of, unlink_child,
+};
 
 /// The most `allowed.yaml` may hold (spec §7.13 "Both files").
 const CAP: usize = 1_048_576;
@@ -178,7 +180,7 @@ impl StateDir {
         &self,
         change: &AllowChange,
         first: &Place,
-        dir: &OwnedFd,
+        dir: &Handle,
         observe: &dyn Fn(Stage<'_>),
     ) -> Result<Updated, StateError> {
         // Read again, with the reader's own checks, now that nobody else is writing.
@@ -267,33 +269,23 @@ fn reads_back(text: &str, state: &AllowState) -> bool {
     }
 }
 
-fn open_dir(dir: &AbsolutePath) -> Result<OwnedFd, StateError> {
-    fs::open(
-        dir.as_str(),
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(StateError::from)
+fn open_dir(dir: &AbsolutePath) -> Result<Handle, StateError> {
+    open_folder_path_without_final_link(Path::new(dir.as_str())).map_err(StateError::from)
 }
 
 /// The file a link leads to, when alz may replace it: empty, `[]`, or starting with the header alz
 /// writes. Anything else may be somebody else's file. The result tells which file was read, so a
 /// swap before the rename is noticed.
-fn linked_identity(place: &Place) -> Result<Stat, StateError> {
+fn linked_identity(place: &Place) -> Result<Status, StateError> {
     let dir = open_dir(&place.dir)?;
-    let file = fs::openat(
-        &dir,
-        place.name.as_str(),
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_unreadable| StateError::LinkedElsewhere)?;
-    let status = fs::fstat(&file)?;
-    if FileType::from_raw_mode(status.st_mode) != FileType::RegularFile {
+    let file = open_child_file(&dir, place.name.as_str(), Wait::Allowed)
+        .map_err(|_unreadable| StateError::LinkedElsewhere)?;
+    let status = status_of(&file)?;
+    if status.kind() != EntryKind::RegularFile {
         return Err(StateError::LinkedElsewhere);
     }
     let mut bytes = Vec::new();
-    std::fs::File::from(file)
+    into_file(file)
         .take(u64::try_from(CAP).unwrap_or(u64::MAX).saturating_add(1))
         .read_to_end(&mut bytes)?;
     let text = std::str::from_utf8(&bytes).map_err(|_not_text| StateError::LinkedElsewhere)?;
@@ -308,22 +300,18 @@ fn linked_identity(place: &Place) -> Result<Stat, StateError> {
     }
 }
 
-fn same_file(left: &Stat, right: &Stat) -> bool {
-    left.st_dev == right.st_dev && left.st_ino == right.st_ino
-}
-
 /// The lock file, held. It is removed on drop, and only when it is still the file this run made.
 struct Lock<'a> {
-    dir: &'a OwnedFd,
+    dir: &'a Handle,
     name: String,
-    file: OwnedFd,
+    file: Handle,
 }
 
 impl<'a> Lock<'a> {
-    /// Creates `<name>.lock` with `O_CREAT|O_EXCL|O_NOFOLLOW` and mode `0600`; one that exists, a
-    /// link included, is polled every 50 ms until `wait` is over.
+    /// Creates `<name>.lock` exclusively, never through a link, private to the owner (`0600`); one
+    /// that exists, a link included, is polled every 50 ms until `wait` is over.
     fn acquire(
-        dir: &'a OwnedFd,
+        dir: &'a Handle,
         place: &Place,
         files: &AccountFiles,
         wait: Duration,
@@ -344,14 +332,9 @@ impl<'a> Lock<'a> {
         let deadline = Instant::now() + wait;
         let mut waited = false;
         loop {
-            match fs::openat(
-                dir,
-                name.as_str(),
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::RUSR | Mode::WUSR,
-            ) {
+            match create_child_file(dir, name.as_str()) {
                 Ok(file) => return Self::claim(dir, name, file),
-                Err(Errno::EXIST) => {
+                Err(fault) if fault.kind() == FaultKind::Exists => {
                     if Instant::now() >= deadline {
                         return Err(StateError::LockHeld(shown()));
                     }
@@ -361,16 +344,16 @@ impl<'a> Lock<'a> {
                     waited = true;
                     std::thread::sleep(POLL);
                 }
-                Err(errno) => return Err(StateError::LockUnusable(shown(), errno)),
+                Err(fault) => return Err(StateError::LockUnusable(shown(), fault)),
             }
         }
     }
 
     /// Writes the process id; a lock file that cannot be written is ours (`O_EXCL`) but unusable,
     /// so it is not left behind.
-    fn claim(dir: &'a OwnedFd, name: String, file: OwnedFd) -> Result<Self, StateError> {
+    fn claim(dir: &'a Handle, name: String, file: Handle) -> Result<Self, StateError> {
         let lock = Self { dir, name, file };
-        let mut handle = std::fs::File::from(lock.file.try_clone()?);
+        let mut handle = into_file(duplicate(&lock.file)?);
         writeln!(handle, "{}", std::process::id())?;
         Ok(lock)
     }
@@ -379,29 +362,30 @@ impl<'a> Lock<'a> {
 impl Drop for Lock<'_> {
     fn drop(&mut self) {
         let ours = match (
-            fs::fstat(&self.file),
-            fs::statat(self.dir, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW),
+            status_of(&self.file),
+            child_status(self.dir, self.name.as_str()),
         ) {
-            (Ok(mine), Ok(now)) => same_file(&mine, &now),
+            (Ok(mine), Ok(now)) => mine.id() == now.id(),
             (Err(_), _) | (_, Err(_)) => false,
         };
         if ours {
             // A lock file that cannot be removed is reported by the next run; nothing is forced,
             // and a destructor cannot fail.
-            match fs::unlinkat(self.dir, self.name.as_str(), AtFlags::empty()) {
+            match unlink_child(self.dir, self.name.as_str()) {
                 Ok(()) | Err(_) => {}
             }
         }
     }
 }
 
-/// A temporary file in the folder (`O_EXCL|O_NOFOLLOW`, mode `0600` whatever the umask), written
+/// A temporary file in the folder (created exclusively, never through a link, mode `0600`
+/// whatever the umask), written
 /// in full, flushed and renamed over the file. Any failure removes the temporary file.
 fn write_through_temp(
-    dir: &OwnedFd,
+    dir: &Handle,
     place: &Place,
     text: &str,
-    expected: Option<&Stat>,
+    expected: Option<&Status>,
     observe: &dyn Fn(Stage<'_>),
 ) -> Result<(), StateError> {
     let temp = format!(
@@ -417,10 +401,8 @@ fn write_through_temp(
         // A link's target was checked when it was read: it must still be that file.
         match expected {
             Some(read) => {
-                let now = fs::statat(dir, place.name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?;
-                if same_file(read, &now)
-                    && FileType::from_raw_mode(now.st_mode) == FileType::RegularFile
-                {
+                let now = child_status(dir, place.name.as_str())?;
+                if read.id() == now.id() && now.kind() == EntryKind::RegularFile {
                     Ok(())
                 } else {
                     Err(StateError::TargetChanged)
@@ -428,26 +410,21 @@ fn write_through_temp(
             }
             None => Ok(()),
         }?;
-        fs::renameat(dir, temp.as_str(), dir, place.name.as_str()).map_err(StateError::from)
+        rename_child(dir, temp.as_str(), place.name.as_str()).map_err(StateError::from)
     });
     if outcome.is_err() {
         // The temporary file may never have been created; nothing else can be done about it.
-        match fs::unlinkat(dir, temp.as_str(), AtFlags::empty()) {
+        match unlink_child(dir, temp.as_str()) {
             Ok(()) | Err(_) => {}
         }
     }
     outcome
 }
 
-fn fill_temp(dir: &OwnedFd, temp: &str, text: &str) -> Result<(), StateError> {
-    let file = fs::openat(
-        dir,
-        temp,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
-    let mut handle = std::fs::File::from(file);
+fn fill_temp(dir: &Handle, temp: &str, text: &str) -> Result<(), StateError> {
+    let file = create_child_file(dir, temp)?;
+    set_file_permissions(&file, FilePermissions::OwnerOnly)?;
+    let mut handle = into_file(file);
     handle.write_all(text.as_bytes())?;
     handle.sync_all()?;
     Ok(())

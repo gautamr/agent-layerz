@@ -1,23 +1,21 @@
 //! A directory that can be read and never written (decision-27, doc-6 §3.4).
 
-use std::os::fd::OwnedFd;
 use std::path::Path;
 
 use alz_core::layer::{LayerScan, Purpose};
 use alz_core::path::{AbsolutePath, SafeRelPath};
-use rustix::fs::{self, Mode, OFlags};
-use rustix::io::Errno;
 
 use crate::fs::read_below::{ReadFile, read_file_below, read_segments_below};
 use crate::fs::read_error::ReadError;
 use crate::fs::scan::scan_layer;
+use crate::sys::{FaultKind, Handle, open_folder_path};
 
 /// A handle on a directory the person named, such as the working directory or `--layer <path>`.
 /// It has no method that writes, creates or removes anything. A name inside it is opened relative
 /// to the handle and never through a link.
 #[derive(Debug)]
 pub struct ReadOnlyDir {
-    handle: OwnedFd,
+    handle: Handle,
 }
 
 impl ReadOnlyDir {
@@ -29,16 +27,15 @@ impl ReadOnlyDir {
     /// [`ReadError::Missing`] when `path` does not exist or is not a directory, and
     /// [`ReadError::Io`] for any other failure.
     pub fn open(path: &Path) -> Result<Self, ReadError> {
-        fs::open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map(|handle| Self { handle })
-        .map_err(|errno| match errno {
-            Errno::NOENT | Errno::NOTDIR => ReadError::Missing,
-            other => ReadError::Io(other.into()),
-        })
+        open_folder_path(path)
+            .map(|handle| Self { handle })
+            .map_err(|fault| {
+                if matches!(fault.kind(), FaultKind::Missing | FaultKind::NotAFolder) {
+                    ReadError::Missing
+                } else {
+                    ReadError::Io(fault.into())
+                }
+            })
     }
 
     /// Reads the regular file at `path` below the directory, at most `cap` bytes, through no

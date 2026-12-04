@@ -2,11 +2,11 @@
 //! §9.4 "Writing"). git follows a link at the file it writes (`docs/target-facts.md` §11), so
 //! these probes run right before and again right after each write.
 
-use std::os::fd::OwnedFd;
-
 use alz_core::identity::{Blocker, GitConfigPlace};
-use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
-use rustix::io::Errno;
+
+use crate::sys::{
+    EntryKind, FaultKind, FileId, Handle, child_status, open_child_folder, status_of,
+};
 
 /// What was true of `.git` and `.git/config` when they were checked before a write: `.git` is a
 /// real directory, of this device and inode, and `.git/config` is absent or a regular file. It
@@ -26,60 +26,49 @@ pub enum Changed {
     Config,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileId {
-    device: i128,
-    inode: i128,
-}
-
 /// `.git` opened, and what is in it.
 struct Inspected {
     git: FileId,
 }
 
 /// Looks at `.git` of `root`, then at `config` inside the handle that was opened.
-fn inspect(root: &OwnedFd) -> Result<Inspected, Blocker> {
-    let git = match fs::openat(
-        root,
-        ".git",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
+fn inspect(root: &Handle) -> Result<Inspected, Blocker> {
+    let git = match open_child_folder(root, ".git") {
         Ok(handle) => handle,
-        Err(Errno::NOENT) => return Err(Blocker::NotTopLevel),
-        Err(Errno::LOOP | Errno::NOTDIR) => return Err(Blocker::GitNotADirectory),
-        Err(_) => return Err(Blocker::Uninspectable),
+        Err(fault) => {
+            return Err(match fault.kind() {
+                FaultKind::Missing => Blocker::NotTopLevel,
+                FaultKind::Link | FaultKind::NotAFolder => Blocker::GitNotADirectory,
+                FaultKind::Exists
+                | FaultKind::NotEmpty
+                | FaultKind::IsAFolder
+                | FaultKind::NoSuchDevice
+                | FaultKind::Unsupported
+                | FaultKind::Other => Blocker::Uninspectable,
+            });
+        }
     };
-    let status = fs::fstat(&git).or(Err(Blocker::Uninspectable))?;
+    let status = status_of(&git).or(Err(Blocker::Uninspectable))?;
     config_is_plain(&git)?;
-    Ok(Inspected {
-        git: FileId {
-            device: i128::from(status.st_dev),
-            inode: i128::from(status.st_ino),
-        },
-    })
+    Ok(Inspected { git: status.id() })
 }
 
 /// `config` in the `.git` folder `git` is absent or a regular file.
-fn config_is_plain(git: &OwnedFd) -> Result<(), Blocker> {
-    match fs::statat(git, "config", AtFlags::SYMLINK_NOFOLLOW) {
-        Err(Errno::NOENT) => Ok(()),
+fn config_is_plain(git: &Handle) -> Result<(), Blocker> {
+    match child_status(git, "config") {
+        Err(fault) if fault.kind() == FaultKind::Missing => Ok(()),
         Err(_) => Err(Blocker::Uninspectable),
-        Ok(status) => match FileType::from_raw_mode(status.st_mode) {
-            FileType::RegularFile => Ok(()),
-            FileType::Symlink
-            | FileType::Directory
-            | FileType::Fifo
-            | FileType::Socket
-            | FileType::CharacterDevice
-            | FileType::BlockDevice
-            | FileType::Unknown => Err(Blocker::ConfigNotRegular),
+        Ok(status) => match status.kind() {
+            EntryKind::RegularFile => Ok(()),
+            EntryKind::Link | EntryKind::Folder | EntryKind::Other => {
+                Err(Blocker::ConfigNotRegular)
+            }
         },
     }
 }
 
 /// The place for `root`'s `.git/config`.
-pub(super) fn place(root: &OwnedFd) -> GitConfigPlace {
+pub(super) fn place(root: &Handle) -> GitConfigPlace {
     match inspect(root) {
         Ok(_) => GitConfigPlace::Writable,
         Err(blocker) => GitConfigPlace::Blocked(blocker),
@@ -87,12 +76,12 @@ pub(super) fn place(root: &OwnedFd) -> GitConfigPlace {
 }
 
 /// Checks the place before a write and remembers `.git`.
-pub(super) fn seal(root: &OwnedFd) -> Result<GitConfigSeal, Blocker> {
+pub(super) fn seal(root: &Handle) -> Result<GitConfigSeal, Blocker> {
     inspect(root).map(|inspected| GitConfigSeal { git: inspected.git })
 }
 
 /// Checks the place again after a write.
-pub(super) fn verify(root: &OwnedFd, seal: GitConfigSeal) -> Result<(), Changed> {
+pub(super) fn verify(root: &Handle, seal: GitConfigSeal) -> Result<(), Changed> {
     match inspect(root) {
         Ok(now) if now.git == seal.git => Ok(()),
         Ok(_) | Err(Blocker::NotTopLevel | Blocker::GitNotADirectory) => Err(Changed::Git),

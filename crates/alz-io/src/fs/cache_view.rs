@@ -3,26 +3,23 @@
 //! that writes, creates or removes anything, so a resolution that holds only this cannot change the
 //! cache.
 
-use std::os::fd::OwnedFd;
-
 use alz_core::account::{AccountFolders, IndexEntry, MissReason, lies_within};
 use alz_core::cache::{CacheBase, CacheLocation, DirKey, EntryName};
 use alz_core::lock::ObjectId;
 use alz_core::path::AbsolutePath;
 
-use rustix::fs::{self, Mode};
-
-use crate::fs::cache_dir::{entry_below, index_below, is_private, joined};
+use crate::fs::cache_dir::{entry_below, index_below, joined};
 use crate::fs::cache_error::CacheError;
 use crate::fs::dir::Dir;
 use crate::fs::walk::find;
 use crate::fs::walk_error::WalkError;
+use crate::sys::{Handle, status_of};
 
 /// A read-only handle on the cache root, or the knowledge that there is none yet. A root that does
 /// not exist holds no entry, so every read of an entry is a miss.
 #[derive(Debug)]
 pub struct CacheView {
-    handle: Option<OwnedFd>,
+    handle: Option<Handle>,
 }
 
 /// Where the cache is, for the checks that need the file system: the root, and the default root
@@ -83,10 +80,8 @@ impl CacheView {
         // The root that is kept is held to the rule of §6: what a stranger can write there would be
         // read as a layer. A root that does not exist holds nothing, so there is nothing to check.
         let handle = found.below.is_empty().then_some(found.handle);
-        match handle.as_ref().map(fs::fstat) {
-            Some(Ok(status)) if !is_private(status.st_uid, Mode::from_raw_mode(status.st_mode)) => {
-                Err(MissReason::Unreadable)
-            }
+        match handle.as_ref().map(status_of) {
+            Some(Ok(status)) if !status.is_private() => Err(MissReason::Unreadable),
             Some(Err(_unreadable)) => Err(MissReason::Unreadable),
             Some(Ok(_)) | None => Ok(Self { handle }),
         }

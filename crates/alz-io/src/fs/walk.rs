@@ -3,27 +3,28 @@
 //!
 //! The walk asks for one `lstat` or `readlink` at a time. Each is made relative to a handle on
 //! the folder that holds the name (`fstatat` with `AT_SYMLINK_NOFOLLOW`, `readlinkat`), and the
-//! handles are opened lazily, one `openat(O_DIRECTORY | O_NOFOLLOW)` per component, only for a
-//! folder that something below it is asked about or that ends the walk. The walk refuses a name
+//! handles are opened lazily, one child folder opened without following a link per component,
+//! only for a folder that something below it is asked about or that ends the walk. The walk refuses a name
 //! inside an account folder before it asks, so no call is made there; a folder that only touches
 //! one (the home folder, or a folder above it) is never opened as the end of a walk that is
 //! refused, because the refusal comes before the handle is returned.
 
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
 
 use alz_core::account::{AccountFolders, Relation};
 use alz_core::path::{AbsolutePath, Entry, LinkTarget, Name, RealPathWalk, Resolved, Step, Stop};
-use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
-use rustix::io::Errno;
 
 use crate::fs::walk_error::WalkError;
+use crate::sys::{
+    EntryKind, Fault, FaultKind, Handle, child_status, open_child_folder, open_root_folder,
+    read_child_link,
+};
 
 /// Where a walk ended: a handle on the deepest folder that exists, its real path, and the names
 /// below it that do not exist yet.
 #[derive(Debug)]
 pub(super) struct Found {
-    pub(super) handle: OwnedFd,
+    pub(super) handle: Handle,
     pub(super) existing: AbsolutePath,
     pub(super) below: Vec<Name>,
 }
@@ -80,26 +81,22 @@ pub(crate) fn locate(path: &AbsolutePath, folders: &AccountFolders) -> Result<Lo
 /// The folders opened so far, outermost first: a cache of handles for the prefix that was last
 /// asked about, so each component is opened once.
 struct Chain {
-    root: OwnedFd,
-    opened: Vec<(String, OwnedFd)>,
+    root: Handle,
+    opened: Vec<(String, Handle)>,
 }
 
 impl Chain {
     fn at_root() -> Result<Self, WalkError> {
-        fs::open(
-            "/",
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map(|root| Self {
-            root,
-            opened: Vec::new(),
-        })
-        .map_err(io_error)
+        open_root_folder()
+            .map(|root| Self {
+                root,
+                opened: Vec::new(),
+            })
+            .map_err(io_error)
     }
 
     /// The handle of the innermost opened folder.
-    fn current(&self) -> &OwnedFd {
+    fn current(&self) -> &Handle {
         self.opened.last().map_or(&self.root, |(_, handle)| handle)
     }
 
@@ -122,7 +119,7 @@ impl Chain {
     }
 
     /// The handle of the folder `path`, which the walk found to be a real folder.
-    fn into_handle_of(mut self, path: &AbsolutePath) -> Result<OwnedFd, WalkError> {
+    fn into_handle_of(mut self, path: &AbsolutePath) -> Result<Handle, WalkError> {
         let names: Vec<&str> = path.components().collect();
         self.align(&names)?;
         Ok(self.opened.pop().map_or(self.root, |(_, handle)| handle))
@@ -132,19 +129,14 @@ impl Chain {
     fn lstat(&mut self, path: &AbsolutePath) -> Result<Entry, WalkError> {
         let (parent, name) = split(path)?;
         self.align(&parent)?;
-        match fs::statat(self.current(), name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(status) => Ok(match FileType::from_raw_mode(status.st_mode) {
-                FileType::Directory => Entry::Directory,
-                FileType::Symlink => Entry::Link,
-                FileType::RegularFile
-                | FileType::Fifo
-                | FileType::Socket
-                | FileType::CharacterDevice
-                | FileType::BlockDevice
-                | FileType::Unknown => Entry::Other,
+        match child_status(self.current(), name) {
+            Ok(status) => Ok(match status.kind() {
+                EntryKind::Folder => Entry::Directory,
+                EntryKind::Link => Entry::Link,
+                EntryKind::RegularFile | EntryKind::Other => Entry::Other,
             }),
-            Err(Errno::NOENT) => Ok(Entry::Missing),
-            Err(errno) => Err(io_error(errno)),
+            Err(fault) if fault.kind() == FaultKind::Missing => Ok(Entry::Missing),
+            Err(fault) => Err(io_error(fault)),
         }
     }
 
@@ -152,9 +144,7 @@ impl Chain {
     fn readlink(&mut self, path: &AbsolutePath) -> Result<LinkTarget, WalkError> {
         let (parent, name) = split(path)?;
         self.align(&parent)?;
-        let target = fs::readlinkat(self.current(), name, Vec::new())
-            .map_err(io_error)?
-            .into_string()
+        let target = String::from_utf8(read_child_link(self.current(), name).map_err(io_error)?)
             .map_err(|_not_text| not_text())?;
         LinkTarget::try_from(target.as_str()).map_err(|_empty| not_text())
     }
@@ -167,8 +157,8 @@ fn not_text() -> WalkError {
     ))
 }
 
-fn io_error(errno: Errno) -> WalkError {
-    WalkError::Io(errno.into())
+fn io_error(fault: Fault) -> WalkError {
+    WalkError::Io(fault.into())
 }
 
 /// The folder names above the last name of `path`, and that name. The walk never asks about `/`.
@@ -180,17 +170,16 @@ fn split(path: &AbsolutePath) -> Result<(Vec<&str>, &str), WalkError> {
         .ok_or(WalkError::NotADirectory)
 }
 
-fn open_folder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, WalkError> {
-    fs::openat(
-        parent.as_fd(),
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|errno| match errno {
-        Errno::NOENT => WalkError::Missing,
-        Errno::LOOP | Errno::NOTDIR => WalkError::NotADirectory,
-        other => io_error(other),
+fn open_folder(parent: &Handle, name: &str) -> Result<Handle, WalkError> {
+    open_child_folder(parent, name).map_err(|fault| {
+        let kind = fault.kind();
+        if kind == FaultKind::Missing {
+            WalkError::Missing
+        } else if matches!(kind, FaultKind::Link | FaultKind::NotAFolder) {
+            WalkError::NotADirectory
+        } else {
+            io_error(fault)
+        }
     })
 }
 

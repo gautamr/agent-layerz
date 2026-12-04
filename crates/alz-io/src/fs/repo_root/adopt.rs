@@ -5,19 +5,17 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::os::fd::OwnedFd;
 
 use alz_core::adopt::{AdoptionPlan, Move, NativeFile};
 use alz_core::layer::LayerContents;
 use alz_core::path::{SafeRelPath, SafeRelPathError};
 use alz_core::render::write_plan::Observed;
-use rustix::fs::{self, AtFlags};
-use rustix::io::Errno;
 
 use crate::fs::repo_root::create::create_new;
 use crate::fs::repo_root::error::RepoError;
 use crate::fs::repo_root::probe::{Below, folder_at, probe};
 use crate::fs::repo_root::write::{delete_file, folder_for, prune, write_file};
+use crate::sys::{FaultKind, Handle, link_child, unlink_child};
 
 /// What the plan was made from: the bytes of every file it moves or removes, of `layer.yaml`, and
 /// the files the repo layer had.
@@ -37,7 +35,7 @@ const MANIFEST: &str = "layer.yaml";
 /// Checks the whole plan against the repository, then applies it: layer files, moves, removals,
 /// the folders they left empty, and the manifest.
 pub(super) fn apply(
-    root: &OwnedFd,
+    root: &Handle,
     plan: &AdoptionPlan,
     basis: &AdoptionBasis<'_>,
 ) -> Result<(), RepoError> {
@@ -108,7 +106,7 @@ fn native<'a>(basis: &AdoptionBasis<'a>, path: &SafeRelPath) -> Result<&'a Nativ
 }
 
 /// Fails with [`RepoError::Exists`] unless nothing is at `path`.
-fn require_absent(root: &OwnedFd, path: &SafeRelPath) -> Result<(), RepoError> {
+fn require_absent(root: &Handle, path: &SafeRelPath) -> Result<(), RepoError> {
     match probe(root, path)? {
         Observed::Absent => Ok(()),
         Observed::Regular { .. } | Observed::Link | Observed::NotRegular | Observed::TooLarge => {
@@ -118,7 +116,7 @@ fn require_absent(root: &OwnedFd, path: &SafeRelPath) -> Result<(), RepoError> {
 }
 
 /// Fails with [`RepoError::Changed`] unless `path` is a regular file holding exactly `bytes`.
-fn require_bytes(root: &OwnedFd, path: &SafeRelPath, bytes: &[u8]) -> Result<(), RepoError> {
+fn require_bytes(root: &Handle, path: &SafeRelPath, bytes: &[u8]) -> Result<(), RepoError> {
     match probe(root, path)? {
         Observed::Regular { bytes: found, .. } if found == bytes => Ok(()),
         Observed::Regular { .. }
@@ -132,7 +130,7 @@ fn require_bytes(root: &OwnedFd, path: &SafeRelPath, bytes: &[u8]) -> Result<(),
 /// Moves the file `from` to `to`, which does not exist: linked to its new name, which fails when
 /// anything is there, then unlinked from the old one. The file keeps its mode, and no link is
 /// followed.
-fn move_file(root: &OwnedFd, from: &SafeRelPath, to: &SafeRelPath) -> Result<(), RepoError> {
+fn move_file(root: &Handle, from: &SafeRelPath, to: &SafeRelPath) -> Result<(), RepoError> {
     let segments: Vec<&str> = from.segments().collect();
     let targets: Vec<&str> = to.segments().collect();
     let (Some((name, parents)), Some((target, target_parents))) =
@@ -147,12 +145,13 @@ fn move_file(root: &OwnedFd, from: &SafeRelPath, to: &SafeRelPath) -> Result<(),
         Below::Stop(_) => return Err(RepoError::changed(from)),
     };
     let destination = folder_for(root, target_parents, to)?;
-    fs::linkat(&source, *name, &destination, *target, AtFlags::empty()).map_err(
-        |errno| match errno {
-            Errno::EXIST => RepoError::exists(to),
-            other => RepoError::io("writing", to, io::Error::from(other)),
-        },
-    )?;
-    fs::unlinkat(&source, *name, AtFlags::empty())
-        .map_err(|errno| RepoError::io("removing", from, io::Error::from(errno)))
+    link_child(&source, *name, &destination, *target).map_err(|fault| {
+        if fault.kind() == FaultKind::Exists {
+            RepoError::exists(to)
+        } else {
+            RepoError::io("writing", to, io::Error::from(fault))
+        }
+    })?;
+    unlink_child(&source, *name)
+        .map_err(|fault| RepoError::io("removing", from, io::Error::from(fault)))
 }

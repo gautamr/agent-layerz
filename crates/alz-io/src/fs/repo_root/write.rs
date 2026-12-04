@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
-use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use alz_core::path::SafeRelPath;
@@ -11,12 +10,15 @@ use alz_core::render::tree::FileMode;
 use alz_core::render::write_plan::{
     Change, ClearPlan, Observed, gitattributes_path, gitignore_path, lock_path,
 };
-use rustix::fs::{self, AtFlags, Mode, OFlags};
-use rustix::io::Errno;
 
 use crate::fs::repo_root::create::create_file;
 use crate::fs::repo_root::error::RepoError;
 use crate::fs::repo_root::probe::{Below, folder_at, probe, step_into};
+use crate::sys::{
+    FaultKind, FilePermissions, FolderPermissions, Handle, create_child_file, duplicate,
+    ensure_child_folder, into_file, remove_child_folder, rename_child, set_file_permissions,
+    unlink_child,
+};
 
 /// Counts the temporary files this process has made, so two never share a name.
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
@@ -50,7 +52,7 @@ pub struct Applied {
 /// Applies `plan` below `root`: each create and update, then each delete, the folders the deletes
 /// left empty, `.gitignore`, `.gitattributes`, and `layer.lock` last. It stops at the first failure, so a lock is
 /// written only after every file before it was.
-pub(super) fn apply(root: &OwnedFd, plan: &ClearPlan) -> Result<Applied, RepoError> {
+pub(super) fn apply(root: &Handle, plan: &ClearPlan) -> Result<Applied, RepoError> {
     let applied =
         plan.changes()
             .iter()
@@ -144,7 +146,7 @@ enum Expect {
 /// that was edited, replaced by a link or another entry, or (for an update) removed since the
 /// plan is [`RepoError::Changed`], and nothing more is written.
 fn require_unchanged(
-    root: &OwnedFd,
+    root: &Handle,
     path: &SafeRelPath,
     observed: &[u8],
     expect: Expect,
@@ -167,18 +169,15 @@ fn require_unchanged(
 /// `O_NOFOLLOW`. A step that is a link or not a folder means the repository changed since the
 /// plan.
 pub(super) fn folder_for(
-    root: &OwnedFd,
+    root: &Handle,
     parents: &[&str],
     path: &SafeRelPath,
-) -> Result<OwnedFd, RepoError> {
+) -> Result<Handle, RepoError> {
     parents.iter().try_fold(
-        root.try_clone()
-            .map_err(|e| RepoError::io("writing", path, e))?,
+        duplicate(root).map_err(|e| RepoError::io("writing", path, e))?,
         |directory, segment| {
-            match fs::mkdirat(&directory, *segment, Mode::from_raw_mode(0o777)) {
-                Ok(()) | Err(Errno::EXIST) => {}
-                Err(errno) => return Err(RepoError::io("writing", path, errno.into())),
-            }
+            ensure_child_folder(&directory, *segment, FolderPermissions::PlatformDefault)
+                .map_err(|fault| RepoError::io("writing", path, fault.into()))?;
             match step_into(&directory, *segment).map_err(|e| RepoError::io("writing", path, e))? {
                 Below::Folder(handle) => Ok(handle),
                 Below::Stop(_) => Err(RepoError::changed(path)),
@@ -191,7 +190,7 @@ pub(super) fn folder_for(
 /// the umask, synced, and renamed over the path. The temporary file is removed when anything
 /// fails, so no partial file is left under the real name.
 pub(super) fn write_file(
-    root: &OwnedFd,
+    root: &Handle,
     path: &SafeRelPath,
     bytes: &[u8],
     executable: bool,
@@ -204,14 +203,14 @@ pub(super) fn write_file(
     let temporary = temporary_name();
     let failed = |source: io::Error| RepoError::io("writing", path, source);
     let written = write_temporary(&directory, &temporary, bytes, executable).and_then(|()| {
-        fs::renameat(&directory, temporary.as_str(), &directory, *name).map_err(io::Error::from)
+        rename_child(&directory, temporary.as_str(), *name).map_err(io::Error::from)
     });
     match written {
         Ok(()) => Ok(()),
         Err(source) => {
             // The temporary file is removed on a best-effort basis: the error that is reported is
             // the first one.
-            match fs::unlinkat(&directory, temporary.as_str(), AtFlags::empty()) {
+            match unlink_child(&directory, temporary.as_str()) {
                 Ok(()) | Err(_) => {}
             }
             Err(failed(source))
@@ -220,29 +219,21 @@ pub(super) fn write_file(
 }
 
 pub(super) fn write_temporary(
-    directory: &OwnedFd,
+    directory: &Handle,
     temporary: &str,
     bytes: &[u8],
     executable: bool,
 ) -> io::Result<()> {
-    let handle = fs::openat(
-        directory,
-        temporary,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    fs::fchmod(
-        &handle,
-        Mode::from_raw_mode(if executable { 0o755 } else { 0o644 }),
-    )?;
-    let mut file = std::fs::File::from(handle);
+    let handle = create_child_file(directory, temporary)?;
+    set_file_permissions(&handle, FilePermissions::shared(executable))?;
+    let mut file = into_file(handle);
     file.write_all(bytes)?;
     file.sync_all()
 }
 
 /// Deletes the file `path`. A missing folder or file is nothing to delete; a link or other
 /// entry above it means the repository changed since the plan, and nothing is removed through it.
-pub(super) fn delete_file(root: &OwnedFd, path: &SafeRelPath) -> Result<(), RepoError> {
+pub(super) fn delete_file(root: &Handle, path: &SafeRelPath) -> Result<(), RepoError> {
     let segments: Vec<&str> = path.segments().collect();
     let Some((name, parents)) = segments.split_last() else {
         return Ok(());
@@ -250,9 +241,10 @@ pub(super) fn delete_file(root: &OwnedFd, path: &SafeRelPath) -> Result<(), Repo
     let failed = |source: io::Error| RepoError::io("removing", path, source);
     match folder_at(root, parents.iter().copied()).map_err(failed)? {
         Below::Stop(_) => Ok(()),
-        Below::Folder(directory) => match fs::unlinkat(&directory, *name, AtFlags::empty()) {
-            Ok(()) | Err(Errno::NOENT) => Ok(()),
-            Err(errno) => Err(failed(errno.into())),
+        Below::Folder(directory) => match unlink_child(&directory, *name) {
+            Ok(()) => Ok(()),
+            Err(fault) if fault.kind() == FaultKind::Missing => Ok(()),
+            Err(fault) => Err(failed(fault.into())),
         },
     }
 }
@@ -260,7 +252,7 @@ pub(super) fn delete_file(root: &OwnedFd, path: &SafeRelPath) -> Result<(), Repo
 /// Removes the folders above the deleted paths that are empty, deepest first, up to the root,
 /// which stays. `rmdir` removes an empty folder only, and a link is not one.
 pub(super) fn prune<'a>(
-    root: &OwnedFd,
+    root: &Handle,
     deleted: impl Iterator<Item = &'a SafeRelPath>,
 ) -> Result<(), RepoError> {
     let folders: BTreeSet<(std::cmp::Reverse<usize>, String)> = deleted
@@ -283,11 +275,20 @@ pub(super) fn prune<'a>(
         let failed = |source: io::Error| RepoError::io("removing", &path, source);
         match folder_at(root, parents.iter().copied()).map_err(failed)? {
             Below::Stop(_) => Ok(()),
-            Below::Folder(directory) => match fs::unlinkat(&directory, *name, AtFlags::REMOVEDIR) {
-                Ok(()) | Err(Errno::NOENT | Errno::NOTEMPTY | Errno::EXIST | Errno::NOTDIR) => {
+            Below::Folder(directory) => match remove_child_folder(&directory, *name) {
+                Ok(()) => Ok(()),
+                Err(fault)
+                    if matches!(
+                        fault.kind(),
+                        FaultKind::Missing
+                            | FaultKind::NotEmpty
+                            | FaultKind::Exists
+                            | FaultKind::NotAFolder
+                    ) =>
+                {
                     Ok(())
                 }
-                Err(errno) => Err(failed(errno.into())),
+                Err(fault) => Err(failed(fault.into())),
             },
         }
     })

@@ -28,6 +28,7 @@ use crate::EnvSnapshot;
 use crate::fs::dir::Dir;
 use crate::fs::walk_error::WalkError;
 use crate::resolve::folders::account_folders;
+use crate::sys::same_folder;
 
 pub use adopt::AdoptionBasis;
 pub use error::RepoError;
@@ -234,9 +235,7 @@ impl RepoRoot {
     ///
     /// The error of looking at either folder.
     pub fn is_this_folder(&self, path: &std::path::Path) -> std::io::Result<bool> {
-        let mine = rustix::fs::fstat(self.root.handle())?;
-        let theirs = rustix::fs::stat(path)?;
-        Ok(mine.st_dev == theirs.st_dev && mine.st_ino == theirs.st_ino)
+        same_folder(self.root.handle(), path).map_err(std::io::Error::from)
     }
 
     /// Every file named `name` anywhere in the repository, in path order, found without following
