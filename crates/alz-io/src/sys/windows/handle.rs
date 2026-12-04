@@ -15,6 +15,10 @@ pub(crate) fn duplicate(handle: &Handle) -> io::Result<Handle> {
 }
 
 /// The handle as a file, to read or write it.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the signature is the platform seam's; the handle has no value here"
+)]
 pub(crate) fn into_file(handle: Handle) -> File {
     match handle {}
 }
