@@ -214,6 +214,8 @@ mod tests {
     /// Spec §9.1: the contents of `.env*` files are never read. Files that nobody may read (mode
     /// 0000) sit in the repository; a build and a check still succeed, print
     /// no word of them, and leave every byte and mode of those files as they were.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn env_files_are_never_read_so_unreadable_ones_change_nothing() {
         let world = World::buildable();

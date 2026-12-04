@@ -4,6 +4,9 @@
 //! not the named one, and `AGENTS.md` does not tell their agent to refuse to commit. Every run has
 //! its own `HOME`; the global git config holds another identity, which no output may print.
 
+// Unix only: the stand-in `git` is a shell script (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

@@ -189,6 +189,8 @@ mod tests {
         assert_eq!((run.code, run.stderr.as_str()), (1, NOT_REGULAR));
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_layer_yaml_that_is_a_pipe_is_refused_without_blocking() {
         let directory = scratch();
@@ -374,6 +376,8 @@ mod tests {
         );
     }
 
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_lock_that_is_a_link_or_a_pipe_is_the_error_lock_and_never_blocks() {
         for plant in [

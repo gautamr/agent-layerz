@@ -135,11 +135,15 @@ mod tests {
         }
 
         /// A `git` first on `PATH` that records every call in `bin/calls`, then runs the real one.
+        // Unix only: a stand-in program that is a shell script (TASK-175.11).
+        #[cfg(unix)]
         fn record_git_calls(&self) {
             self.stand_in("echo \"$@\" >> \"$CALLS\"");
         }
 
         /// A stand-in `git` that runs `before`, then the real git with the same arguments.
+        // Unix only: executable shell scripts (TASK-175.11).
+        #[cfg(unix)]
         fn stand_in(&self, before: &str) {
             let real = Command::new("sh")
                 .args(["-c", "command -v git"])
@@ -379,6 +383,8 @@ mod tests {
         run.never_names_the_wrong_value();
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_put_at_the_config_file_during_the_write_is_an_error_and_exit_1() {
         let workspace = Workspace::new();
@@ -444,6 +450,8 @@ mod tests {
         );
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn skip_identity_passes_and_starts_no_git() {
         let workspace = Workspace::new();
@@ -455,6 +463,8 @@ mod tests {
         assert!(!workspace.git_was_called(), "no git command ran");
     }
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn check_fails_when_git_cannot_be_used() {
         let workspace = Workspace::new();
@@ -550,6 +560,8 @@ mod tests {
 
     // --- no declaration -----------------------------------------------------------------------
 
+    // Unix only: a stand-in program that is a shell script (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn without_a_declared_identity_init_build_and_check_run_no_git_and_print_no_identity_line() {
         let workspace = Workspace::new();

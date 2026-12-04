@@ -225,6 +225,8 @@ mod tests {
     /// Spec §4.3 "Writing": each file gets mode `0644`, or `0755` when it is executable, whatever
     /// the umask, and a missing folder is created with `0777` less the umask. The build runs under
     /// umasks that differ from the usual `022`, so code that leans on the umask fails here.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn files_keep_their_mode_and_new_folders_follow_the_umask_whatever_it_is() {
         for (umask, folder_mode) in [("077", 0o700), ("027", 0o750), ("000", 0o777)] {

@@ -114,6 +114,8 @@ mod tests {
         }
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_repository_gets_the_scaffold_files_and_the_created_lines() {
         let place = Place::new();

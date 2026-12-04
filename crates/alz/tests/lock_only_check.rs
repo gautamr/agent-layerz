@@ -147,6 +147,8 @@ mod tests {
     /// §10.4 and AC 2: no network, no layer cache and no git. The layer repository is gone, the
     /// home and the cache are new, `PATH` holds a `git` that would record a call, and the run
     /// passes without creating the cache. `alz check` cannot reach the layer then.
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn lock_only_passes_on_an_unedited_build_with_no_network_and_no_layer_cache() {
         let world = World::unbuilt("");
@@ -310,6 +312,8 @@ mod tests {
 
     /// §10.4 step 5: a lock that lists a protected path whose file has mode 000 is told so, and
     /// the file is never opened, so there is no `write` error.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_protected_path_in_the_lock_is_reported_and_never_opened() {
         let world = World::built();

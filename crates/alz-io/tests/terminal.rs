@@ -23,8 +23,13 @@ mod tests {
 
     use alz_core::account::{AccountName, AgentSessionMarker, Answer, Confirmation};
     use alz_io::{EnvSnapshot, PersonAtTerminal};
-    use alz_test_support::{pty_run_executable, test_executable};
+    use alz_test_support::test_executable;
+    // Unix only: pseudo-terminals and Unix processes (TASK-175.11).
+    #[cfg(unix)]
+    use alz_test_support::pty_run_executable;
+    #[cfg(unix)]
     use rustix::io::ioctl_fionread;
+    #[cfg(unix)]
     use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 
     /// The names the child asks for, comma separated; unset in the tests of the whole file.
@@ -58,6 +63,8 @@ mod tests {
 
     /// Waits until a byte is queued on the terminal for reading, so that what a test typed has
     /// arrived before the question is asked.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     fn wait_for_queued_input() {
         let input = File::options()
             .read(true)
@@ -82,6 +89,8 @@ mod tests {
     }
 
     /// Leaves the terminal as a program that wants single bytes leaves it: no line mode.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     fn turn_line_mode_off() {
         let tty = File::options()
             .read(true)
@@ -94,6 +103,8 @@ mod tests {
     }
 
     /// The terminal's settings, as text that two reads compare.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     fn settings_of_the_terminal() -> String {
         let tty = File::options()
             .read(true)
@@ -112,6 +123,8 @@ mod tests {
     }
 
     /// Not a test of its own: the child of the tests below. Without `NAMES` it does nothing.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_child_that_asks() {
         let Some(names) = names_to_ask() else { return };
@@ -244,6 +257,8 @@ mod tests {
 
     /// The child under a pseudo-terminal, with `errors` as its standard error, waiting for typed
     /// input before the question numbered `wait_before`.
+    // Unix only: pseudo-terminals and Unix processes (TASK-175.11).
+    #[cfg(unix)]
     fn on_terminal_with(
         errors: StandardError,
         names: &str,
@@ -264,6 +279,8 @@ mod tests {
     }
 
     /// The child under a pseudo-terminal, as a person's terminal.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     fn on_terminal(names: &str, markers: &[(&str, &str)]) -> Running {
         on_terminal_with(StandardError::SameTerminal, names, markers, None)
     }
@@ -317,6 +334,8 @@ mod tests {
         })
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn asks_on_stderr_and_reads_one_answer_for_each_prompt() {
         let mut child = on_terminal("client-a,client-a-api", &[]);
@@ -348,6 +367,8 @@ mod tests {
     }
 
     /// Spec §7.13: input typed before the question appears is discarded and never answers it.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn input_typed_before_the_first_question_is_discarded_and_never_confirms() {
         let mut child = on_terminal_with(StandardError::SameTerminal, "client-a", &[], Some(1));
@@ -368,6 +389,8 @@ mod tests {
     }
 
     /// Spec §7.13: what is typed ahead of the second question is discarded when it is asked.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_answer_typed_ahead_of_the_second_question_is_discarded_and_never_confirms() {
         let mut child = on_terminal_with(
@@ -400,6 +423,8 @@ mod tests {
     }
 
     /// Spec §7.13: standard error opened again by the terminal's path is the same device.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn standard_error_opened_again_by_the_terminals_path_is_the_same_terminal() {
         let mut child = on_terminal_with(StandardError::ReopenedTerminal, "client-a", &[], None);
@@ -418,6 +443,8 @@ mod tests {
 
     /// Spec §7.13: the question is asked in line mode, so a terminal left out of it cannot carry
     /// a second line into the next question, which discards what is typed ahead of it.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_terminal_left_out_of_line_mode_does_not_carry_a_second_line_into_the_next_question() {
         let mut child = on_terminal_with(
@@ -450,6 +477,8 @@ mod tests {
     }
 
     /// Spec §7.13: what is typed after the question is shown is the answer.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn input_typed_after_the_question_is_shown_still_answers_it() {
         let mut child = on_terminal_with(StandardError::SameTerminal, "client-a", &[], Some(1));
@@ -468,6 +497,8 @@ mod tests {
 
     /// Spec §7.13: the question is written to standard error, so a standard error that is not the
     /// terminal of standard input refuses, and nothing is asked.
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn standard_error_that_is_a_pipe_is_refused_before_anything_is_asked() {
         let mut child = on_terminal_with(StandardError::Pipe, "client-a", &[], None);
@@ -485,6 +516,8 @@ mod tests {
         assert!(!finished.stderr.contains("Type client-a"));
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn standard_error_on_another_terminal_is_refused_before_anything_is_asked() {
         let mut child = on_terminal_with(StandardError::AnotherTerminal, "client-a", &[], None);
@@ -506,6 +539,8 @@ mod tests {
         );
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_answer_that_is_not_the_name_is_no_and_the_settings_are_restored() {
         for wrong in [
@@ -531,6 +566,8 @@ mod tests {
         }
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ctrl_c_answers_no_without_a_signal_and_the_settings_are_restored() {
         let mut child = on_terminal("client-a,client-a-api", &[]);
@@ -554,6 +591,8 @@ mod tests {
         assert!(!finished.stderr.contains("Type client-a-api"));
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn ctrl_c_after_the_name_is_still_no() {
         let mut child = on_terminal("client-a", &[]);
@@ -571,6 +610,8 @@ mod tests {
         assert!(restored_every_time(&finished, 1), "{}", finished.stdout);
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_end_of_input_answers_no_and_the_settings_are_restored() {
         let mut child = on_terminal("client-a", &[]);
@@ -588,6 +629,8 @@ mod tests {
         assert!(restored_every_time(&finished, 1), "{}", finished.stdout);
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_name_without_a_newline_before_the_end_of_input_is_no() {
         let mut child = on_terminal("client-a", &[]);
@@ -604,6 +647,8 @@ mod tests {
         );
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn standard_input_that_is_not_a_terminal_is_refused_before_anything_is_read() {
         let mut command = Command::new(test_executable().expect("the test executable"));
@@ -629,6 +674,8 @@ mod tests {
         );
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_marker_refuses_even_when_empty_and_is_named_not_valued() {
         let mut child = on_terminal(
@@ -651,6 +698,8 @@ mod tests {
         );
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn every_marker_alone_refuses_a_terminal() {
         for marker in AgentSessionMarker::ALL {
@@ -669,6 +718,8 @@ mod tests {
         }
     }
 
+    // Unix only: pseudo-terminals (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_pipe_and_a_marker_name_both_reasons() {
         let mut command = Command::new(test_executable().expect("the test executable"));

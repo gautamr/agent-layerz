@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 #[cfg(unix)]
 pub use processes::process_is_gone_within;
-pub use scratch_dir::ScratchDir;
+pub use scratch_dir::{ScratchDir, make_symlink};
 pub use tree::{Entry, TreeFile, copy_tree, folder_names, read_tree, snapshot};
 
 /// The root of this repository, where `docs/target-facts.md` is, for the facts harness of an

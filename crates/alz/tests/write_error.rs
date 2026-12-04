@@ -3,6 +3,9 @@
 //! that names it, exit code 1, nothing on standard output and nothing written (§4.3 "The search
 //! for `AGENTS.override.md`"). Every run has its own home, `XDG_*` folders and cache.
 
+// Unix only: it takes read permission from a folder, a file mode (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

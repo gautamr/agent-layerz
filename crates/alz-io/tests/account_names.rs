@@ -141,6 +141,8 @@ mod tests {
         );
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_blocked_folder_is_found_without_opening_anything_in_it() {
         if running_as_root() {
@@ -204,6 +206,8 @@ mod tests {
         assert!(folder.has_claude_md);
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn no_file_inside_an_account_folder_is_opened() {
         if running_as_root() {

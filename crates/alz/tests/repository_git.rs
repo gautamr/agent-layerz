@@ -92,6 +92,8 @@ mod tests {
             self.scratch.make_link(link, target).expect("linked");
         }
 
+        // Unix only: FIFOs (TASK-175.11).
+        #[cfg(unix)]
         fn fifo(&self, path: impl AsRef<Path>) {
             self.scratch.make_fifo(path).expect("a pipe");
         }
@@ -162,6 +164,8 @@ mod tests {
         }
 
         /// A stand-in `git` that runs `before` and then the real git with the same arguments.
+        // Unix only: executable shell scripts (TASK-175.11).
+        #[cfg(unix)]
         fn stand_in(&self, before: &str) {
             let real = Command::new("sh")
                 .args(["-c", "command -v git"])
@@ -317,6 +321,8 @@ mod tests {
         assert_eq!(place.read(git.join("config.real")), before);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_pipe_at_the_config_file_is_refused_without_being_opened_for_a_read() {
         let place = Place::new();
@@ -428,6 +434,8 @@ mod tests {
 
     // --- The checks around the write --------------------------------------------------------
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_put_at_the_config_file_between_the_check_and_the_write_is_found_by_the_check_after() {
         let place = Place::new();
@@ -464,6 +472,8 @@ fi"#,
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_git_folder_swapped_for_a_link_between_the_check_and_the_write_is_found_by_the_check_after()
     {
@@ -491,6 +501,8 @@ fi"#,
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_config_file_that_the_write_turned_into_a_pipe_is_found_by_the_check_after_it() {
         let place = Place::new();
@@ -593,6 +605,8 @@ fi"#,
 
     const RECORD: &str = r#"{ echo "-- $1"; env | sort; } >> "$ALZ_TEST_RECORD""#;
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn variables_that_point_at_another_repository_change_nothing_and_the_others_are_honoured() {
         let place = Place::new();

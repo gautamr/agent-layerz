@@ -68,6 +68,8 @@ mod tests {
 
     /// Spec §7.14 "Reading the settings files": a link is never followed, whether the file or the
     /// `.claude` folder is the link; and a folder or a pipe is not read.
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_a_folder_or_a_pipe_is_not_read() {
         let scratch = scratch();

@@ -9,7 +9,9 @@ mod tests {
     use std::ffi::OsStr;
     use std::fs;
     use std::io;
+    #[cfg(unix)]
     use std::os::fd::OwnedFd;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
@@ -18,6 +20,7 @@ mod tests {
     use alz_core::path::AbsolutePath;
     use alz_io::RepoRoot;
     use alz_test_support::ScratchDir;
+    #[cfg(unix)]
     use rustix::fs::{Mode, OFlags};
 
     const OVERRIDE: &str = "AGENTS.override.md";
@@ -89,6 +92,8 @@ mod tests {
         assert_eq!(place.found(), ["big/AGENTS.override.md"]);
     }
 
+    // Unix only: Unix file descriptors, raw bytes in file names (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_override_is_found_in_a_folder_whose_name_is_not_unicode() {
         let place = Place::new();
@@ -138,6 +143,8 @@ mod tests {
 
     /// Makes `depth` nested folders below `start` with `mkdirat`, one handle at a time, so that
     /// the path is far longer than `PATH_MAX` and no path-based call could reach the bottom.
+    // Unix only: Unix file descriptors (TASK-175.11).
+    #[cfg(unix)]
     fn nest(start: &Path, folder: &str, depth: usize) -> io::Result<()> {
         let open = |parent: Option<&OwnedFd>, name: &str| match parent {
             None => rustix::fs::open(
@@ -167,6 +174,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_override_in_a_path_longer_than_the_path_length_limit_is_found() {
         let place = Place::new();
@@ -183,6 +192,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_override_a_thousand_folders_deep_is_found_with_few_handles_open() {
         let place = Place::new();
@@ -202,8 +213,9 @@ mod tests {
         let place = Place::new();
         fs::write(place.outside().join(OVERRIDE), "hides").expect("written");
         place.put("real/AGENTS.override.md");
-        std::os::unix::fs::symlink(place.outside(), place.repo().join("linked")).expect("linked");
-        std::os::unix::fs::symlink(".", place.repo().join("loop")).expect("linked");
+        alz_test_support::make_symlink(place.outside(), place.repo().join("linked"))
+            .expect("linked");
+        alz_test_support::make_symlink(".", place.repo().join("loop")).expect("linked");
         assert_eq!(place.found(), ["real/AGENTS.override.md"]);
     }
 

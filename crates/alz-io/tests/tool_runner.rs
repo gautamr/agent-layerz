@@ -3,6 +3,9 @@
 //! whole process group, and read within a cap. Each test writes a fake `claude` into a scratch
 //! folder; nothing reads the real `~/.claude*`.
 
+// Unix only: a fake `claude` that is a shell script, and Unix process groups (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

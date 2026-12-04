@@ -287,6 +287,8 @@ mod tests {
 
     /// §4.3 "Adoption, in detail": a script that moves keeps its mode, because it is linked to its
     /// new name and unlinked from the old one, never copied.
+    // Unix only: file modes, executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_moved_hook_script_keeps_its_mode() {
         let place = Place::new();

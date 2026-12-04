@@ -8,6 +8,7 @@
 #[cfg(test)]
 mod tests {
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
@@ -114,6 +115,8 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the test makes a file nobody can open, in its own scratch folder"
     )]
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn the_env_file_a_lock_lists_is_never_opened() {
         let scratch = repository(&["AGENTS.md", ".env"]);
         scratch

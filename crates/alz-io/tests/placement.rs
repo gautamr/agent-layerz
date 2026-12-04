@@ -132,6 +132,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_directory_that_cannot_be_opened_counts_as_inside() {
         let (machine, repository) = machine();

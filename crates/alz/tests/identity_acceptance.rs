@@ -117,6 +117,8 @@ mod tests {
         }
 
         /// A stand-in `git` that records each call in `git-calls`.
+        // Unix only: executable shell scripts (TASK-175.11).
+        #[cfg(unix)]
         fn count_git_calls(&self) {
             self.scratch
                 .write_executable(
@@ -199,6 +201,8 @@ mod tests {
     /// Spec §13 item 18: a name that has a newline, a control character, a leading `-`, a
     /// backslash, an invisible format character or an edge git would trim, and an email with a
     /// leading `-`, fails the build before any git command runs.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_identity_that_git_could_misread_fails_before_any_git_command() {
         let names = [

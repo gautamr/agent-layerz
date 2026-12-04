@@ -12,6 +12,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::ffi::OsString;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
@@ -85,7 +86,11 @@ mod tests {
     }
 
     /// Every path below `root` with its kind, mode and content or link target, links not followed.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     fn snapshot(root: &Path) -> BTreeMap<PathBuf, (String, u32, Vec<u8>)> {
+        // Unix only: file modes (TASK-175.11).
+        #[cfg(unix)]
         fn walk(path: &Path, into: &mut BTreeMap<PathBuf, (String, u32, Vec<u8>)>) {
             let status = fs::symlink_metadata(path).expect("looked at");
             let kind = status.file_type();
@@ -128,6 +133,8 @@ mod tests {
         fs::read_to_string(machine.path(relative)).expect("read")
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn mode_of(machine: &Machine, relative: &str) -> u32 {
         fs::metadata(machine.path(relative))
             .expect("looked at")
@@ -136,6 +143,8 @@ mod tests {
             & 0o777
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     fn chmod(machine: &Machine, relative: &str, mode: u32) {
         fs::set_permissions(machine.path(relative), fs::Permissions::from_mode(mode))
             .expect("mode set");
@@ -191,6 +200,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn the_file_is_mode_0600_and_the_missing_folders_0700_while_existing_ones_keep_their_mode() {
         let machine = Machine::new();
@@ -210,6 +221,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_entry_is_replaced_by_root_others_stay_sorted_and_unresolved_roots_are_kept() {
         let machine = Machine::new();
@@ -238,6 +251,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_entry_already_recorded_changes_nothing_and_the_last_remove_leaves_an_empty_list() {
         let machine = Machine::new();
@@ -252,6 +267,8 @@ mod tests {
         assert_eq!(ran(writer(&machine).update(&remove)), Updated::Unchanged);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_remove_with_no_file_creates_nothing_and_a_check_creates_no_folder() {
         let machine = Machine::new();
@@ -264,6 +281,8 @@ mod tests {
         assert_eq!(snapshot(&machine.path("home")), before);
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_result_over_1_mib_is_an_error_and_changes_nothing() {
         let machine = Machine::new();
@@ -280,6 +299,8 @@ mod tests {
 
     /// Runs `change` after `arrange`, and asserts that it is refused and that `watched` is the same
     /// before and after.
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     fn assert_refused(
         machine: &Machine,
         writer: &StateDir,
@@ -292,6 +313,8 @@ mod tests {
         outcome.expect_err("a refusal")
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_state_folder_inside_the_repository_is_refused_and_nothing_is_written_there() {
         let machine = Machine::new();
@@ -309,6 +332,8 @@ mod tests {
         assert!(!machine.path("repo/state").exists());
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_state_folder_in_an_account_folder_is_refused_before_any_folder_is_made() {
         let machine = Machine::new();
@@ -326,6 +351,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_state_folder_in_a_git_work_tree_is_refused_missing_or_not() {
         for existing in [false, true] {
@@ -363,6 +390,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_moved_state_folder_is_refused_while_mise_or_direnv_is_active() {
         let machine = Machine::new();
@@ -412,6 +441,8 @@ mod tests {
         env(machine, &[])
     }
 
+    // Unix only: Unix file descriptors (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_or_folder_with_the_wrong_owner_or_mode_is_refused() {
         let wrong_owner = |machine: &Machine| {
@@ -446,6 +477,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_dangling_link_and_anything_that_is_not_a_regular_file_are_refused() {
         let machine = Machine::new();
@@ -469,6 +502,8 @@ mod tests {
         assert!(matches!(error, StateError::Place(_)), "{error:?}");
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_that_is_not_a_list_or_holds_an_ignored_entry_is_refused_by_position() {
         let machine = Machine::new();
@@ -506,6 +541,8 @@ mod tests {
         }
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_file_that_is_not_valid_yaml_is_an_ignored_file_and_refused_with_that_reason() {
         let machine = Machine::new();
@@ -525,6 +562,8 @@ mod tests {
 
     // ---- links ----
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_is_followed_to_a_file_alz_wrote_and_kept_a_link() {
         let machine = Machine::new();
@@ -554,6 +593,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_to_somebody_elses_file_is_refused_and_the_file_is_untouched() {
         let machine = Machine::new();
@@ -578,6 +619,8 @@ mod tests {
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn check_state_looks_at_the_files_state_alone_and_check_also_at_the_link() {
         let machine = Machine::new();
@@ -612,6 +655,8 @@ mod tests {
         ));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_target_swapped_before_the_rename_is_refused_and_the_temporary_file_removed() {
         let machine = Machine::new();
@@ -644,6 +689,8 @@ mod tests {
 
     // ---- the lock ----
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_lock_file_that_exists_refuses_by_name_after_the_wait_and_is_never_removed_or_followed() {
         let machine = Machine::new();
@@ -793,6 +840,8 @@ mod tests {
         }));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_crash_between_the_temporary_file_and_the_rename_leaves_the_old_file_whole() {
         let machine = Machine::new();
@@ -836,6 +885,8 @@ mod tests {
 
         /// Whatever the state folder below the repository, an account folder or a git work tree,
         /// the write is refused and nothing is made in any of them.
+        // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+        #[cfg(unix)]
         #[test]
         fn nothing_is_ever_written_inside_the_repository_an_account_folder_or_a_work_tree(
             base in 0usize..4,

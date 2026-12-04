@@ -279,6 +279,8 @@ mod tests {
 
     // --- AC #1: written from blobs, verified, indexed -------------------------------------------
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_pinned_layer_is_written_to_its_tree_entry_from_the_committed_blobs() {
         let world = World::new();
@@ -424,6 +426,8 @@ mod tests {
         );
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_index_that_cannot_be_written_is_a_warning_and_the_layer_still_resolves() {
         // The superuser ignores modes, so the failure this test makes cannot happen.
@@ -461,6 +465,8 @@ mod tests {
 
     // --- verification of an entry ----------------------------------------------------------------
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_entry_that_was_tampered_with_is_refused_on_every_read() {
         type Tamper = fn(&World, &Path);

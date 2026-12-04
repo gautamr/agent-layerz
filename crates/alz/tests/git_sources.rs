@@ -137,6 +137,8 @@ exit $status
             self.scratch.make_dirs(self.name(path)).expect("made");
         }
 
+        // Unix only: file modes (TASK-175.11).
+        #[cfg(unix)]
         fn mode(&self, path: &Path, mode: u32) {
             self.scratch
                 .set_mode(self.name(path), mode)
@@ -214,6 +216,8 @@ exit $status
             self.scratch.remove_tree("bare.git").expect("removed");
         }
 
+        // Unix only: executable shell scripts (TASK-175.11).
+        #[cfg(unix)]
         fn executable(&self, relative: &str, text: &str) {
             self.scratch
                 .write_executable(relative, text)
@@ -458,6 +462,8 @@ exit $status
         assert!(world.is_dir(&world.entry_path(&source, second)));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_remote_source_is_cloned_through_ssh_and_its_entry_is_named_after_the_url() {
         let world = World::new();
@@ -666,6 +672,8 @@ exit $status
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn what_a_remote_writes_to_standard_error_reaches_the_message_without_control_characters() {
         let world = World::new();
@@ -709,6 +717,8 @@ exit $status
         assert_eq!(message, format!("error [source] cannot fetch '{source}'"));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_tree_read_that_fails_is_cannot_fetch_with_its_first_line() {
         let world = World::new();
@@ -734,6 +744,8 @@ exit $status
         );
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_clone_past_its_deadline_is_cannot_fetch_and_leaves_no_temporary_entry() {
         let world = World::new();
@@ -768,6 +780,8 @@ exit $status
         )
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_cache_root_that_cannot_be_written_is_cannot_store_and_not_cannot_fetch() {
         let world = World::new();
@@ -782,6 +796,8 @@ exit $status
         assert_eq!(message, cannot_store(&world, &source));
     }
 
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_cache_root_made_read_only_before_the_publish_is_cannot_store() {
         // The superuser ignores modes, so the failure this test makes cannot happen.
@@ -806,6 +822,8 @@ exit $status
         assert_eq!(message, cannot_store(&world, &source));
     }
 
+    // Unix only: it uses a helper of this file that needs Unix (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn an_entry_that_cannot_be_written_is_cannot_store_and_not_cannot_fetch() {
         // The superuser ignores modes, so the failure this test makes cannot happen.

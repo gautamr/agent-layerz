@@ -5,6 +5,9 @@
 //! length can be set (`crates/alz-io/tests/tool_runner.rs`, `crates/alz-io/src/tool/environment.rs`).
 //! Every run has its own `HOME`, so nothing reads the real `~/.claude*`.
 
+// Unix only: the fake `claude` is a shell script (TASK-175.11).
+#![cfg(unix)]
+
 // The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
 // as for every other one.
 #[cfg(test)]

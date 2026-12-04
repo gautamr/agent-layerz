@@ -415,6 +415,8 @@ mod tests {
     /// untrusted, and git runs `core.fsmonitor` when it reads the index, so the call that asks
     /// whether the local file is tracked turns it off. A hook that writes a marker never runs, in
     /// `alz doctor` or in `alz memory use`, and the answer is still right.
+    // Unix only: executable shell scripts (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn asking_whether_the_local_file_is_tracked_never_runs_the_fsmonitor_of_the_repository() {
         let world = World::new();
@@ -498,6 +500,8 @@ mod tests {
     /// Spec §7.14 "Reading the settings files": a `.claude/settings.local.json` that is a link is
     /// never followed: the mode is unknown with the reason, the link's target is not applied, and
     /// `alz memory use` still prints the line. A folder or a pipe there is not read either.
+    // Unix only: FIFOs (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn a_link_as_the_local_file_is_never_followed() {
         let world = World::new();
@@ -593,6 +597,8 @@ mod tests {
     /// Spec §7.14 "Detecting unmigrated memory", §10.3: `alz check` never reads the local file:
     /// with a file that is a link, malformed or setting account mode, its output is the same, and
     /// the Stop hook that runs it stays quiet.
+    // Unix only: file modes (TASK-175.11).
+    #[cfg(unix)]
     #[test]
     fn check_never_reads_the_local_file() {
         let world = World::new();
