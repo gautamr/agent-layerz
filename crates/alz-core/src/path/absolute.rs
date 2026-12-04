@@ -9,8 +9,6 @@
 
 use std::fmt;
 
-use thiserror::Error;
-
 mod windows;
 
 /// The rules by which text is read as an absolute path: the platform's.
@@ -40,17 +38,20 @@ impl PathStyle {
 /// still be told apart later.
 ///
 /// `Ord` is `str`'s on the text, which is the code point order of the spec's name order (§6);
-/// the style only breaks a tie, and one machine holds one style.
+/// the style only breaks a tie between equal texts. Values of the two styles are never mixed in a
+/// comparison that guards something: `AccountFolders` counts two styles as touching (spec §9.1),
+/// so a path built in the wrong style fails closed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AbsolutePath {
     text: String,
     style: PathStyle,
 }
 
-/// Text that is not an absolute path. The error holds no input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("not an absolute path: it must start with '/'")]
-pub struct AbsolutePathError;
+/// Text that is not an absolute path in the style it was read in. The error holds no input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbsolutePathError {
+    style: PathStyle,
+}
 
 impl AbsolutePathError {
     /// The rule, as the end of a sentence about a value.
@@ -58,7 +59,26 @@ impl AbsolutePathError {
     pub const fn rule(self) -> &'static str {
         "must be an absolute path"
     }
+
+    /// The style the text was read in.
+    #[must_use]
+    pub const fn style(self) -> PathStyle {
+        self.style
+    }
 }
+
+impl fmt::Display for AbsolutePathError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self.style {
+            PathStyle::Unix => "not an absolute path: it must start with '/'",
+            PathStyle::Windows => {
+                r"not an absolute path: it must be a drive with a root (C:\...) or a UNC path (\\server\share\...)"
+            }
+        })
+    }
+}
+
+impl std::error::Error for AbsolutePathError {}
 
 impl AbsolutePath {
     /// The Unix root, `/`.
@@ -80,8 +100,8 @@ impl AbsolutePath {
         match style {
             PathStyle::Unix => (text.starts_with('/') && !text.contains('\0'))
                 .then(|| text.to_owned())
-                .ok_or(AbsolutePathError),
-            PathStyle::Windows => windows::normalised(text).ok_or(AbsolutePathError),
+                .ok_or(AbsolutePathError { style }),
+            PathStyle::Windows => windows::normalised(text).ok_or(AbsolutePathError { style }),
         }
         .map(|text| Self { text, style })
     }
@@ -122,6 +142,31 @@ impl AbsolutePath {
                 let (volume, rest) = windows::split_volume(&self.text);
                 (Some(volume), rest)
             }
+        }
+    }
+
+    /// The root of this path in its own style and on its own volume: `/`, `C:\` or
+    /// `\\server\share\`. A walk starts there and names what it finds with
+    /// [`below`](Self::below).
+    pub(super) fn root_of(&self) -> Self {
+        Self {
+            text: self
+                .volume()
+                .map_or_else(|| "/".to_owned(), |volume| format!(r"{volume}\")),
+            style: self.style,
+        }
+    }
+
+    /// This root with `names` below it, separated as its style does. No name holds a separator.
+    pub(super) fn below<'n>(&self, names: impl IntoIterator<Item = &'n str>) -> Self {
+        let separator = match self.style {
+            PathStyle::Unix => "/",
+            PathStyle::Windows => r"\",
+        };
+        let joined = names.into_iter().collect::<Vec<_>>().join(separator);
+        Self {
+            text: format!("{}{joined}", self.text),
+            style: self.style,
         }
     }
 

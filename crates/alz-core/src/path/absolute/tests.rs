@@ -5,6 +5,13 @@ use proptest::prelude::{Just, Strategy, any, prop_assert, prop_assert_eq, prop_o
 
 use super::{AbsolutePath, AbsolutePathError, PathStyle};
 
+const NOT_UNIX: AbsolutePathError = AbsolutePathError {
+    style: PathStyle::Unix,
+};
+const NOT_WINDOWS: AbsolutePathError = AbsolutePathError {
+    style: PathStyle::Windows,
+};
+
 fn unix(text: &str) -> Result<AbsolutePath, AbsolutePathError> {
     AbsolutePath::parse(text, PathStyle::Unix)
 }
@@ -24,7 +31,7 @@ fn a_path_is_absolute_when_it_starts_with_a_slash_and_holds_no_nul() {
     for bad in ["", "a", "./a", "~/a", " /a", "/a\0b", "\\a"] {
         assert_eq!(
             AbsolutePath::try_from(bad),
-            Err(AbsolutePathError),
+            Err(NOT_UNIX),
             "{bad:?}"
         );
     }
@@ -47,7 +54,6 @@ fn a_windows_path_is_a_drive_with_a_root_or_a_unc_path() {
         r"Z:\a b\é",
         r"\\server\share",
         r"\\server\share\dir",
-        "//server/share/dir",
         r"C:\a\..\b",
     ] {
         assert_eq!(windows(good).expect("absolute").as_str(), good, "{good:?}");
@@ -63,6 +69,26 @@ fn windows_strips_the_verbatim_prefix() {
     ] {
         assert_eq!(windows(text).expect("absolute").as_str(), plain, "{text:?}");
     }
+}
+
+#[test]
+fn windows_writes_the_separators_of_a_unc_volume_as_backslashes() {
+    for text in [
+        "//fileserver/users",
+        r"\\fileserver\users",
+        r"\\fileserver/users",
+        r"//fileserver\users",
+        r"\\?\UNC\fileserver\users",
+    ] {
+        let path = windows(text).expect("absolute");
+        assert_eq!(path.as_str(), r"\\fileserver\users", "{text:?}");
+        assert_eq!(path.volume(), Some(r"\\fileserver\users"), "{text:?}");
+    }
+    // What follows the share is kept as written.
+    assert_eq!(
+        windows("//fileserver/users/a/b").expect("absolute").as_str(),
+        r"\\fileserver\users/a/b"
+    );
 }
 
 #[test]
@@ -96,15 +122,15 @@ fn windows_refuses_what_is_not_absolute() {
         r"\\?\C:\a/b",
         "C:\\a\0b",
     ] {
-        assert_eq!(windows(bad), Err(AbsolutePathError), "{bad:?}");
+        assert_eq!(windows(bad), Err(NOT_WINDOWS), "{bad:?}");
     }
 }
 
 #[test]
 fn a_unix_style_path_is_not_absolute_on_windows_and_the_reverse() {
-    assert_eq!(windows("/a"), Err(AbsolutePathError));
-    assert_eq!(unix(r"C:\a"), Err(AbsolutePathError));
-    assert_eq!(unix(r"\\server\share"), Err(AbsolutePathError));
+    assert_eq!(windows("/a"), Err(NOT_WINDOWS));
+    assert_eq!(unix(r"C:\a"), Err(NOT_UNIX));
+    assert_eq!(unix(r"\\server\share"), Err(NOT_UNIX));
 }
 
 #[test]
@@ -127,6 +153,36 @@ fn a_windows_path_has_a_volume_and_names_after_it() {
     let unix = unix("/a//b/").expect("absolute");
     assert_eq!(unix.volume(), None);
     assert_eq!(unix.components().collect::<Vec<_>>(), ["a", "b"]);
+}
+
+#[test]
+fn the_error_says_what_each_style_requires() {
+    assert!(NOT_UNIX.to_string().contains("start with '/'"));
+    let windows_text = NOT_WINDOWS.to_string();
+    assert!(
+        windows_text.contains("drive") && windows_text.contains("UNC"),
+        "{windows_text}"
+    );
+    assert!(!windows_text.contains("start with '/'"));
+    assert_eq!(windows("C:x"), Err(NOT_WINDOWS));
+}
+
+#[test]
+fn a_root_has_the_volume_and_style_of_its_path_and_names_go_below_it() {
+    let unix_path = unix("/a/b").expect("absolute");
+    assert_eq!(unix_path.root_of().as_str(), "/");
+    assert_eq!(unix_path.root_of().below(["a", "b"]).as_str(), "/a/b");
+    assert_eq!(unix_path.root_of().below([]).as_str(), "/");
+    let drive = windows(r"c:\Users\p").expect("absolute");
+    assert_eq!(drive.root_of().as_str(), r"c:\");
+    assert_eq!(
+        drive.root_of().below(["Users", "p"]).as_str(),
+        r"c:\Users\p"
+    );
+    assert_eq!(drive.root_of().below([]).style(), PathStyle::Windows);
+    let share = windows("//server/share/x").expect("absolute");
+    assert_eq!(share.root_of().as_str(), r"\\server\share\");
+    assert_eq!(share.root_of().below(["x"]).as_str(), r"\\server\share\x");
 }
 
 /// Arbitrary short text over the characters that matter, and text built from the Windows forms,
@@ -181,9 +237,9 @@ proptest! {
         name in "[a-z0-9.]{1,6}",
         rest in "[a-z0-9/.]{0,6}",
     ) {
-        prop_assert_eq!(windows(&format!("{drive}:{name}{rest}")), Err(AbsolutePathError));
-        prop_assert_eq!(windows(&format!(r"\{name}{rest}")), Err(AbsolutePathError));
-        prop_assert_eq!(windows(&format!("{name}{rest}")), Err(AbsolutePathError));
+        prop_assert_eq!(windows(&format!("{drive}:{name}{rest}")), Err(NOT_WINDOWS));
+        prop_assert_eq!(windows(&format!(r"\{name}{rest}")), Err(NOT_WINDOWS));
+        prop_assert_eq!(windows(&format!("{name}{rest}")), Err(NOT_WINDOWS));
     }
 
     #[test]

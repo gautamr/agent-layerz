@@ -26,7 +26,7 @@ pub(super) fn normalised(text: &str) -> Option<String> {
 fn verbatim(rest: &str) -> Option<String> {
     match rest.split_at_checked(4) {
         Some((head, after)) if head.eq_ignore_ascii_case(r"UNC\") => {
-            unc(after).then(|| format!(r"\\{after}"))
+            unc(after).then(|| unc_text(after))
         }
         _not_unc => drive(rest).then(|| rest.to_owned()),
     }
@@ -37,7 +37,7 @@ fn plain(text: &str) -> Option<String> {
         .strip_prefix(is_separator)
         .and_then(|rest| rest.strip_prefix(is_separator))
     {
-        Some(after) => unc(after).then(|| text.to_owned()),
+        Some(after) => unc(after).then(|| unc_text(after)),
         None => drive(text).then(|| text.to_owned()),
     }
 }
@@ -60,6 +60,18 @@ fn unc(after: &str) -> bool {
         (Some(server), Some(share))
             if !server.is_empty() && !matches!(server, "." | "?") && !share.is_empty()
     )
+}
+
+/// The text of a UNC path whose server and share follow its two leading separators: the leading
+/// separators and the one between server and share are written `\`, so `//fileserver/users`,
+/// `\\fileserver\users` and `\\fileserver/users` are one text and compare equal. What follows the
+/// share stays as written.
+fn unc_text(after: &str) -> String {
+    let (server, tail) = after.split_once(is_separator).unwrap_or((after, ""));
+    let (share, rest) = tail
+        .split_at_checked(tail.find(is_separator).unwrap_or(tail.len()))
+        .unwrap_or((tail, ""));
+    format!(r"\\{server}\{share}{rest}")
 }
 
 /// `\` and `/`: the separators of a Windows path that is not verbatim.
