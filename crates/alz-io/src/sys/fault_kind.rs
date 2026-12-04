@@ -19,6 +19,10 @@ pub(crate) enum FaultKind {
     /// A socket or a device with nothing behind it was opened.
     NoSuchDevice,
     /// This platform has no implementation of the primitive yet (Windows, TASK-175).
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only the Windows platform module reports it")
+    )]
     Unsupported,
     /// Any other failure.
     Other,

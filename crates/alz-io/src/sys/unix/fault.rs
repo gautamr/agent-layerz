@@ -13,11 +13,6 @@ use crate::sys::FaultKind;
 pub struct Fault(Errno);
 
 impl Fault {
-    /// A failure that carries `errno`.
-    pub(super) const fn of(errno: Errno) -> Self {
-        Self(errno)
-    }
-
     /// The failure of an operation that did not finish (`ESTALE`): a tree that was renamed while
     /// it was being removed.
     pub(super) const STALE: Self = Self(Errno::STALE);

@@ -6,7 +6,6 @@
 //! revision always follows `--end-of-options`, and no shell is involved.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use alz_core::git::{
@@ -15,6 +14,8 @@ use alz_core::git::{
 use alz_core::lock::ObjectId;
 use alz_core::path::SafeRelPath;
 use alz_core::stack::GitRef;
+
+use crate::sys::os_string_from_bytes;
 
 /// Where a `rev-parse` runs, which decides its environment (spec §6 "Environment").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +140,7 @@ fn lines(output: &[u8]) -> Vec<OsString> {
     output
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
-        .map(|line| OsStr::from_bytes(line).to_owned())
+        .map(os_string_from_bytes)
         .collect()
 }
 
@@ -321,12 +322,12 @@ impl GitCall<'_> {
                     .map(|id| Outcome::Object(Some(id)))
                     .ok_or(UnreadableOutput::new("a rev-parse object id"))
             }
-            Self::ShowToplevel { .. } => Ok(Outcome::Path(PathBuf::from(OsStr::from_bytes(
+            Self::ShowToplevel { .. } => Ok(Outcome::Path(PathBuf::from(os_string_from_bytes(
                 single_line(output),
             )))),
-            Self::ShowPrefix { .. } => Ok(Outcome::Prefix(
-                OsStr::from_bytes(single_line(output)).to_owned(),
-            )),
+            Self::ShowPrefix { .. } => {
+                Ok(Outcome::Prefix(os_string_from_bytes(single_line(output))))
+            }
             Self::LsTreeAt { .. } | Self::LsTreeRecursive { .. } => {
                 TreeEntry::parse_all(output).map(Outcome::Tree)
             }

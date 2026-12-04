@@ -65,6 +65,6 @@ pub(crate) const fn parent_id() -> Option<i32> {
 }
 
 /// The signal that ended the process: none, Windows has no signals.
-pub(crate) const fn terminating_signal(_status: &ExitStatus) -> Option<i32> {
+pub(crate) const fn terminating_signal(_status: ExitStatus) -> Option<i32> {
     None
 }

@@ -20,14 +20,12 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::num::NonZero;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, getpid, getppid, kill_process_group, setsid};
+use crate::sys::{end_current_group, parent_id, start_new_session, terminating_signal};
 
 /// How long the supervisor first waits between looks at git and at its own parent, and the
 /// longest it waits: a call that is quick costs a millisecond, and a long one a look every 25 ms.
@@ -108,9 +106,9 @@ fn supervise_git(
             io::Error::other("no path of git was given"),
         ))
         .and_then(|git| {
-            setsid()
+            start_new_session()
                 .map_err(|error| ("cannot start a new session", io::Error::from(error)))
-                .and_then(|_session| {
+                .and_then(|()| {
                     announce_session().map_err(|error| ("cannot tell the caller", error))
                 })
                 .and_then(|()| {
@@ -141,9 +139,7 @@ fn announce_session() -> io::Result<()> {
 /// Whether the process that started this copy is still its parent. A process whose parent ended
 /// is adopted by another, so its parent id changes.
 fn parent_is_gone(parent: Option<i32>) -> bool {
-    parent.is_none_or(|expected| {
-        getppid().map(Pid::as_raw_nonzero).map(NonZero::get) != Some(expected)
-    })
+    parent.is_none_or(|expected| parent_id() != Some(expected))
 }
 
 /// Waits for `git`; the copy is the leader of git's process group, so ending the group ends both.
@@ -164,7 +160,7 @@ fn wait_for(mut git: Child, parent: Option<i32>) -> ExitCode {
 /// Ends the whole process group, this copy included. The copy is its leader, so the group is
 /// exactly git and what git started.
 fn abandon() -> ExitCode {
-    kill_process_group(getpid(), Signal::KILL).unwrap_or_default();
+    end_current_group();
     // Only reached when the group could not be signalled.
     ExitCode::from(COULD_NOT_RUN_GIT)
 }
@@ -173,7 +169,7 @@ fn abandon() -> ExitCode {
 fn exit_code_of(status: ExitStatus) -> ExitCode {
     let code = status
         .code()
-        .or_else(|| status.signal().map(|signal| 128_i32.saturating_add(signal)))
+        .or_else(|| terminating_signal(status).map(|signal| 128_i32.saturating_add(signal)))
         .and_then(|code| u8::try_from(code).ok())
         .unwrap_or(COULD_NOT_RUN_GIT);
     ExitCode::from(code)

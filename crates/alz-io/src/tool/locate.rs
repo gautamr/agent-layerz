@@ -7,27 +7,17 @@
 //! alz is about to read, and is skipped.
 
 use std::ffi::OsStr;
-use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::env::EnvSnapshot;
+use crate::sys::{is_executable_file, os_str_bytes};
 
 /// The program when `ALZ_CLAUDE_BIN` is not set.
 const DEFAULT_NAME: &str = "claude";
 
 /// The folders of `path`, a `:`-separated list: the absolute entries only, in order.
-pub(super) fn absolute_entries(path: &OsStr) -> impl Iterator<Item = &Path> + '_ {
-    path.as_bytes()
-        .split(|byte| *byte == b':')
-        .map(|entry| Path::new(OsStr::from_bytes(entry)))
-        .filter(|entry| entry.is_absolute())
-}
-
-fn is_executable_file(candidate: &Path) -> bool {
-    fs::metadata(candidate)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+pub(super) fn absolute_entries(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
+    std::env::split_paths(path).filter(|entry| entry.is_absolute())
 }
 
 /// The first candidate `name` in the absolute entries of `path` that `accepts`.
@@ -45,7 +35,7 @@ fn requested(
     let program = Path::new(requested);
     if program.is_absolute() {
         accepts(program).then(|| program.to_path_buf())
-    } else if requested.is_empty() || requested.as_bytes().contains(&b'/') {
+    } else if requested.is_empty() || os_str_bytes(requested).contains(&b'/') {
         None
     } else {
         path.and_then(|path| lookup(path, requested, accepts))

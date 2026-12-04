@@ -72,6 +72,6 @@ pub(crate) fn parent_id() -> Option<i32> {
 }
 
 /// The signal that ended the process, when a signal did.
-pub(crate) fn terminating_signal(status: &ExitStatus) -> Option<i32> {
+pub(crate) fn terminating_signal(status: ExitStatus) -> Option<i32> {
     status.signal()
 }

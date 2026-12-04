@@ -4,13 +4,13 @@
 //! while its switch is on (`provider`).
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::time::Duration;
 
 use alz_core::env::EnvVars;
 
 use super::locate::absolute_entries;
 use super::provider::Providers;
+use crate::sys::os_str_bytes;
 
 /// What a run is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,8 @@ impl Purpose {
     }
 
     fn takes(self, name: &OsStr, providers: Providers) -> bool {
-        let bytes = name.as_bytes();
+        let bytes = os_str_bytes(name);
+        let bytes = bytes.as_ref();
         let common = matches!(
             bytes,
             b"HOME"

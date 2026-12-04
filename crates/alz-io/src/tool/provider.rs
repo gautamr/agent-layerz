@@ -4,9 +4,10 @@
 //! the switch those variables are of no use to it, and are secrets for some other program.
 
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 
 use alz_core::env::EnvVars;
+
+use crate::sys::os_str_bytes;
 
 /// The providers that are switched on in an environment. Each is on when its switch variable is
 /// `1` or `true` (ASCII case-insensitive, white space not trimmed). The docs show `=1` and say an
@@ -23,7 +24,8 @@ impl Providers {
     pub(super) fn switched_on_in(vars: &EnvVars) -> Self {
         let is_on = |name: &str| {
             vars.get(name).is_some_and(|value| {
-                let bytes = value.as_bytes();
+                let bytes = os_str_bytes(value);
+                let bytes = bytes.as_ref();
                 bytes == b"1" || bytes.eq_ignore_ascii_case(b"true")
             })
         };
@@ -38,7 +40,8 @@ impl Providers {
     /// `ANTHROPIC_VERTEX_PROJECT_ID` for Vertex. The switch
     /// variables themselves are `CLAUDE_CODE_*` and pass with that prefix.
     pub(super) fn take(self, name: &OsStr) -> bool {
-        let bytes = name.as_bytes();
+        let bytes = os_str_bytes(name);
+        let bytes = bytes.as_ref();
         (self.bedrock && bytes.starts_with(b"AWS_"))
             || (self.vertex
                 && (bytes.starts_with(b"GOOGLE_")
@@ -51,7 +54,7 @@ impl Providers {
     /// where another rule would pass it: the `ANTHROPIC_*` prefix would pass
     /// `ANTHROPIC_VERTEX_PROJECT_ID` without the Vertex switch.
     pub(super) fn withholds(self, name: &OsStr) -> bool {
-        !self.vertex && Self::is_vertex_setting(name.as_bytes())
+        !self.vertex && Self::is_vertex_setting(os_str_bytes(name).as_ref())
     }
 
     fn is_vertex_setting(bytes: &[u8]) -> bool {
