@@ -1,10 +1,11 @@
 ---
 id: TASK-175.11
 title: Make the integration and command tests portable to Windows
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-04T13:21:00Z'
+updated_date: '2026-12-04T16:52:00Z'
 labels:
   - area:rust
   - area:windows
