@@ -235,13 +235,17 @@ crate, so it cannot do I/O or reach core internals. To write one:
 
 The owner publishes a release by pushing a tag `v<version>`, and CI does the rest
 (`.github/workflows/release.yml`). The tag must equal the version of `crates/alz`. CI builds the
-four binaries (`aarch64` and `x86_64` macOS, static `x86_64` and `aarch64` Linux), and the release
-job waits for the owner's approval in the `release` environment. It then attests each archive and
-creates the GitHub release with its SHA-256 sums. No token or secret is involved.
+four binaries (`aarch64` and `x86_64` macOS, static `x86_64` and `aarch64` Linux). Each Linux build
+job also wraps its binary in a `.deb` and an `.rpm` with nfpm (decision-54; the config and scripts
+are in `scripts/release/`), builds them twice to prove the bytes are the same, installs the `.deb`
+with `apt` on its own Ubuntu runner and the `.rpm` with `dnf` in a Fedora container, runs
+`alz --version`, and removes them. The release job waits for the owner's approval in the `release`
+environment. It then attests each archive and package and creates the GitHub release with their
+SHA-256 sums. No token or secret is involved.
 
 To check a change to the release build before any tag exists, open a pull request: a change to the
-workflow, `scripts/release/` or `crates/alz/Cargo.toml` runs the four builds and a dry run of the
-crates job (`cargo package`, no token) without attesting or publishing (it is not a required
+workflow, `scripts/release/` or `crates/alz/Cargo.toml` runs the four builds (with the package
+build and install checks) and a dry run of the crates job (`cargo package`, no token) without attesting or publishing (it is not a required
 check). `crates/alz/Cargo.toml` stands for a release pull request, because the tag must equal alz's
 version; a plain dependency bump touches only `Cargo.toml` at the root and `Cargo.lock`, so it does
 not build four binaries. To run the same checks on any branch, start the workflow by hand (Actions,
