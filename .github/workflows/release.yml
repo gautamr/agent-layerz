@@ -2,10 +2,10 @@ name: release
 
 # Release binaries (TASK-55.8.2; decisions 4, 25 and 39). A pushed tag v<semver> builds alz for the
 # four decision-25 targets and, after the owner approves the `release` environment, publishes them
-# as a GitHub release with a SHA-256 sum and a build attestation for each archive. Each Linux build
-# job also makes a .deb and an .rpm of the very binary it built (TASK-179, decision-54), installs
-# them with apt and, in a Fedora container, dnf, and uploads them with the archive, so they get the
-# same sums and attestation. Releases are
+# as a GitHub release with a SHA-256 sum and a build attestation for each archive. A `packages` job
+# per Linux architecture then makes a .deb and an .rpm of the very binary in that target's archive
+# (TASK-179, decision-54), proves they hold it byte for byte, installs them with apt and, in a
+# Fedora container, dnf, and uploads them, so they get the same sums and attestation. Releases are
 # published by this workflow only: no person publishes, tags or yanks from a laptop, and no
 # long-lived token or secret exists. The release job uses the workflow token. The crates job, after
 # the release, publishes the crates to crates.io through trusted publishing (TASK-150,
@@ -13,14 +13,17 @@ name: release
 #
 # Triggers:
 # - push of a tag `v*`: validate, build, then the release job (waits for approval).
-# - pull_request that changes this workflow, the release scripts or crates/alz/Cargo.toml: validate
+# - pull_request that changes this workflow, the release scripts, mise.toml, mise.lock or
+#   crates/alz/Cargo.toml: validate
 #   and build, and a dry run of the crates job (`cargo package`, no token), so a change to the
 #   release is proven before any tag exists. Nothing is attested, released or published.
 #   crates/alz/Cargo.toml stands for "a release PR": the tag must equal alz's version
 #   (check-tag.sh), so every release commit changes that line, while a dependency bump changes
 #   only the root Cargo.toml and Cargo.lock and does not build four binaries. A manual run covers
-#   anything else, such as a toolchain bump in mise.toml. The packages are built and install-checked
-#   in this run too (scripts/release/ holds their nfpm config). This workflow is NOT a required check, and
+#   anything else. mise.toml and mise.lock are in the filter so that a bump of the Rust toolchain
+#   or of the nfpm pin builds the binaries and runs the package checks. The packages are built
+#   and install-checked in this run too (scripts/release/ holds their nfpm config). This workflow
+#   is NOT a required check, and
 #   the path filter is safe for that reason: a skipped run leaves no required check "Pending", so
 #   it cannot block another pull request. (rust.yml has no path filter because its jobs are
 #   required checks.)
@@ -65,6 +68,8 @@ on:
       - .github/workflows/release.yml
       - scripts/release/**
       - crates/alz/Cargo.toml
+      - mise.toml
+      - mise.lock
   workflow_dispatch:
     inputs:
       tag:
@@ -202,13 +207,9 @@ jobs:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
             static: true
-            deb_arch: amd64
-            rpm_arch: x86_64
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             static: true
-            deb_arch: arm64
-            rpm_arch: aarch64
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.validate.outputs.version }}
@@ -299,58 +300,127 @@ jobs:
       - name: Package the archive and its checksum
         run: scripts/release/package.sh "$TARGET" "$VERSION" "target/$TARGET/dist/alz" dist
 
-      # The packages of the Linux targets (TASK-179, decision-54): the same binary as the archive,
-      # wrapped by nfpm, never rebuilt. nfpm is the only extra tool: mise.toml pins it and mise.lock
-      # holds its checksums (MISE_LOCKED), so only it is installed here, not the whole file.
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alz-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The .deb and .rpm of each Linux architecture (TASK-179, decision-54), in a job of their own so
+  # that nfpm, and the root commands of the install checks, never run in the job that compiles alz.
+  # Each runs on the native runner of its architecture (decision-42). It takes only that target's
+  # archive artifact, checks it against its sum, wraps the binary from it, and proves the packages
+  # hold that very binary. The workflow's read-only token and no secret are all it has.
+  packages:
+    name: packages ${{ matrix.target }}
+    needs: [validate, build]
+    if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            deb_arch: amd64
+            rpm_arch: x86_64
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            deb_arch: arm64
+            rpm_arch: aarch64
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+      RPM_ARCH: ${{ matrix.rpm_arch }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only nfpm: mise.toml pins it and mise.lock holds its checksums (MISE_LOCKED), so mise
+      # installs nothing else, not even the Rust toolchain.
       - name: Install the pinned nfpm through mise
-        if: matrix.static
-        run: mise install aqua:goreleaser/nfpm
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.PINNED_MISE_VERSION }}
+          sha256: ${{ matrix.os == 'ubuntu-24.04-arm' && env.PINNED_MISE_SHA256_LINUX_ARM64 || env.PINNED_MISE_SHA256_LINUX_X64 }}
+          install_args: aqua:goreleaser/nfpm
+          cache: false
+          persist_github_token: "false"
+
+      - name: Download this target's archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: alz-${{ matrix.target }}
+          path: archive
+
+      # The archive must be the one the build job made, and alz is the only file taken from it.
+      - name: Check the archive against its sum and take alz out of it
+        working-directory: archive
+        run: |
+          sha256sum --check "alz-$VERSION-$TARGET.tar.gz.sha256"
+          mkdir ../binary
+          tar -xzf "alz-$VERSION-$TARGET.tar.gz" -C ../binary "alz-$VERSION-$TARGET/alz"
+          ls -l "../binary/alz-$VERSION-$TARGET/alz"
 
       # SOURCE_DATE_EPOCH is the time of the commit that is checked out (the tagged commit in a
-      # release), so the packages carry no build time. Built twice, and the second set must be
-      # byte-identical to the first: the same commit gives the same files.
+      # release), so the packages carry no build time. They are built twice and the second set
+      # must be byte-identical to the first: the same commit gives the same files.
       - name: Package the .deb and the .rpm, and prove that they are reproducible
-        if: matrix.static
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
           export SOURCE_DATE_EPOCH
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+          binary="binary/alz-$VERSION-$TARGET/alz"
           mise exec -- nfpm --version
-          mise exec -- scripts/release/package-linux.sh "$TARGET" "$VERSION" "target/$TARGET/dist/alz" dist
-          mise exec -- scripts/release/package-linux.sh "$TARGET" "$VERSION" "target/$TARGET/dist/alz" "$RUNNER_TEMP/repeat" > /dev/null
-          for package in dist/*.deb dist/*.rpm; do
+          mise exec -- scripts/release/package-linux.sh "$TARGET" "$VERSION" "$binary" packages
+          mise exec -- scripts/release/package-linux.sh "$TARGET" "$VERSION" "$binary" "$RUNNER_TEMP/repeat" > /dev/null
+          for package in packages/*.deb packages/*.rpm; do
             cmp "$package" "$RUNNER_TEMP/repeat/${package##*/}"
             echo "reproducible: ${package##*/}"
           done
-          ls -l dist
+          ls -l packages
+
+      # What is inside each package is the archive's binary, byte for byte, taken out without
+      # installing anything. rpm2cpio and cpio are installed only if this runner lacks them.
+      - name: Check that each package holds the archive's binary
+        run: |
+          for tool in rpm2cpio cpio; do
+            command -v "$tool" > /dev/null || sudo apt-get install --yes --no-install-recommends "$tool"
+          done
+          binary="binary/alz-$VERSION-$TARGET/alz"
+          scripts/release/compare-package-binary.sh "packages/alz_${VERSION}_${DEB_ARCH}.deb" "$binary"
+          scripts/release/compare-package-binary.sh "packages/alz-${VERSION}-1.${RPM_ARCH}.rpm" "$binary"
 
       # Install the .deb with apt on this runner (Ubuntu 24.04 of the package's architecture), run
       # alz --version, check the version and the package's contents, and remove it again. The
       # runner is a throwaway machine, so the system change is harmless.
       - name: Install the .deb with apt, run alz, and remove it
-        if: matrix.static
-        env:
-          DEB_ARCH: ${{ matrix.deb_arch }}
-        run: scripts/release/check-package.sh "dist/alz_${VERSION}_${DEB_ARCH}.deb" "$VERSION"
+        run: scripts/release/check-package.sh "packages/alz_${VERSION}_${DEB_ARCH}.deb" "$VERSION"
 
       # The same for the .rpm, with dnf in a Fedora container of this runner's architecture. The
       # container sees the package and the script read-only.
       - name: Install the .rpm with dnf in a Fedora container, run alz, and remove it
-        if: matrix.static
-        env:
-          RPM_ARCH: ${{ matrix.rpm_arch }}
         run: |
           docker run --rm \
-            --volume "$PWD/dist:/dist:ro" \
+            --volume "$PWD/packages:/packages:ro" \
             --volume "$PWD/scripts/release:/scripts:ro" \
             "$FEDORA_IMAGE" \
-            sh /scripts/check-package.sh "/dist/alz-${VERSION}-1.${RPM_ARCH}.rpm" "$VERSION"
+            sh /scripts/check-package.sh "/packages/alz-${VERSION}-1.${RPM_ARCH}.rpm" "$VERSION"
 
-      - name: Upload the archive, and for Linux the packages
+      # Only the packages and their sums leave this job, as an artifact of their own.
+      - name: Upload the packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: alz-${{ matrix.target }}
-          path: dist/
+          name: alz-packages-${{ matrix.target }}
+          path: packages/
           if-no-files-found: error
           retention-days: 7
 
@@ -362,7 +432,7 @@ jobs:
   release:
     name: publish the GitHub release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [validate, build]
+    needs: [validate, build, packages]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -383,7 +453,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the archives and packages
+      - name: Download the archives and the packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: alz-*
@@ -392,17 +462,17 @@ jobs:
 
       # Re-check each archive and package against the sum made where it was built, then write the
       # one SHA256SUMS file (sorted by name, byte order, so it does not depend on the locale). The
-      # release carries exactly these files: four archives, and for each Linux architecture a .deb
-      # and an .rpm (TASK-179); anything else in dist/ fails the job.
+      # release carries exactly the files that release-files.sh names (four archives, and for each
+      # Linux architecture a .deb and an .rpm, TASK-179), each with its .sha256; any other file in
+      # dist/ fails the job.
       - name: Check the archives and packages and write SHA256SUMS
         working-directory: dist
         run: |
-          expected=()
-          for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-            expected+=("alz-$VERSION-$target.tar.gz")
-          done
-          for arch in amd64 arm64; do expected+=("alz_${VERSION}_$arch.deb"); done
-          for arch in x86_64 aarch64; do expected+=("alz-$VERSION-1.$arch.rpm"); done
+          mapfile -t expected < <(../scripts/release/release-files.sh "$VERSION")
+          if [ "${#expected[@]}" -ne 8 ]; then
+            echo "::error::expected 8 release files, release-files.sh named ${#expected[@]}"
+            exit 1
+          fi
           for file in "${expected[@]}"; do
             if [ ! -f "$file" ]; then
               echo "::error::$file is missing"
@@ -411,11 +481,16 @@ jobs:
             fi
             sha256sum --check "$file.sha256"
           done
+          shopt -s dotglob nullglob
           for file in *; do
-            case " ${expected[*]} ${expected[*]/%/.sha256} SHA256SUMS " in
-              *" $file "*) ;;
-              *) echo "::error::unexpected file $file"; exit 1 ;;
-            esac
+            known=false
+            for name in "${expected[@]}"; do
+              if [ "$file" = "$name" ] || [ "$file" = "$name.sha256" ]; then known=true; fi
+            done
+            if [ "$known" != true ]; then
+              echo "::error::unexpected file $file"
+              exit 1
+            fi
           done
           cat "${expected[@]/%/.sha256}" | LC_ALL=C sort -k 2 > SHA256SUMS
           cat SHA256SUMS
@@ -446,9 +521,11 @@ jobs:
               --source-digest "$COMMIT" \
               --deny-self-hosted-runners
           }
-          for file in dist/alz-*.tar.gz dist/alz_*.deb dist/alz-*.rpm; do
-            verify "$file" --bundle "$BUNDLE"
-            verify "$file"
+          mapfile -t expected < <(scripts/release/release-files.sh "$VERSION")
+          [ "${#expected[@]}" -eq 8 ] || { echo "::error::release-files.sh did not name 8 files"; exit 1; }
+          for name in "${expected[@]}"; do
+            verify "dist/$name" --bundle "$BUNDLE"
+            verify "dist/$name"
           done
 
       # The tag could have been moved between the approval and now (the tag ruleset forbids it as
@@ -484,11 +561,14 @@ jobs:
           if [ "${VERSION#*-}" != "$VERSION" ]; then
             flags+=(--prerelease)
           fi
-          gh release create "$TAG" --repo "$REPOSITORY" "${flags[@]}" \
-            dist/*.tar.gz dist/*.tar.gz.sha256 \
-            dist/*.deb dist/*.deb.sha256 \
-            dist/*.rpm dist/*.rpm.sha256 \
-            dist/SHA256SUMS
+          # The exact names the check step accepted, not globs.
+          mapfile -t expected < <(scripts/release/release-files.sh "$VERSION")
+          [ "${#expected[@]}" -eq 8 ] || { echo "::error::release-files.sh did not name 8 files"; exit 1; }
+          assets=(dist/SHA256SUMS)
+          for name in "${expected[@]}"; do
+            assets+=("dist/$name" "dist/$name.sha256")
+          done
+          gh release create "$TAG" --repo "$REPOSITORY" "${flags[@]}" "${assets[@]}"
           gh release edit "$TAG" --repo "$REPOSITORY" --draft=false
 
   # The crates, packaged and built as they would be published, with no token and no environment:
