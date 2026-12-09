@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-12-09T04:08:00Z'
-updated_date: '2026-12-09T05:16:00Z'
+updated_date: '2026-12-09T05:25:00Z'
 labels:
   - area:release
   - area:linux
@@ -26,8 +26,8 @@ Owner chose option 1 on 2026-12-09: attach a .deb (and an .rpm) to each GitHub r
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Each release carries alz_<version>_amd64.deb, alz_<version>_arm64.deb and matching .rpm files built by nfpm from the binary of the native build job, listed in SHA256SUMS and covered by the build attestation
-- [ ] #2 CI installs the .deb on Ubuntu with apt and the .rpm on a Fedora container, runs alz --version and checks the version, and removes the package cleanly
-- [ ] #3 The release dry run on main builds and checks the packages without publishing anything
+- [x] #2 CI installs the .deb on Ubuntu with apt and the .rpm on a Fedora container, runs alz --version and checks the version, and removes the package cleanly
+- [x] #3 The release dry run on main builds and checks the packages without publishing anything
 - [x] #4 Packages are reproducible: the same commit and SOURCE_DATE_EPOCH give byte-identical files
 - [x] #5 README Install has a Debian/Ubuntu and a Fedora/RHEL row; the Features table marks the packages
 <!-- AC:END -->
@@ -54,4 +54,6 @@ Security-review follow-up (2026-12-09), same branch:
 Ran locally: scripts in Ubuntu 24.04 and Fedora 45 containers for arm64 (native) and amd64 (emulated) including the archive sum check, extraction, reproducibility repeat and cmp against the archive; negative cmp; the release job's check step (extracted, run under bash 5) with stray, hidden, near-miss and missing files; shellcheck; mise run workflows:lint; mise run alz:check. Only a GitHub run proves the packages job on the real runners (mise-action with install_args for nfpm, rpm2cpio/cpio availability, docker on the arm runner) and the release job.
 
 Second review follow-up (2026-12-09): the packages job now uploads only its four files by explicit path. The release job downloads without merge-multiple (one folder per artifact) and scripts/release/collect-release-files.sh copies into dist only each artifact's own files (alz-<target>: its archive and sum; alz-packages-<target>: its .deb, .rpm and sums), failing on any other entry, a non-regular file, a missing file, an unexpected artifact or a name collision. The release job repeats the package-versus-archive binary comparison before attesting, installing nothing (dpkg-deb for the .deb; rpm2cpio with cpio or bsdtar for the .rpm, and a warning if the runner has neither). Residual risk recorded in decision-54: code in the packages job could in principle replace the alz-<target> artifact with the artifact token; archive sums as build-job outputs are awkward with a matrix, so not done. Tested locally: collect script with happy path, a packages artifact holding an archive-named file, a stray file, a hidden file, a nested folder, a symlink, a missing file, an extra and a missing artifact, a non-empty dist and a bad version; the comparison step in Ubuntu with no rpm tool (warning), with bsdtar and with rpm2cpio; shellcheck; workflows:lint; alz:check. Only CI proves the artifact folder layout of download-artifact without merge-multiple and multi-path upload-artifact.
+
+2026-12-09: PR #120 CI at 59f773a: packages jobs on ubuntu-24.04 and ubuntu-24.04-arm passed every step (archive sum, reproducible packaging, binary cmp against the archive, apt install/remove, dnf install/remove in the pinned Fedora container, upload of the four files). AC1 (assets on a real release, in SHA256SUMS and attested) and the release job's collect and compare steps are proven only by the next tagged release. Security review: no blockers; findings 1-7 and the artifact-merge gap fixed; residual risk recorded in decision-54.
 <!-- SECTION:NOTES:END -->
