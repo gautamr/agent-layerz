@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-12-09T04:08:00Z'
-updated_date: '2026-12-09T05:10:00Z'
+updated_date: '2026-12-09T05:16:00Z'
 labels:
   - area:release
   - area:linux
@@ -52,4 +52,6 @@ Security-review follow-up (2026-12-09), same branch:
 - README and release-notes.sh: verify with sha256sum and `gh attestation verify --repo --signer-workflow --source-ref refs/tags/v<version>`, placed above the install commands, with a package example.
 - mise.toml and mise.lock added to the pull_request paths.
 Ran locally: scripts in Ubuntu 24.04 and Fedora 45 containers for arm64 (native) and amd64 (emulated) including the archive sum check, extraction, reproducibility repeat and cmp against the archive; negative cmp; the release job's check step (extracted, run under bash 5) with stray, hidden, near-miss and missing files; shellcheck; mise run workflows:lint; mise run alz:check. Only a GitHub run proves the packages job on the real runners (mise-action with install_args for nfpm, rpm2cpio/cpio availability, docker on the arm runner) and the release job.
+
+Second review follow-up (2026-12-09): the packages job now uploads only its four files by explicit path. The release job downloads without merge-multiple (one folder per artifact) and scripts/release/collect-release-files.sh copies into dist only each artifact's own files (alz-<target>: its archive and sum; alz-packages-<target>: its .deb, .rpm and sums), failing on any other entry, a non-regular file, a missing file, an unexpected artifact or a name collision. The release job repeats the package-versus-archive binary comparison before attesting, installing nothing (dpkg-deb for the .deb; rpm2cpio with cpio or bsdtar for the .rpm, and a warning if the runner has neither). Residual risk recorded in decision-54: code in the packages job could in principle replace the alz-<target> artifact with the artifact token; archive sums as build-job outputs are awkward with a matrix, so not done. Tested locally: collect script with happy path, a packages artifact holding an archive-named file, a stray file, a hidden file, a nested folder, a symlink, a missing file, an extra and a missing artifact, a non-empty dist and a bad version; the comparison step in Ubuntu with no rpm tool (warning), with bsdtar and with rpm2cpio; shellcheck; workflows:lint; alz:check. Only CI proves the artifact folder layout of download-artifact without merge-multiple and multi-path upload-artifact.
 <!-- SECTION:NOTES:END -->

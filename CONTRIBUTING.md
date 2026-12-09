@@ -242,8 +242,9 @@ for each Linux architecture then takes that target's archive, checks it against 
 prove the bytes are the same, installs the `.deb` with `apt` on its own Ubuntu runner and the `.rpm`
 with `dnf` in a Fedora container, runs `alz --version`, and removes them. nfpm and these root
 commands never run in the build job. The release job waits for the owner's approval in the
-`release` environment. It then attests each archive and package and creates the GitHub release with
-their SHA-256 sums. No token or secret is involved.
+`release` environment. It then takes from each build artifact only the files that artifact is for,
+compares each package's binary with its archive's again, attests each archive and package, and
+creates the GitHub release with their SHA-256 sums. No token or secret is involved.
 
 To check a change to the release build before any tag exists, open a pull request: a change to the
 workflow, `scripts/release/`, `mise.toml`, `mise.lock` or `crates/alz/Cargo.toml` runs the four
