@@ -4,7 +4,7 @@ title: >-
   Linux .deb and .rpm packages built with nfpm from the release binary; no APT
   repository yet (TASK-179)
 date: '2026-12-09T04:08:00Z'
-status: proposed
+status: accepted
 ---
 ## Context
 
