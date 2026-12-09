@@ -420,12 +420,18 @@ jobs:
             "$FEDORA_IMAGE" \
             sh /scripts/check-package.sh "/packages/alz-${VERSION}-1.${RPM_ARCH}.rpm" "$VERSION"
 
-      # Only the packages and their sums leave this job, as an artifact of their own.
+      # Only the four expected files leave this job, as an artifact of their own, each by its
+      # name: not the folder, so nothing else nfpm might have written can travel. The release job
+      # takes nothing but these four from the artifact (collect-release-files.sh).
       - name: Upload the packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: alz-packages-${{ matrix.target }}
-          path: packages/
+          path: |
+            packages/alz_${{ needs.validate.outputs.version }}_${{ matrix.deb_arch }}.deb
+            packages/alz_${{ needs.validate.outputs.version }}_${{ matrix.deb_arch }}.deb.sha256
+            packages/alz-${{ needs.validate.outputs.version }}-1.${{ matrix.rpm_arch }}.rpm
+            packages/alz-${{ needs.validate.outputs.version }}-1.${{ matrix.rpm_arch }}.rpm.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -458,12 +464,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the archives and the packages
+      # Without merge-multiple, each artifact lands in a folder of its own name, so a file in one
+      # artifact cannot overwrite a file of another.
+      - name: Download the archives and the packages, each artifact into its own folder
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: alz-*
-          merge-multiple: true
-          path: dist
+          path: artifacts
+
+      # From each artifact only the files it exists for: the archive and its sum from alz-<target>,
+      # the .deb, the .rpm and their sums from alz-packages-<target>. Anything else fails the job.
+      - name: Take each artifact's own files into dist
+        run: scripts/release/collect-release-files.sh "$VERSION" artifacts dist
 
       # Re-check each archive and package against the sum made where it was built, then write the
       # one SHA256SUMS file (sorted by name, byte order, so it does not depend on the locale). The
@@ -499,6 +511,32 @@ jobs:
           done
           cat "${expected[@]/%/.sha256}" | LC_ALL=C sort -k 2 > SHA256SUMS
           cat SHA256SUMS
+
+      # The packages hold the archives' binaries, byte for byte. This repeats the check of the
+      # packages job on the files that are about to be attested, and installs nothing: dpkg-deb
+      # reads the .deb; the .rpm is read with rpm2cpio and cpio or bsdtar if the runner image has
+      # one of them, and otherwise only the .deb is compared here (a warning says so; the packages
+      # job has compared both).
+      - name: Check that each package holds its archive's binary
+        run: |
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            case "$target" in
+              x86_64-*) deb_arch=amd64 rpm_arch=x86_64 ;;
+              *) deb_arch=arm64 rpm_arch=aarch64 ;;
+            esac
+            folder="$RUNNER_TEMP/binary-$target"
+            mkdir "$folder"
+            tar -xzf "dist/alz-$VERSION-$target.tar.gz" -C "$folder" "alz-$VERSION-$target/alz"
+            binary="$folder/alz-$VERSION-$target/alz"
+            scripts/release/compare-package-binary.sh "dist/alz_${VERSION}_${deb_arch}.deb" "$binary"
+            status=0
+            scripts/release/compare-package-binary.sh "dist/alz-${VERSION}-1.${rpm_arch}.rpm" "$binary" || status=$?
+            if [ "$status" -eq 3 ]; then
+              echo "::warning::the .rpm of $target was not compared here: this runner has no rpm2cpio with cpio and no bsdtar"
+            elif [ "$status" -ne 0 ]; then
+              exit "$status"
+            fi
+          done
 
       # One attestation per archive and package: the subjects are the lines of SHA256SUMS.
       - name: Attest the build provenance of the archives and packages
