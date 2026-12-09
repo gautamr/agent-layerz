@@ -2,8 +2,10 @@
 # Usage: compare-package-binary.sh <package.deb|package.rpm> <alz-binary>
 # Take /usr/bin/alz out of a package without installing it and fail unless it is byte-identical to
 # <alz-binary>, the binary of the release archive (TASK-179): the package wraps the exact binary
-# the build job produced. A .deb is read with dpkg-deb -x, an .rpm with rpm2cpio and cpio; run it
-# where those exist (the Ubuntu runner has dpkg-deb; rpm2cpio and cpio may need installing).
+# the build job produced. A .deb is read with dpkg-deb -x; an .rpm with rpm2cpio and cpio, or else
+# with bsdtar (libarchive reads rpm). Nothing is installed. If an .rpm cannot be read with what
+# the machine has, the script says so and exits with status 3, which a caller may treat as "not
+# compared here"; every other failure is status 1.
 set -eu
 package=${1:?usage: compare-package-binary.sh <package.deb|package.rpm> <alz-binary>}
 binary=${2:?missing path to the alz binary}
@@ -19,9 +21,14 @@ case "$package" in
     dpkg-deb -x "$package" "$dir"
     ;;
   *.rpm)
-    command -v rpm2cpio >/dev/null 2>&1 || fail "rpm2cpio is missing"
-    command -v cpio >/dev/null 2>&1 || fail "cpio is missing"
-    (cd "$dir" && rpm2cpio "$package" | cpio --quiet -idm)
+    if command -v rpm2cpio >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1; then
+      (cd "$dir" && rpm2cpio "$package" | cpio --quiet -idm)
+    elif command -v bsdtar >/dev/null 2>&1; then
+      bsdtar -xf "$package" -C "$dir"
+    else
+      echo "compare-package-binary: neither rpm2cpio with cpio nor bsdtar is here, so $(basename -- "$package") was not compared" >&2
+      exit 3
+    fi
     ;;
   *) fail "$package is neither a .deb nor an .rpm" ;;
 esac
