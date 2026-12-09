@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-12-09T04:08:00Z'
-updated_date: '2026-12-09T04:57:00Z'
+updated_date: '2026-12-09T05:10:00Z'
 labels:
   - area:release
   - area:linux
@@ -44,4 +44,12 @@ Implemented on branch feat/linux-packages (2026-12-09).
 - README Install section and Features row (marked coming with the next release), CHANGELOG Unreleased, CONTRIBUTING Releases, release-notes.sh.
 Proven locally: reproducible packages (two runs, different binary path and mtime, 2 s apart: identical bytes, both arches); apt install, alz --version, apt remove on Ubuntu 24.04 (arm64 native, amd64 emulated); dnf install and remove on Fedora 45 (same); mise locked install path of nfpm in a Linux container; workflows:lint; alz:check.
 Only a GitHub run proves: AC1 (assets on a real release, SHA256SUMS, attestation), AC2 and AC3 (the jobs on the real runners; apt on a runner image without dpkg excludes), the matrix on ubuntu-24.04-arm.
+
+Security-review follow-up (2026-12-09), same branch:
+- Packaging moved out of the build job into a `packages` job (needs build; matrix over the two Linux targets on their native runners, read-only token). It downloads only that target's archive artifact, checks it against its .sha256, extracts alz, packages with nfpm, proves both packages hold the archive's alz byte for byte (scripts/release/compare-package-binary.sh: dpkg-deb -x, rpm2cpio | cpio), repeats the build and cmp's, runs the apt check and the Fedora dnf check, and uploads only the packages and their .sha256 as alz-packages-<target>. The build job no longer installs or runs nfpm or uses root. The release job needs the new job and downloads both artifact sets.
+- Release job: scripts/release/release-files.sh names the 8 files; check, attest-verify and `gh release create` use those exact names (exact loop comparison, dotfiles included), not globs.
+- check-package.sh: offline install (apt --no-install-recommends; dnf --setopt=install_weak_deps=False --disablerepo='*'); exact mode/owner/path of every entry (deb via dpkg-deb -c, rpm via a FILEMODES/FILEUSERNAME queryformat); rpm --scripts, --triggers and --filetriggers must be empty (Fedora 45's rpm supports --filetriggers).
+- README and release-notes.sh: verify with sha256sum and `gh attestation verify --repo --signer-workflow --source-ref refs/tags/v<version>`, placed above the install commands, with a package example.
+- mise.toml and mise.lock added to the pull_request paths.
+Ran locally: scripts in Ubuntu 24.04 and Fedora 45 containers for arm64 (native) and amd64 (emulated) including the archive sum check, extraction, reproducibility repeat and cmp against the archive; negative cmp; the release job's check step (extracted, run under bash 5) with stray, hidden, near-miss and missing files; shellcheck; mise run workflows:lint; mise run alz:check. Only a GitHub run proves the packages job on the real runners (mise-action with install_args for nfpm, rpm2cpio/cpio availability, docker on the arm runner) and the release job.
 <!-- SECTION:NOTES:END -->
