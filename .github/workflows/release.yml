@@ -392,9 +392,14 @@ jobs:
       # installing anything. rpm2cpio and cpio are installed only if this runner lacks them.
       - name: Check that each package holds the archive's binary
         run: |
+          missing=()
           for tool in rpm2cpio cpio; do
-            command -v "$tool" > /dev/null || sudo apt-get install --yes --no-install-recommends "$tool"
+            command -v "$tool" > /dev/null || missing+=("$tool")
           done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends "${missing[@]}"
+          fi
           binary="binary/alz-$VERSION-$TARGET/alz"
           scripts/release/compare-package-binary.sh "packages/alz_${VERSION}_${DEB_ARCH}.deb" "$binary"
           scripts/release/compare-package-binary.sh "packages/alz-${VERSION}-1.${RPM_ARCH}.rpm" "$binary"
