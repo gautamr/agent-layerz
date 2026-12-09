@@ -57,3 +57,14 @@ Two tools can package a prebuilt binary:
 - A package installed with apt and a binary installed with mise or `install:local` can both be on
   PATH; the README says which one wins and how to remove the package (`sudo apt remove alz`).
 - Adding an APT repository later reuses these packages: only the signed index and its hosting are new.
+- Accepted residual risk: the packages job downloads the `alz-<target>` archive artifact with the
+  runner's artifact token, so code running there (a malicious pinned nfpm, or the install checks)
+  could in principle use that token to replace the artifact. The release job closes most of the
+  ways this could matter: it takes from each artifact only the files that artifact is for
+  (`collect-release-files.sh`), checks the exact set of names and sums, and compares the binary
+  inside every package with the one in its archive. It cannot tell a replaced archive from a
+  genuine one, because both sums travel with the archive. Closing that would need each archive's
+  SHA-256 handed from the build job to the release job as a job output; a matrix job has one output
+  per job rather than one per target, so that is awkward and is not done. The risk is accepted
+  because it needs a malicious nfpm (pinned by checksum and cosign-verified at lock time) and abuse
+  of the artifact service, and a release is approved by the owner.
