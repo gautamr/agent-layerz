@@ -584,6 +584,7 @@ to write one.
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
 | Install | Release binaries, mise, crates.io and from source | ✅ |
 | Install | Homebrew tap | 🔜 |
+| Install | `.deb` and `.rpm` packages for Debian, Ubuntu, Fedora and RHEL, x86_64 and arm64, attached to each release (with the next release) | 🔜 |
 | Install | Native Windows through Scoop and mise (meanwhile, the Linux binary in WSL2; TASK-175) | 🔜 |
 
 ### Limits today
@@ -631,6 +632,35 @@ mise use -g github:gautamr/agent-layerz
 ```sh
 brew install gautamr/tap/alz
 ```
+
+### Debian, Ubuntu, Fedora and RHEL
+
+🔜 With the next release. Each GitHub release will carry a package for each architecture,
+`x86_64` (`amd64`) and `arm64` (`aarch64`), built from the same static binary as the archives. The
+package needs no other package and has no install script; it recommends `git`, which `alz` uses to
+fetch layers. Download the file for your machine from the
+[release](https://github.com/gautamr/agent-layerz/releases), and install it from where you saved it
+(replace `<version>`, for example `0.7.0`):
+
+```sh
+sudo apt install ./alz_<version>_amd64.deb            # Debian, Ubuntu; arm64 machines: _arm64.deb
+sudo dnf install ./alz-<version>-1.x86_64.rpm         # Fedora, RHEL; arm64 machines: .aarch64.rpm
+```
+
+The package puts `alz` at `/usr/bin/alz` and the licence and this README in
+`/usr/share/doc/alz/`. To remove it:
+
+```sh
+sudo apt remove alz       # Debian, Ubuntu
+sudo dnf remove alz       # Fedora, RHEL
+```
+
+There is no APT or dnf repository, so `apt upgrade` and `dnf upgrade` never see a new version:
+download and install the next package, or use [mise](#mise), which updates with
+`mise upgrade`. If you also install `alz` with mise or `mise run install:local`, the copy that comes
+first on your `PATH` runs; `command -v alz` shows which one. Check a download before installing it
+with the sums in the release (`shasum -a 256 --check --ignore-missing SHA256SUMS`) or with
+`gh attestation verify <file> --repo gautamr/agent-layerz`.
 
 ### crates.io
 

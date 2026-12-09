@@ -6,6 +6,16 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Each release now also carries Debian/Ubuntu packages (`alz_<version>_amd64.deb`,
+  `alz_<version>_arm64.deb`) and Fedora/RHEL packages (`alz-<version>-1.x86_64.rpm`,
+  `alz-<version>-1.aarch64.rpm`). They hold the same static binary as the archives, are listed in
+  `SHA256SUMS` and covered by the build attestation, and CI installs each with `apt` or `dnf`
+  before publishing. Install with `sudo apt install ./alz_<version>_amd64.deb` or
+  `sudo dnf install ./alz-<version>-1.x86_64.rpm`; there is no repository, so they do not update
+  themselves (decision-54, TASK-179).
+
 ## [0.6.0] - 2026-12-03
 
 A minor release that lets each person choose where Claude keeps a repository's memory:
