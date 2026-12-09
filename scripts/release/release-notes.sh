@@ -35,16 +35,29 @@ mise use -g github:gautamr/agent-layerz$mise_version
 Or download the archive for your platform below, unpack it and put \`alz\` on your \`PATH\`.
 $homebrew
 
-On Debian and Ubuntu, install the package for your architecture (\`sudo apt install ./alz_${version}_amd64.deb\`
-or \`_arm64.deb\`); on Fedora and RHEL, the rpm (\`sudo dnf install ./alz-${version}-1.x86_64.rpm\` or
-\`.aarch64.rpm\`). They do not update themselves: install the next release's package to upgrade.
-
 ## Verify
 
-Each archive and package has a SHA-256 sum (\`SHA256SUMS\`) and a GitHub build attestation:
+Each archive and package has a SHA-256 sum (\`SHA256SUMS\`) and a GitHub build attestation. Check
+the file you downloaded before you unpack or install it:
 
 \`\`\`sh
-shasum -a 256 --check --ignore-missing SHA256SUMS
-gh attestation verify alz-$version-<target>.tar.gz --repo gautamr/agent-layerz
+sha256sum --check --ignore-missing SHA256SUMS      # on macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+gh attestation verify alz_${version}_amd64.deb --repo gautamr/agent-layerz \\
+  --signer-workflow gautamr/agent-layerz/.github/workflows/release.yml \\
+  --source-ref refs/tags/v$version
 \`\`\`
+
+The same command verifies an archive, \`alz-$version-<target>.tar.gz\`, or an rpm.
+
+## Packages for Debian, Ubuntu, Fedora and RHEL
+
+Verify the package for your architecture as above, then install it:
+
+\`\`\`sh
+sudo apt install ./alz_${version}_amd64.deb          # Debian, Ubuntu; or _arm64.deb
+sudo dnf install ./alz-${version}-1.x86_64.rpm       # Fedora, RHEL; or .aarch64.rpm
+\`\`\`
+
+They do not update themselves: install the next release's package to upgrade. Remove one with
+\`sudo apt remove alz\` or \`sudo dnf remove alz\`.
 EOF

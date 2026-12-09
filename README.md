@@ -639,8 +639,18 @@ brew install gautamr/tap/alz
 `x86_64` (`amd64`) and `arm64` (`aarch64`), built from the same static binary as the archives. The
 package needs no other package and has no install script; it recommends `git`, which `alz` uses to
 fetch layers. Download the file for your machine from the
-[release](https://github.com/gautamr/agent-layerz/releases), and install it from where you saved it
-(replace `<version>`, for example `0.7.0`):
+[release](https://github.com/gautamr/agent-layerz/releases), together with `SHA256SUMS`. Verify
+it before you install it, because the installer runs as root. Replace `<version>`, for example
+`0.7.0`, and use the file you downloaded:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify alz_<version>_amd64.deb --repo gautamr/agent-layerz \
+  --signer-workflow gautamr/agent-layerz/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
+```
+
+Then install it from where you saved it:
 
 ```sh
 sudo apt install ./alz_<version>_amd64.deb            # Debian, Ubuntu; arm64 machines: _arm64.deb
@@ -656,11 +666,9 @@ sudo dnf remove alz       # Fedora, RHEL
 ```
 
 There is no APT or dnf repository, so `apt upgrade` and `dnf upgrade` never see a new version:
-download and install the next package, or use [mise](#mise), which updates with
+download, verify and install the next package, or use [mise](#mise), which updates with
 `mise upgrade`. If you also install `alz` with mise or `mise run install:local`, the copy that comes
-first on your `PATH` runs; `command -v alz` shows which one. Check a download before installing it
-with the sums in the release (`shasum -a 256 --check --ignore-missing SHA256SUMS`) or with
-`gh attestation verify <file> --repo gautamr/agent-layerz`.
+first on your `PATH` runs; `command -v alz` shows which one.
 
 ### crates.io
 
