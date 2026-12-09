@@ -8,8 +8,13 @@
 #
 # What it checks:
 #   - the package metadata: name alz, the version, no dependency, git recommended, and no install
-#     script of any kind;
-#   - the package holds exactly /usr/bin/alz, /usr/share/doc/alz/LICENSE and .../README.md;
+#     script or trigger of any kind;
+#   - the package holds exactly /usr/bin/alz, /usr/share/doc/alz/LICENSE and .../README.md and the
+#     folders around them, all owned by root, with modes 0755 for the binary and the folders and
+#     0644 for the documents (so no setuid or writable file, and no other path);
+#   - the install needs nothing from the network: no recommended package is installed (apt
+#     --no-install-recommends, dnf without weak dependencies) and dnf has no repository, so a
+#     hidden dependency fails the check;
 #   - the installed `alz --version` prints "alz <version>", and alz is on PATH at /usr/bin/alz;
 #   - after removal, the package, the binary and the documents are gone.
 set -eu
@@ -29,9 +34,21 @@ package=$(CDPATH='' cd -- "$(dirname -- "$package")" && pwd)/$(basename -- "$pac
 
 # nfpm writes a pre-release 0.7.0-rc.1 as 0.7.0~rc.1, so it sorts before 0.7.0 (both formats).
 package_version=$(printf '%s' "$version" | sed 's/-/~/')
-expected_files='/usr/bin/alz
-/usr/share/doc/alz/LICENSE
-/usr/share/doc/alz/README.md'
+# Mode, owner and path of every entry: `dpkg-deb -c` prints "perm owner/group size date time path",
+# rpm's query format prints "perm owner:group path". Sorted by path in the C locale.
+expected_deb_entries='drwxr-xr-x root/root ./usr/
+drwxr-xr-x root/root ./usr/bin/
+-rwxr-xr-x root/root ./usr/bin/alz
+drwxr-xr-x root/root ./usr/share/
+drwxr-xr-x root/root ./usr/share/doc/
+drwxr-xr-x root/root ./usr/share/doc/alz/
+-rw-r--r-- root/root ./usr/share/doc/alz/LICENSE
+-rw-r--r-- root/root ./usr/share/doc/alz/README.md'
+# rpm lists only what the package owns: the binary, its documents folder and the documents.
+expected_rpm_entries='-rwxr-xr-x root:root /usr/bin/alz
+drwxr-xr-x root:root /usr/share/doc/alz
+-rw-r--r-- root:root /usr/share/doc/alz/LICENSE
+-rw-r--r-- root:root /usr/share/doc/alz/README.md'
 
 expect_equal() { # <what> <expected> <actual>
   [ "$2" = "$3" ] || fail "$1: expected '$2', got '$3'"
@@ -69,11 +86,11 @@ check_deb() {
   control_files=$(dpkg-deb --ctrl-tarfile "$package" | tar -t | sed 's|^\./||' | sed '/^$/d' | LC_ALL=C sort)
   expect_equal "control archive" "control
 md5sums" "$control_files"
-  files=$(dpkg-deb --fsys-tarfile "$package" | tar -t | sed 's|^\./|/|' | grep -v '/$' | LC_ALL=C sort)
-  expect_equal "package files" "$expected_files" "$files"
+  entries=$(dpkg-deb -c "$package" | awk '{ print $1, $2, $6 }' | LC_ALL=C sort -k 3)
+  expect_equal "package entries (mode, owner, path)" "$expected_deb_entries" "$entries"
 
   echo "== apt-get install"
-  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$package"
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$package"
   check_installed
   installed=$(dpkg-query -W -f='${Version}' alz)
   expect_equal "installed version" "$package_version-1" "$installed"
@@ -98,15 +115,16 @@ check_rpm() {
   requires=$(rpm -qpR "$package" | grep -v '^rpmlib(' || true)
   expect_equal "Requires" "" "$requires"
   expect_equal "Recommends" git "$(rpm -qp --recommends "$package")"
-  # No scriptlet (%pre, %post, %preun, %postun, triggers, verify): rpm prints nothing.
+  # No install script: --scripts prints the scriptlets (%pre, %post, %preun, %postun, %pretrans,
+  # %posttrans, %verify), --triggers the package triggers, --filetriggers the file triggers.
   expect_equal "scriptlets" "" "$(rpm -qp --scripts "$package")"
-  # rpm lists the documents folder the package owns beside the three files.
-  listed=$(rpm -qpl "$package" | LC_ALL=C sort)
-  expect_equal "package files" "$expected_files" "$(printf '%s\n' "$listed" | grep -v '^/usr/share/doc/alz$')"
-  printf '%s\n' "$listed" | grep -qx '/usr/share/doc/alz' || fail "the package does not own /usr/share/doc/alz"
+  expect_equal "triggers" "" "$(rpm -qp --triggers "$package")"
+  expect_equal "file triggers" "" "$(rpm -qp --filetriggers "$package")"
+  entries=$(rpm -qp --queryformat '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILENAMES}\n]' "$package" | LC_ALL=C sort -k 3)
+  expect_equal "package entries (mode, owner, path)" "$expected_rpm_entries" "$entries"
 
   echo "== dnf install"
-  as_root dnf install -y "$package"
+  as_root dnf install -y --setopt=install_weak_deps=False --disablerepo='*' "$package"
   check_installed
   expect_equal "installed version" "$package_version-1" "$(rpm -q --queryformat '%{VERSION}-%{RELEASE}' alz)"
 
