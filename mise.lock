@@ -17,6 +17,29 @@ checksum = "sha256:aa23e2f32eaf0b92efb36de3fc925f3e1b841fdafcc555ddab43d4d146cec
 url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/cargo-deny-0.22.0-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/768403477"
 
+[[tools."aqua:goreleaser/nfpm"]]
+version = "2.49.0"
+backend = "aqua:goreleaser/nfpm"
+specifiers = ["2.49.0"]
+
+[tools."aqua:goreleaser/nfpm"."platforms.linux-arm64"]
+checksum = "sha256:d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/737715189"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.linux-x64"]
+checksum = "sha256:2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/737715191"
+provenance = "cosign"
+
+[tools."aqua:goreleaser/nfpm"."platforms.macos-arm64"]
+checksum = "sha256:27728af45782962ab59a8ff13ae041c7d955fe51dd94ab7883d9c5966a233f5d"
+url = "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/goreleaser/nfpm/releases/assets/737715239"
+provenance = "cosign"
+
 [[tools."aqua:rhysd/actionlint"]]
 version = "1.7.12"
 backend = "aqua:rhysd/actionlint"
