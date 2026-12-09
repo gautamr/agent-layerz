@@ -4,6 +4,7 @@ rust = { version = "1.100.0", profile = "minimal", components = "rustfmt,clippy"
 "aqua:rustsec/rustsec/cargo-audit" = "0.23.0"
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:zizmorcore/zizmor" = "1.32.0"
+"aqua:goreleaser/nfpm" = "2.49.0"
 
 [tasks.lint]
 description = "Rust format check and clippy with -D warnings"
