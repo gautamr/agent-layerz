@@ -1,0 +1,64 @@
+# nfpm configuration for the Linux .deb and .rpm packages (TASK-179, decision-54).
+# scripts/release/package-linux.sh runs nfpm with this file; it sets the ALZ_* variables below.
+# Nothing here is a secret and nothing runs at install time: the packages have no install
+# scripts, no dependency (the binary is static musl, decision-25) and no signature.
+#
+# ALZ_VERSION  the release version, semver without a leading v (nfpm writes a pre-release as
+#              0.7.0~rc.1 so it sorts before 0.7.0)
+# ALZ_GOARCH   amd64 or arm64 (nfpm translates it to x86_64 and aarch64 for rpm)
+# ALZ_BINARY   the path of the exact binary the native build job produced
+# SOURCE_DATE_EPOCH (read by nfpm itself) is the time of the tagged commit; it is the mtime of
+#              every file and of the package, so the same commit gives the same bytes.
+name: alz
+arch: ${ALZ_GOARCH}
+platform: linux
+version: ${ALZ_VERSION}
+# The rpm release (alz-<version>-1.x86_64.rpm); a deb carries it as the Debian revision.
+release: "1"
+section: devel
+priority: optional
+maintainer: gautamr <70894+gautamr@users.noreply.github.com>
+description: |-
+  Compose layered coding-agent configuration into repositories.
+  alz merges personal, client and repository layers into the files a coding agent reads, so
+  every machine and CI run builds the same setup. One static binary; it needs no runtime.
+homepage: https://github.com/gautamr/agent-layerz
+license: MIT
+
+# git is what alz uses to fetch layers; the binary itself needs nothing else.
+recommends:
+  - git
+
+contents:
+  - src: ${ALZ_BINARY}
+    dst: /usr/bin/alz
+    expand: true
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
+  # The package owns its documents folder, so removing the package removes the folder too.
+  - dst: /usr/share/doc/alz
+    type: dir
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
+  - src: LICENSE
+    dst: /usr/share/doc/alz/LICENSE
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: README.md
+    dst: /usr/share/doc/alz/README.md
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+
+rpm:
+  summary: Compose layered coding-agent configuration into repositories
+  # nfpm writes the build host's name into an rpm unless this is set, which would make the file
+  # differ from machine to machine.
+  buildhost: github-actions
