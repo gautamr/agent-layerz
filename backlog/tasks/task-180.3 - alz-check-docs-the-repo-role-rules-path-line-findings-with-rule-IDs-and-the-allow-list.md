@@ -1,0 +1,36 @@
+---
+id: TASK-180.3
+title: >-
+  alz check docs: the repo-role rules, path:line findings with rule IDs, and the
+  allow-list
+status: To Do
+assignee:
+  - '@implementer'
+created_date: '2026-12-21T14:14:00Z'
+labels:
+  - area:rust
+  - area:cli
+  - area:security
+milestone: m-6
+dependencies:
+  - TASK-180.2
+parent_task_id: TASK-180
+priority: high
+type: feature
+ordinal: 333390
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+In repo role a repository keeps only final-state docs; history, evidence and raw sources belong on the hub. This is the standalone command; running it inside alz check is a later subtask. The check reads untrusted files, so it needs a security review.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 In repo role, alz check docs reports, each under its spec rule ID: a backlog/ folder; history narration (lines naming a task by a declared ID pattern, "moved by" lines, changelog or history sections); evidence or audit folders; raw sources (chat exports, PDFs, images) outside the ignored sources folder; docs with missing or invalid front matter. Each rule has a test that fails on a bad fixture and passes on a clean one (test names)
+- [ ] #2 A pointer to a decision or story by one ID (for example "See decision-12") does not count as narration, with a test (test name)
+- [ ] #3 Each finding prints as path:line, rule ID and message, sorted by path then line and byte-identical across runs; the command exits with the spec's non-zero code on any finding and 0 on none (test names)
+- [ ] #4 An allow-listed file is not reported for the rules its entry covers, and an entry that matches no file is handled as the spec says, with tests (test names)
+- [ ] #5 The check reads only inside the repository root through alz-io, follows no link out of it, writes nothing and applies the spec's read limits; a security review finds no open issue (review notes)
+<!-- AC:END -->
