@@ -5,6 +5,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
+updated_date: '2026-12-21T14:44:00Z'
 labels:
   - area:rust
   - area:spec
@@ -30,3 +31,16 @@ The docs section is read from layer.yaml, which is untrusted repository content,
 - [ ] #3 Merging across layers follows the spec, with a test that a lower layer cannot lift a rule a higher layer set (test name)
 - [ ] #4 alz lint reports docs section errors (test name)
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @architect
+created: 2026-12-21T14:44:00Z
+
+---
+
+decision-55 (proposed) and spec §5.2 "The docs section" define this task. Point 1 recommends that only the repository manifest sets docs, so AC #3 (a lower layer cannot lift a rule a higher layer set) would become "docs in a layer layer.yaml is an unknown field and refused"; the owner decides (question 1 on TASK-180.1).
+
+---
+<!-- COMMENTS:END -->
