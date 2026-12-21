@@ -7,6 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
+updated_date: '2026-12-21T14:44:00Z'
 labels:
   - area:rust
   - area:cli
@@ -34,3 +35,16 @@ In repo role a repository keeps only final-state docs; history, evidence and raw
 - [ ] #4 An allow-listed file is not reported for the rules its entry covers, and an entry that matches no file is handled as the spec says, with tests (test names)
 - [ ] #5 The check reads only inside the repository root through alz-io, follows no link out of it, writes nothing and applies the spec's read limits; a security review finds no open issue (review notes)
 <!-- AC:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @architect
+created: 2026-12-21T14:44:00Z
+
+---
+
+decision-55 (proposed) and spec §9.5 define the repo-role rules DOC101 to DOC108 and DOC901 to DOC903, the finding line and the allow-list; §10.3 "alz check docs" the output and exit codes. The code docs joins the §10.1 table with this task and its test (diagnostic_codes guard).
+
+---
+<!-- COMMENTS:END -->
