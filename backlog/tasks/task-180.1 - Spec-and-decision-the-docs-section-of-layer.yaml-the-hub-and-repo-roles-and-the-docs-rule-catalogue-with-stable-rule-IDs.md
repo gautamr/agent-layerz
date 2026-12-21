@@ -3,10 +3,11 @@ id: TASK-180.1
 title: >-
   Spec and decision: the docs section of layer.yaml, the hub and repo roles, and
   the docs rule catalogue with stable rule IDs
-status: To Do
+status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-21T14:14:00Z'
+updated_date: '2026-12-21T14:27:00Z'
 labels:
   - area:spec
   - area:docs

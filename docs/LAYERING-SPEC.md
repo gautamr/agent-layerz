@@ -638,6 +638,8 @@ options:
   strict_slots: true                           # missing slot = error (else warning)
 memory:                                        # optional; absent: alz wires no memory (§7.14)
   id: billing-api                              # the project's memory id
+docs:                                          # optional, planned (TASK-180.2); absent: no docs check
+  role: repo                                   # hub | repo (§9.5)
 ```
 
 Supported `source` schemes: `path:`, `github:owner/repo@ref`, `git:<url>@ref`.
@@ -672,6 +674,8 @@ repository without `layer.yaml` is the error `no-manifest`.
   rule (§7.13 "Account names"): a missing, non-text or malformed `id` is an error that names
   `memory.id` and never prints the value. `memory` opts in to the project memory store (§7.14).
   A `memory` that is null counts as absent.
+- `docs` (planned, TASK-180.2) follows "The docs section" below; a `docs` that is null counts as
+  absent.
 - `mcp`, `workspace`, `budgets`, `options` and `memory` are mappings with only the fields above.
 - An optional field or section whose value is null, written as nothing, `~` or `null`, counts as
   absent (an empty `mcp:` is no `mcp`). A required field that is null, such as `stack:` with
@@ -736,6 +740,67 @@ A user name alone stays allowed for `ssh://` and the scp-like form, as in
 `a git: source in layer.yaml holds credentials in its URL; remove them and use a git credential
 helper`. The source is never printed, so the token does not reach the terminal, `layer.lock` or
 `allowed.yaml` (TASK-71).
+
+**The docs section** (planned, TASK-180.2; decision-55). `docs` turns on the documentation check
+of §9.5 and says how it reads this repository. Only the repository's own `layer.yaml` sets it:
+`docs` in a layer's `layer.yaml` (§5.1) is an unknown field, so there is nothing to merge across
+the stack and no layer can lift or narrow a rule another one set. `alz check docs`, `alz check`
+and `alz check --lock-only` therefore read the same settings, from the repository alone. Without
+`docs` alz checks no docs, and every command behaves as before. An example with every field, the
+defaults written out:
+
+```yaml
+docs:
+  role: repo                         # required: hub | repo (§9.5 "Roles")
+  folders: [docs]                    # the doc folders; [docs] when absent
+  front_matter: [status]             # keys required besides created, last-reviewed and owner
+  history_ids: ["T-<n>"]             # task id templates besides task-<n> (§9.5 "History ids")
+  ignore: ["docs/api/generated/**"]  # globs the content rules leave out
+  sources:
+    folder: sources                  # sources when absent
+    manifest: MANIFEST.md            # MANIFEST.md when absent
+    checksums: SHA256SUMS            # SHA256SUMS when absent
+  allow:
+    - path: docs/domain/order-history.md
+      rules: [DOC104]
+      reason: the domain has an order history; the heading names it, not the doc's past
+```
+
+Each error is `manifest` at `layer.yaml`, names the field by its key path (`docs.allow[2].reason`)
+and never prints its value (§10.1 "Schema errors"):
+- `docs` is a mapping with only the fields above, `sources` a mapping with only `folder`,
+  `manifest` and `checksums`, and each entry of `allow` a mapping with only `path`, `rules` and
+  `reason`. A field that is null counts as absent, as in the rest of the manifest.
+- `role` is required: `hub` or `repo`.
+- A *docs path* (an entry of `folders`, `sources.folder`, `allow[<n>].path`) is read as
+  `workspace.hub` is (a `\` is read as `/`, the path is normalised and a trailing `/` removed). It
+  is not empty, not absolute, does not start with `~`, has no `..` segment, is not `.` and holds
+  no control or format character (class 1 of §10.1). Docs paths are compared after the case
+  folding of §4.3.
+- `folders` is a list of 0 to 64 docs paths, `[docs]` when absent. A duplicate is dropped, and a
+  folder inside another listed one is read once. An empty list leaves only the root files (§9.5)
+  to the content rules.
+- `front_matter` is a list of 0 to 32 key names, each matching `^[a-z][a-z0-9_-]{0,63}$`.
+  `created`, `last-reviewed` and `owner` are always required (§9.5 "Front matter"); listing one
+  again changes nothing.
+- `history_ids` is a list of 0 to 16 templates (§9.5 "History ids"). `task-<n>`, a Backlog.md
+  task id with the default prefix, is always used; listing it again changes nothing. A template
+  outside the grammar is an error naming its entry.
+- `ignore` is a list of 0 to 256 non-empty globs in the syntax of `protected_paths` (§4.5),
+  compared after the same case folding.
+- `sources.folder` is a docs path. `sources.manifest` and `sources.checksums` are file names:
+  one segment of 1 to 255 bytes that is not `.` or `..` and holds no `/`, `\`, control or format
+  character. After case folding they differ from each other and from `.gitignore`.
+- `allow` is a list of 0 to 256 entries. `path` is a required docs path, naming a file or a
+  folder. `rules` is a required, non-empty list of rule ids of the catalogue of §9.5; an id that is
+  not in it is an error naming `docs.allow[<n>].rules[<m>]`. `reason` is required text, not empty
+  once white space is trimmed, of at most 500 characters and without control or format
+  characters; alz never prints it. A second entry that names a rule for the same path as an
+  earlier entry is an error naming the second.
+
+`docs` is a new manifest field, so a repository that sets it needs the minor release that adds it
+(0.7.0 unless another release comes first): an older alz refuses the manifest because the field is
+unknown. Repositories without `docs`, the generated output and the lock format do not change.
 
 ### 5.3 `layer.lock`
 
@@ -3972,6 +4037,207 @@ With a named `commit_identity` (§7.12; `each-person` runs none of this):
   gets `LC_ALL=C` (TASK-55.7).
 - The lines each command prints are in §10.3, "The commit identity step".
 
+### 9.5 Documentation rules (planned)
+
+Planned (TASK-180.3, TASK-180.4; decision-55); nothing here is built. A hub repository (§4.4) keeps
+the board and the whole audit trail of its docs: their history, moves, review evidence and the
+reasoning behind them. Any other repository keeps only final-state docs, which say what is true
+now. Their audit trail is their front matter (when a doc was created and last reviewed, and the
+role or board handle that owns it). A doc may point to one decision or story by one id, but it
+never narrates task history. `alz check docs` (§10.3) enforces the split. It runs only when
+`layer.yaml` has `docs` (§5.2 "The docs section").
+
+**Roles.** `docs.role` says which side the repository is on.
+- `repo`: every rule of the catalogue runs.
+- `hub`: only DOC201 and DOC202 run, with DOC901 to DOC903 for the files those two read. A hub
+  may hold a board, history, evidence folders and raw sources outside its sources folder.
+
+**What the check reads.** Everything is read through the repository root, as `alz check` reads it
+(§4.3 "Links"), without following a link; nothing is written. The scope is:
+- the *root files*: the entries directly in the repository root;
+- the *doc folders*: every entry, at any depth, of each folder of `docs.folders` that exists. A
+  listed folder that does not exist is no finding;
+- the *sources folder* `docs.sources.folder`, for DOC201 and DOC202 alone, and the `.gitignore`
+  files those two read. The other rules never look inside the sources folder, wherever it lies.
+
+Left out of the content rules (DOC102 to DOC108) and of DOC901 to DOC903 for the files those
+rules read: `.git`, each path that `layer.lock` lists
+under `files` (the generated files; a missing lock lists none, and an invalid one stops the
+command with its error, as in every command), and each path that matches a `docs.ignore` glob,
+with everything under it. A *doc* is a regular file in scope whose name ends in `.md`, `.mdx` or
+`.markdown`, ignoring ASCII case. Folders are listed as §4.3 lists them. The check never reads a
+layer, the cache or an account folder, never uses the network, and runs git only for DOC201
+("The sources folder", below).
+
+**Rule catalogue.** A rule keeps its id while it exists, a retired id is never given to another
+rule, and a new rule gets a new id. DOC1xx are the final-state rules of the repo role, DOC2xx the
+sources rules of both roles, DOC9xx the files the check cannot read. The personal layer's
+documentation skills cite these ids.
+
+| Rule | Roles | Blocks | Example finding |
+| --- | --- | --- | --- |
+| DOC101 | repo | a Backlog.md board: a `backlog` or `.backlog` folder, or a `backlog.config.yml` file, in the root | `error [docs] backlog/: DOC101 a task board belongs on the hub` |
+| DOC102 | repo | a line of a doc that names a task by a history id (`task-<n>` or a `history_ids` template) | `error [docs] docs/payments.md:14: DOC102 names a task by the history id T-<n>; point to one decision or story with the front matter ref` |
+| DOC103 | repo | a line of a doc that narrates a move or a review: it starts with `moved by`, `moved from`, `moved to`, `moved on`, `moved here`, `reviewed by`, `approved by` or `signed off by` | `error [docs] docs/payments.md:3: DOC103 narrates a move or a review; that history belongs on the hub` |
+| DOC104 | repo | a heading of a doc that opens a changelog or history section | `error [docs] docs/payments.md:40: DOC104 a changelog or history section; that history belongs on the hub` |
+| DOC105 | repo | an evidence or audit folder among the root files or in a doc folder | `error [docs] docs/evidence/: DOC105 an evidence or audit folder; evidence belongs on the hub` |
+| DOC106 | repo | a raw source among the root files or in a doc folder | `error [docs] docs/kickoff.pdf: DOC106 a raw source (PDF); keep it in the ignored sources folder or on the hub` |
+| DOC107 | repo | a doc in a doc folder without front matter | `error [docs] docs/payments.md:1: DOC107 no front matter; add created, last-reviewed and owner` |
+| DOC108 | repo | front matter that is not closed or not a mapping, lacks a required key or holds an invalid value | `error [docs] docs/payments.md:3: DOC108 last-reviewed is not a date written YYYY-MM-DD` |
+| DOC201 | hub, repo | a file in the sources folder, other than its manifest, its checksums file and its `.gitignore` files, that git tracks or that the repository's `.gitignore` files do not ignore; a sources folder that would not ignore a new file | `error [docs] sources/kickoff-call.vtt: DOC201 not ignored by the repository's .gitignore files; raw sources stay out of git` |
+| DOC202 | hub, repo | the sources folder's manifest or checksums file, or a `.gitignore` file in it, that the repository's `.gitignore` files ignore, so it would not be committed | `error [docs] sources/MANIFEST.md: DOC202 ignored, so it would not be committed` |
+| DOC901 | hub, repo | a link in scope (a symbolic link, or on Windows any reparse point), which the check does not follow | `error [docs] docs/history.md: DOC901 a link; the docs check does not follow links` |
+| DOC902 | hub, repo | a doc or `.gitignore` file the check reads that is larger than 1048576 bytes, or a `.gitignore` line longer than 4096 bytes | `error [docs] docs/export.md: DOC902 larger than 1 MiB; not read` |
+| DOC903 | hub, repo | a doc or `.gitignore` file the check reads that is not valid UTF-8 | `error [docs] docs/notes.md: DOC903 not valid UTF-8; not read` |
+
+**Lines.** DOC102, DOC103 and DOC104 read a doc, root files included, as lines: a line ends at a
+line feed, a carriage return before it is dropped, and lines are counted from 1. They skip a
+leading front matter block (below; an unclosed one is not skipped) and every fenced code block,
+from a line that starts, after up to three spaces, with three or more backticks or tildes, to the
+next line that starts the same way with at least as many of the same character, or the end of the
+file. Inline code, links and HTML comments are read like the rest of the line. The texts they
+compare match ASCII letters ignoring case; nothing else is folded.
+- DOC102: a template `<prefix><n>` matches where the line holds `<prefix>` followed by one or more
+  ASCII digits, when neither the character before the prefix nor the one after the digits is an
+  ASCII letter, digit or `_`. So `task-180` and `TASK-180.1` match `task-<n>`, and
+  `subtask-1`, `task-12a` and the text `task-<n>` do not. A line gives one finding, naming the
+  first template that matched (`task-<n>`, then `history_ids` in order); it prints the template,
+  never the text of the line.
+- DOC103: the line, once leading white space, block quote marks (`>`), list markers (`-`, `*`,
+  `+`, or digits and then `.` or `)`) and the `*` and `_` of emphasis are removed from its
+  start, starts with one of the phrases of the table, followed by a space, a `:` or the end of the
+  line.
+- DOC104: an ATX heading (up to three spaces, one to six `#`, then a space or the end of the
+  line) whose text is one of `changelog`, `change log`, `change history`, `changes`, `history`,
+  `revision history`, `revisions`, `version history` or `document history`, once the closing
+  `#` run, a trailing `:` and the `*` and `_` around it are removed and each run of white space
+  is one space. A setext heading is not recognised. `CHANGELOG.md` directly in the root (the name
+  compared ignoring ASCII case) is exempt from DOC104, being a changelog by nature; DOC102 and
+  DOC103 still read it, so a repository whose changelog names tasks lists it in `allow` for DOC102
+  with its reason.
+
+**History ids.** A template is `<prefix><n>`: a prefix of 1 to 32 characters, each an ASCII letter,
+digit, `-`, `_`, `.`, `#` or `/`, then the placeholder `<n>` once, at the end. `T-<n>` and
+`PROJ-<n>` are templates; `<n>`, `T-<n>-<n>`, `T-\d+` and a prefix with a space are not. Matching
+takes time linear in the length of the line for each template, and no regular expression is
+built from repository text, so no text in the repository can make the check slow.
+
+**Pointers, not narration.** A doc points to the decision or story it serves with its front matter
+`ref`, one id (below), which the line rules do not read. In the body a line may name an id of any
+family that is not a history id: `See decision-12` passes unless `decision-<n>` is a template. A
+line that names a task by a history id fails whatever its words, so narration is found without
+judging what a sentence means.
+
+**Evidence folders.** DOC105 reports a folder among the root entries, or at any depth in a doc
+folder, whose name is `evidence`, `audit`, `audits`, `audit-trail`, `history`, `archive`,
+`archived` or `review-evidence`, ignoring ASCII case. The finding is on the folder; the files in
+it are still read by the other rules.
+
+**Raw sources.** DOC106 reports a regular file among the root files or in a doc folder that is a
+raw source by its name or by its first bytes, and names the kind it found (`PDF`, `image`,
+`audio or video`, `office file`, `archive`, `transcript or mail`):
+- by name: the extension, ignoring ASCII case, is one of `pdf`; `doc`, `docx`, `odt`, `rtf`,
+  `pages`, `epub`, `ppt`, `pptx`, `odp`, `key`, `xls`, `xlsx`, `ods`, `numbers`; `png`, `jpg`,
+  `jpeg`, `gif`, `webp`, `bmp`, `tif`, `tiff`, `heic`, `heif`, `avif`; `mp3`, `m4a`, `wav`,
+  `ogg`, `oga`, `opus`, `flac`, `aac`, `mp4`, `m4v`, `mov`, `avi`, `mkv`, `webm`; `vtt`, `srt`,
+  `eml`, `msg`, `mbox`; `zip`, `7z`, `rar`, `tar`, `gz`, `tgz`;
+- by content, from at most the first 16 bytes of a file that is not a doc: `%PDF-`; the PNG
+  signature `89 50 4E 47 0D 0A 1A 0A`; `FF D8 FF` (JPEG); `GIF87a` or `GIF89a`; `49 49 2A 00` or
+  `4D 4D 00 2A` (TIFF); `RIFF` (WebP, WAV, AVI); `ftyp` at byte 4 (MP4, MOV, M4A, HEIC, AVIF);
+  `OggS`; `fLaC`; `ID3` (MP3); `PK 03 04` (ZIP and the Office and OpenDocument formats);
+  `D0 CF 11 E0 A1 B1 1A E1` (older Office files and Outlook messages); `1F 8B` (gzip);
+  `37 7A BC AF 27 1C` (7z); `Rar!` and then `1A 07`.
+
+SVG, plain text, CSV, JSON and HTML are not raw sources. A raster diagram is one, unless an `allow`
+entry covers it with a reason.
+
+**Front matter.** A doc in a doc folder (a root file needs none) starts with a front matter block:
+its first line, after an optional UTF-8 byte order mark, is `---`, and the block ends at the next
+line that is `---` or `...`; trailing spaces are allowed on both. A doc without one is DOC107 at
+line 1. A block that is not closed, does not parse with the limits of §7.13 "YAML limits", is not
+a mapping or holds a duplicate key is DOC108 at line 1. Then:
+- `created` and `last-reviewed` are dates written `YYYY-MM-DD` that name a real day of the
+  Gregorian calendar, taken from the scalar as written, quoted or not, and never read as a YAML
+  timestamp. `last-reviewed` is not before `created`.
+- `owner` is a role, `^[a-z][a-z0-9-]{0,63}$` (`architect`, `backend-engineer`), or a board
+  handle, `@` and then 1 to 39 ASCII letters, digits, `-` or `_` (`@payments-team`). A name with a
+  space and an email address are neither, so the owner is never a person's name or address.
+- `ref` is optional: one id of 1 to 64 characters, each an ASCII letter, digit, `-`, `_`, `.`,
+  `#` or `/` (`decision-12`, `T-42`). A list is DOC108.
+- each key of `docs.front_matter` is a scalar that is not empty once white space is trimmed.
+
+A required key that is missing or null is DOC108 at line 1, naming the key; an invalid value is
+DOC108 at the line of its key. Other keys are allowed and not checked. The findings of one doc
+come in the order `created`, `last-reviewed`, `owner`, `ref`, then `docs.front_matter`, and name
+only keys the spec or `docs.front_matter` defines, never a value.
+
+**The sources folder.** Raw sources (chat exports, PDFs, call recordings) stay on disk in the
+sources folder and out of git; only the folder's manifest and checksums file, which the personal
+layer's distill-sources skill writes, are committed. DOC201 and DOC202 run in both roles when the
+sources folder exists; a missing one is no finding, and one that is not a folder is DOC201 on it.
+- *Ignored* is decided by alz itself from the repository's own `.gitignore` files: the one in the
+  root and the one in each folder down to the path, the sources folder and its subfolders
+  included, read with the rules of gitignore(5) (`#` comments, `!` negation, a trailing `/` for
+  folders, a leading or middle `/` that anchors a pattern to its file's folder, `*`, `?`,
+  `[...]`, `**`, `\` escapes, and no re-inclusion of a path whose parent folder is ignored),
+  matched case-sensitively. `.git/info/exclude`, `core.excludesFile` and the user's global ignore
+  file are not read: the rule is about what the repository commits, so it gives the same answer on
+  every machine and for every person, and no configuration of the repository takes part. Matching
+  never backtracks: one path against one pattern takes time bounded by their lengths multiplied.
+- *Tracked* is asked of git, in one call, `git -c core.fsmonitor=false --literal-pathspecs ls-files
+  -z -- <sources folder>`, run in the repository root through the git runner with the environment
+  of §9.4's identity calls (§6 "Git subprocesses": no shell, no terminal, the 2 minute deadline);
+  `core.fsmonitor` is off as §9.4 requires of every call that reads the index. Its output is read
+  as paths separated by NUL. Outside a git repository, as `git rev-parse --git-dir` tells it (§9.4),
+  nothing is tracked. When git is missing or fails, tracking cannot be told: the error `docs` at the
+  sources folder, `cannot tell which files git tracks`, and exit 1.
+- DOC201 reports each file at any depth in the sources folder, other than the manifest and the
+  checksums file directly in it and the `.gitignore` files in it, that is tracked or not ignored.
+  It also reports the sources folder itself when a new file directly in it, named
+  `alz-new-source.pdf`, would not be ignored.
+- DOC202 reports the manifest, the checksums file and each `.gitignore` file in the sources folder
+  that is ignored. A missing manifest or checksums file is no finding.
+
+**Read limits.** A doc and a `.gitignore` file are read only when they are regular files of at most
+1048576 bytes, through a handle opened without following a link. A larger one is DOC902 and is
+not read; one that is not valid UTF-8 is DOC903. A `.gitignore` line longer than 4096 bytes is
+DOC902 at its line. A `.gitignore` file that is not read leaves DOC201 and DOC202 undecided for the
+paths under its folder, and its own finding fails the check. For DOC106 alz reads at most the first
+16 bytes of any other file, so a large raw source costs nothing to find. A doc's lines have no limit
+of their own: every rule reads a line in linear time, and no finding prints a line.
+
+**Findings.** Each finding is a diagnostic of §10.1 with the code `docs`, which joins the table of
+§10.1 when TASK-180.3 builds it: `error [docs] <path>:<line>: <rule> <message>` for a line, and
+`error [docs] <path>: <rule> <message>` for a whole file or a folder, whose path ends in `/`.
+`<path>` is the path from the repository root with `/` between segments on every platform,
+stripped (class 1). Findings are sorted by path (the bytes of the printed path), then line (none
+first), then rule id, each (path, line, rule) at most once, so two runs on the same files print
+the same bytes. A finding prints no text of a doc or a `.gitignore` file. The messages are part of
+the contract only where the table or this section quotes them.
+
+**The allow-list.** A finding is not reported when an `allow` entry lists its rule and the
+entry's path is the finding's path or a folder above it, compared after the case folding of §4.3.
+An entry that keeps no finding back in a run is the warning `docs` at `layer.yaml`,
+`docs.allow[<n>] matches no finding; remove it`, which leaves the exit code alone. The reason is
+for the people who review the manifest and is never printed. `docs.ignore` and `allow` live only
+in the repository's own manifest (§5.2), next to the paths they name, where a change to either
+shows in the same review as the docs.
+
+**Windows.** Findings print paths with `/`, and a docs path in the manifest may use `\` (§5.2).
+Every reparse point is a link (§9.1 "Links on Windows") and DOC901. Names, extensions, phrases and
+templates are compared ignoring ASCII case on every platform, so a case-insensitive file system and
+Linux give the same findings; a carriage return before a line feed is dropped. `.gitignore`
+patterns are matched case-sensitively, as git matches them on Linux and in CI, so a pattern that
+ignores a path only because macOS or Windows fold case does not count.
+
+**Limits.** The check does not find a task named in words without an id or by an id family that is
+not a template; a board in a folder with another name whose configuration is inside it (Backlog.md's
+`--backlog-dir` with the folder configuration); a chat export saved as plain text, CSV, JSON or
+HTML; docs outside the root files and the doc folders; setext headings; or a raw source in git's
+history. It guards against drift by people and agents who follow the rules, and is not a security
+boundary: whoever can change the docs can change `docs` in `layer.yaml`, and the review of the
+change sees both.
+
 ---
 
 ## 10. CLI
@@ -3982,7 +4248,8 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 |---|---|
 | `alz init [--stack <source>]… [--hub <dir>]` | Scaffold a repo manifest with these layers, then `.layer/`. `--hub` also adds the hub's `layer/`, pinned to its newest `layer-v*` tag. Then resolves the stack and, with a named commit identity, sets the repo-local git identity (§9.4). A source that is not there to read yet (a `path:` directory that does not exist, a fetch that fails, a ref that does not resolve) only gets a note that `alz build --adopt` will do it. Any other problem with the stack or with a declaration (a refused source, a schema error, a layer that may not declare `commit_identity` or `account`) is printed as a warning, nothing is written (a refused `account` declaration also stops `init` from setting the commit identity), and `init` still exits 0 because the scaffold succeeded; `alz build` fails on the same problem. `--kind layer` scaffolds a new layer. |
 | `alz build [--adopt]` | Resolve, merge, render, write, update the lock. Warns when the effective git identity differs from the named commit identity (§9.4). `--adopt` also adopts hand-written config (§4.3) and sets the repo-local git identity. |
-| `alz check [--skip-identity] [--lock-only]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. `--lock-only` compares the repository with `layer.lock` alone and reads no layer outside the repository, no cache and no network, so CI needs no credential for a private layer; it is a drift check, not a security check (§10.4). |
+| `alz check [--skip-identity] [--lock-only]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. `--lock-only` compares the repository with `layer.lock` alone and reads no layer outside the repository, no cache and no network, so CI needs no credential for a private layer; it is a drift check, not a security check (§10.4). *Planned (TASK-180.5):* when `layer.yaml` has `docs`, both forms also run the docs check (§9.5). |
+| `alz check docs` | *Planned (TASK-180.3, TASK-180.4; decision-55).* Check this repository's docs against the rules of its `docs.role` (§9.5) and print each finding as `<path>:<line>` with its rule id. Reads only the repository, writes nothing, never fetches, and runs git only to ask which files of the sources folder it tracks. Takes no option. Exits 0 when no rule found anything (warnings included), 1 on any finding or error, 2 for a usage error (§10.3 "`alz check docs`"). |
 | `alz ls [--live]` | List what the stack builds and the layer that decides each item. `--live` also asks Claude what it loaded (one short model call) and fails on any built item it did not load. |
 | `alz explain <type> <name>` | Show which layers contributed to an item, in order, with the merged result. |
 | `alz diff` | Show the effective change a pending build would make. |
@@ -4387,6 +4654,27 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
   comparison found nothing, and then the identity step (below) as errors, unless
   `--skip-identity` is passed. When only the identity step failed, the last line is
   `check failed: the git identity differs from the declared commit identity`, and exit 1.
+- *Planned (TASK-180.5).* When `layer.yaml` has `docs`, the findings of the docs check
+  (`alz check docs`, below) come after the identity step, and any finding fails the command. When
+  only the docs check failed, the last line is `check failed: the docs break the rules of
+  docs.role (§9.5)`, and exit 1. Without `docs` nothing of this runs and the output is as before.
+
+**`alz check docs`.** *Planned (TASK-180.3 to TASK-180.5; decision-55).* It makes no write.
+- It reads and validates `layer.yaml` and `layer.lock` as every command does (§5.2, §5.3), then
+  runs the rules of §9.5 for `docs.role`. A `layer.yaml` without `docs` is the error `docs` at
+  `layer.yaml`, `no docs section; add docs.role to check the docs (§9.5)`, and exit 1, so a CI step
+  that asks for the check cannot pass without running it.
+- Each finding is one line on standard error, `error [docs] <path>:<line>: <rule> <message>`, or
+  `error [docs] <path>: <rule> <message>` for a whole file or a folder, in the order of §9.5
+  "Findings". An `allow` entry that keeps no finding back is a warning (§9.5 "The allow-list").
+- After any finding comes `docs check failed: <n> findings` (`finding` when n is 1) on standard
+  error, and exit 1. Otherwise it prints `docs check passed: role <role>, <n> files read` on
+  standard output, where `<n>` counts the docs and `.gitignore` files it read, and exits 0.
+- The exit codes are those of §10.1: 0 when it passed, warnings included; 1 for any finding or
+  error; 2 for a usage error, which any option or further argument is; 70 for an internal failure.
+  A finding is an error, so it needs no exit code of its own.
+- `alz check` runs the same check, with the same findings, after its own steps (above), and
+  `alz check --lock-only` runs it too (§10.4), since it reads only the repository.
 
 **`alz diff`.** It makes no write.
 - Each change prints a unified diff on standard output, in the order of §4.3 (paths the build
@@ -4898,8 +5186,10 @@ are the ones the lock lists. It does not show that the lock matches the layers.
 **What it reads.** `layer.yaml`, `layer.lock`, the files the lock lists, the folders the targets
 manage, `.gitattributes`, `.gitignore`, the folders searched for `AGENTS.override.md` (§4.3) and
 each unpinned `path:` layer inside the repository, all through the repository root as `alz check`
-reads them (§4.3 "Links", "What the writer compares"). It never reads a layer outside the
-repository, the layer cache or the account files (§7.13), never runs git and never uses the
+reads them (§4.3 "Links", "What the writer compares"), and, when `layer.yaml` has `docs` (planned,
+TASK-180.5), what the docs check reads (§9.5). It never reads a layer outside the
+repository, the layer cache or the account files (§7.13), never runs git, except the docs check's
+one `git ls-files` on this repository's index (§9.5 "The sources folder"), and never uses the
 network; the environment is read only to refuse account folders, as every command does. It makes no write and creates no folder, the cache's included.
 The manifest and the lock are read and validated as for every command (§5.2, §5.3 "Reading the
 lock"); an invalid one stops the command with its error.
@@ -4926,8 +5216,8 @@ targets' patterns and folders and the `protected_paths` of `layer.yaml` (§4.5, 
 
 **What it does not prove.** That the lock matches the layers it names: their commits, their
 content and so the generated bytes. That the executable bit of a generated file is right, since
-the lock does not record it. The settings of `layer.yaml` other than its stack, `protected_paths`
-and `options.commit_generated`. The commit identity (§9.4). Any check a build makes on the layers:
+the lock does not record it. The settings of `layer.yaml` other than its stack, `protected_paths`,
+`options.commit_generated` and `docs`. The commit identity (§9.4). Any check a build makes on the layers:
 the schema, the leak guard and secret scan (§9.2), the security floor (§9.3), the merge rules and
 the budgets (§7). A pinned `path:` layer and a `path:` layer outside the repository are not
 compared.
@@ -4950,7 +5240,9 @@ walked and `commit_generated: false` stop the command with their error alone. Ot
 passed (lock only): <n> generated files match layer.lock; the layers were not read` on standard
 output, where `<n>` counts the lock's `files`. The exit codes are those of §10.1: 0 when it
 passed, warnings included, 1 for any error, 2 for a usage error, 70 for an internal failure.
-Paths and names are printed stripped (§10.1, class 1).
+Paths and names are printed stripped (§10.1, class 1). *Planned (TASK-180.5):* with `docs`, the
+docs check's findings come after the lines about the lock, and when only they failed the last line
+is the one `alz check` prints for them (§10.3).
 
 **Identity, account note and committed output.** The commit identity (§7.12) and the account
 (§7.13) are declared by layers, which `--lock-only` does not read, so neither the identity step
