@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-21T14:44:00Z'
+updated_date: '2026-12-22T19:41:00Z'
 labels:
   - area:rust
   - area:spec
@@ -28,9 +28,15 @@ The docs section is read from layer.yaml, which is untrusted repository content,
 <!-- AC:BEGIN -->
 - [ ] #1 alz-core parses the docs section into a typed value; an unknown key, an unknown role, an invalid glob, an invalid ID pattern, a folder outside the repository and an allow-list entry without a reason are each rejected with the spec's error, with a test each (test names)
 - [ ] #2 A manifest without a docs section builds and checks exactly as before: output for every existing fixture is byte-identical (test name)
-- [ ] #3 Merging across layers follows the spec, with a test that a lower layer cannot lift a rule a higher layer set (test name)
+- [ ] #3 A docs section in a layer's layer.yaml (not the repository's own manifest) is refused with the spec's error, with a test (test name)
 - [ ] #4 alz lint reports docs section errors (test name)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+AC #3 reworded on 2026-12-23: decision-55 (accepted) lets only the repository's own layer.yaml set docs, so a layer's docs section is refused instead of merged.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
