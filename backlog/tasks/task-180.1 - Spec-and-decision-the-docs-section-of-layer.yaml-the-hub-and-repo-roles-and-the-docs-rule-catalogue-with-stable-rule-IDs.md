@@ -3,11 +3,11 @@ id: TASK-180.1
 title: >-
   Spec and decision: the docs section of layer.yaml, the hub and repo roles, and
   the docs rule catalogue with stable rule IDs
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-21T14:44:00Z'
+updated_date: '2026-12-22T19:41:00Z'
 labels:
   - area:spec
   - area:docs
@@ -31,7 +31,7 @@ Code and the personal-layer documentation skill both cite the rules, so their ID
 - [x] #1 docs/LAYERING-SPEC.md §5 defines the docs section: role (hub or repo), allowed doc folders, required front matter keys, ignore globs, history ID patterns and allow-list entries (path plus non-empty reason), with defaults, merge rule and validation errors (diff)
 - [x] #2 The spec lists every docs rule with a stable rule ID, the role it applies to, what it blocks and an example finding, as one table the personal-layer documentation skill can cite (diff)
 - [x] #3 §10 states alz check docs, its path:line rule-ID finding format, its exit codes and that alz check runs it (diff)
-- [ ] #4 A decision records the choices the description leaves open, proposed and then accepted by the owner (decision ID)
+- [x] #4 A decision records the choices the description leaves open, proposed and then accepted by the owner (decision ID)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -75,6 +75,8 @@ Facts used: Backlog.md 1.55.3 `backlog init --help`: --backlog-dir backlog, .bac
 UNVERIFIED (DOCS, gitignore(5) and git-check-ignore(1)): check-ignore reads the index unless --no-index and includes info/exclude and core.excludesFile; gitignore cannot re-include a path under an excluded folder. TASK-180.4 proves the matcher with a differential test against git.
 AC #1 to #3 checked: the diff of 9e572e4 has §5.2 "The docs section", the §9.5 rule catalogue table and §10/§10.3/§10.4 text. AC #4 open: decision-55 is proposed and waits for the owner.
 Scope notes for the owner: decision-55 point 1 (repo manifest only) makes TASK-180.2 AC #3 moot as written; point 7 runs the TASK-180.4 rules in both roles.
+
+Correction to question 7: the distill-sources skill is PL-23 on the personal-layer board, not PL-22 (PL-22 is the documentation skill). The owner accepted decision-55 with all 13 recommendations on 2026-12-23.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -102,3 +104,9 @@ Owner questions to accept decision-55 (proposed). Each has a recommendation; blo
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+docs/LAYERING-SPEC.md now states (planned) the docs section of the repository manifest (§5.2), the documentation rules DOC101 to DOC903 with what each blocks (§9.5), and alz check docs with its output, exit codes and --lock-only behaviour (§10, §10.3, §10.4); docs/spec-coverage.md has 18 planned rows. decision-55, accepted by the owner with all 13 recommendations, settles where docs may be set (the repository's own layer.yaml only), the rule ID scheme, ID pointers in front matter, parsing .gitignore instead of git check-ignore with one hardened git ls-files for tracked files, front matter keys, sources names, read limits and the allow-list. TASK-180.2 AC #3 reworded to match. Checks: the spec_coverage guard, the diagnostic-codes guard and the init tests passed in the architect's run. No code changed.
+<!-- SECTION:FINAL_SUMMARY:END -->
