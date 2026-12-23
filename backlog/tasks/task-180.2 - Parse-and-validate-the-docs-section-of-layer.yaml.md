@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-23T05:00:00Z'
+updated_date: '2026-12-23T05:05:00Z'
 labels:
   - area:rust
   - area:spec
@@ -53,6 +53,8 @@ AC2: golden_trees every_golden_tree_is_what_build_writes_and_check_accepts (no e
 AC3: docs_in_a_layers_layer_yaml_is_refused_as_an_unknown_field (core); a_layer_that_sets_docs_is_refused_as_an_unknown_field (alz lint --layer). A layer file with both stack and docs is the existing stack-manifest error (a_layer_yaml_with_both_stack_and_docs_is_a_stack_manifest_and_not_a_layer).
 AC4: lint_reports_the_errors_of_the_docs_section_naming_each_field_and_no_value, lint_accepts_a_valid_docs_section (crates/alz/tests/docs_section.rs).
 Decisions where spec 5.2 was silent, written into the spec: a ".." segment is looked for in the path as written, so a/../b is refused; a glob of only white space is refused as empty; the repeated-allow error names docs.allow[n]; a sources name clash names docs.sources.checksums (or manifest when only that is written); a rule listed twice in one entry is read once. Not done, left to TASK-180.3: nested folders are kept as written (read once is a reading concern); Windows drive paths such as C:/x are not refused by the docs path rule, as the spec does not list them and later reads go through the repository-root capability.
+
+Follow-up on the coordinator's request: a docs path with a Windows drive prefix (C:/x, C:\x, c:x) is refused with PathNotRelative, a ":" in any segment (docs/a:b, docs:stream) with the new PathColon, and \\?\C:\x was already refused as absolute. Test: a_windows_drive_a_colon_in_a_segment_and_a_device_path_are_refused_without_printing_the_value; spec 5.2 updated. This replaces the earlier note that drive paths were left to TASK-180.3.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
