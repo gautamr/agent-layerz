@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::path::SafeRelPath;
 use crate::render::glob::PathGlob;
-use crate::stack::docs::{DocsPath, DocsRole, DocsSection};
+use crate::stack::docs::{DocsPath, DocsRole, DocsSection, RuleId};
 
 use crate::docs_check::raw_source;
 
@@ -80,19 +80,37 @@ impl Scope {
             || self.ignore.iter().any(|glob| glob.matches(path))
     }
 
-    /// How much of the regular file at `path` the check reads.
+    /// Whether the rule runs in this role. A hub runs none until TASK-180.4 builds DOC201 and
+    /// DOC202, and a repo runs every rule but those two.
+    #[must_use]
+    pub const fn runs(&self, rule: RuleId) -> bool {
+        match self.role {
+            DocsRole::Repo => {
+                !matches!(rule, RuleId::SourceNotIgnored | RuleId::SourcesFileIgnored)
+            }
+            DocsRole::Hub => false,
+        }
+    }
+
+    /// How much of the regular file at `path` the check reads. A file in the root whose name
+    /// starts with `.` (`.env`, `.npmrc`) that is no doc is never opened: its first bytes are of
+    /// no use to a rule, and it may hold a secret.
     #[must_use]
     pub fn wants(&self, path: &str) -> Wanted {
         if self.excludes(path) {
             Wanted::Nothing
         } else if is_doc(path) {
             Wanted::Text
-        } else if raw_source::by_name(path).is_some() {
+        } else if raw_source::by_name(path).is_some() || is_root_dot_file(path) {
             Wanted::Nothing
         } else {
             Wanted::Head
         }
     }
+}
+
+fn is_root_dot_file(path: &str) -> bool {
+    path.starts_with('.') && !path.contains('/')
 }
 
 /// Whether the file name ends in `.md`, `.mdx` or `.markdown`, ignoring ASCII case.

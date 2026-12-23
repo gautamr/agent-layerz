@@ -3,7 +3,7 @@
 //! these tests build the listing in memory; the walk is tested in `alz-io` and the command in
 //! `alz`.
 
-use crate::docs_check::{Check, Contents, DocText, Entry, Origin, Outcome, Scope, What};
+use crate::docs_check::{Check, Contents, DocText, Entry, Origin, Outcome, Scope, Wanted, What};
 use crate::path::SafeRelPath;
 use crate::stack::Manifest;
 use crate::stack::docs::DocsSection;
@@ -357,7 +357,7 @@ fn doc902_and_doc903_report_a_doc_that_is_too_large_or_not_utf8_and_it_is_not_re
 }
 
 #[test]
-fn an_entry_the_system_would_not_let_alz_read_is_an_error_without_a_rule_id() {
+fn an_entry_the_system_would_not_let_alz_read_is_doc904() {
     let outcome = run(&[Entry::new(
         "docs/locked",
         Origin::DocFolder,
@@ -365,7 +365,7 @@ fn an_entry_the_system_would_not_let_alz_read_is_an_error_without_a_rule_id() {
     )]);
     assert_eq!(
         printed(&outcome),
-        vec!["error [docs] docs/locked: cannot be read"]
+        vec!["error [docs] docs/locked: DOC904 cannot be read"]
     );
 }
 
@@ -573,4 +573,97 @@ fn a_hub_reads_nothing_until_the_sources_rules_are_built() {
         .expect("docs");
     assert!(!Scope::of(&hub, &[]).reads());
     assert!(Scope::of(&section(""), &[]).reads());
+}
+
+// ---- the review round of TASK-180.3 ----
+
+#[test]
+fn doc904_cannot_be_kept_back_by_an_allow_entry_that_lists_it_and_that_entry_warns() {
+    let allowing = section(
+        "  allow:\n    - path: docs\n      rules: [DOC904]\n      reason: a folder that cannot be listed\n",
+    );
+    let outcome = run_with(
+        &allowing,
+        &[],
+        &[Entry::new(
+            "docs/locked",
+            Origin::DocFolder,
+            What::Unreadable,
+        )],
+    );
+    assert_eq!(
+        printed(&outcome),
+        vec![
+            "error [docs] docs/locked: DOC904 cannot be read",
+            "warning [docs] layer.yaml: docs.allow[0] matches no finding; remove it"
+        ]
+    );
+}
+
+#[test]
+fn every_problem_of_the_front_matter_on_line_one_prints_in_the_order_created_last_reviewed_owner() {
+    let outcome = run(&[in_folder("docs/a.md", "---\nteam: x\n---\n# A\n")]);
+    assert_eq!(
+        printed(&outcome),
+        vec![
+            "error [docs] docs/a.md:1: DOC108 created is missing",
+            "error [docs] docs/a.md:1: DOC108 last-reviewed is missing",
+            "error [docs] docs/a.md:1: DOC108 owner is missing",
+        ]
+    );
+}
+
+#[test]
+fn two_entries_that_print_the_same_path_keep_each_message_whatever_the_order_of_the_walk() {
+    let ids = section("  history_ids: [\"task-<n>\", \"PROJ-<n>\"]\n");
+    let first = in_folder("docs/a.md", &format!("{GOOD_FRONT}task-1\n"));
+    let second = in_folder("docs/a.md", &format!("{GOOD_FRONT}PROJ-2\n"));
+    let forward = printed(&run_with(&ids, &[], &[first.clone(), second.clone()]));
+    let backward = printed(&run_with(&ids, &[], &[second, first]));
+    assert_eq!(forward, backward);
+    assert_eq!(forward.len(), 2, "{forward:?}");
+}
+
+#[test]
+fn an_allow_entry_whose_rules_did_not_run_in_this_role_is_no_warning() {
+    let sources = "  allow:\n    - path: docs\n      rules: [DOC201, DOC202]\n      reason: the sources rules\n    - path: docs/x\n      rules: [DOC201, DOC104]\n      reason: one that runs\n";
+    assert_eq!(
+        printed(&run_with(&section(sources), &[], &[])),
+        vec!["warning [docs] layer.yaml: docs.allow[1] matches no finding; remove it"]
+    );
+    let hub = format!("stack:\n  - source: path:./.layer\ndocs:\n  role: hub\n{sources}");
+    let text = YamlText::from_bytes(hub.as_bytes()).expect("text");
+    let hub = Manifest::from_yaml(&parse(&text).expect("YAML"))
+        .expect("valid")
+        .docs()
+        .cloned()
+        .expect("docs");
+    assert_eq!(printed(&run_with(&hub, &[], &[])), Vec::<String>::new());
+}
+
+#[test]
+fn a_root_dot_file_that_is_no_doc_is_never_opened_and_a_doc_or_a_nested_dot_file_is() {
+    let scope = Scope::of(&section(""), &[]);
+    assert_eq!(scope.wants(".env"), Wanted::Nothing);
+    assert_eq!(scope.wants(".env.local"), Wanted::Nothing);
+    assert_eq!(scope.wants(".notes.md"), Wanted::Text);
+    assert_eq!(scope.wants("docs/.env"), Wanted::Head);
+    assert_eq!(scope.wants("README"), Wanted::Head);
+}
+
+/// Spec §9.5 "Findings": a doc with very many findings holds its path and each message once, so
+/// every finding shares the allocation of the path; the run is bounded by the test harness.
+#[test]
+fn a_large_doc_deep_in_the_tree_with_many_narration_lines_holds_its_path_once_and_stays_fast() {
+    let path = format!("docs/{}big.md", "d/".repeat(400));
+    let text = format!("{GOOD_FRONT}{}", "Moved by hand\n".repeat(70_000));
+    assert!(text.len() < 1_048_576);
+    let outcome = run(&[in_folder(&path, &text)]);
+    let findings = outcome.findings();
+    assert_eq!(findings.len(), 70_000);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.shares_path_with(&findings[0]))
+    );
 }

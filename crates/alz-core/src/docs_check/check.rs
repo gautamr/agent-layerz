@@ -1,13 +1,14 @@
 //! The rules applied to what the walk found, one entry at a time (spec §9.5).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message, Where};
 use crate::docs_check::allow::covers;
 use crate::docs_check::entry::{Contents, DocText, Entry, Origin, What};
-use crate::docs_check::finding::{Finding, Key};
+use crate::docs_check::finding::{Finding, Key, Said, Subject};
 use crate::docs_check::front_matter::{Verdict, judge};
-use crate::docs_check::lines::{Breach, Reads, breaches, lines_of};
+use crate::docs_check::lines::{Breach, Found, Reads, breaches, lines_of};
 use crate::docs_check::scope::{Scope, is_doc};
 use crate::docs_check::{names, raw_source};
 use crate::stack::docs::{DocsSection, RuleId};
@@ -62,6 +63,7 @@ impl<'a> Check<'a> {
             .found
             .into_values()
             .partition(|finding| allow.iter().any(|entry| covers(entry, finding)));
+        let scope = self.scope;
         let used: BTreeSet<usize> = allowed
             .iter()
             .flat_map(|finding| {
@@ -74,7 +76,14 @@ impl<'a> Check<'a> {
             .collect();
         Outcome {
             findings: reported,
-            unused_allow: (0..allow.len()).filter(|at| !used.contains(at)).collect(),
+            unused_allow: allow
+                .iter()
+                .enumerate()
+                .filter(|(at, entry)| {
+                    !used.contains(at) && entry.rules().iter().any(|rule| scope.runs(*rule))
+                })
+                .map(|(at, _)| at)
+                .collect(),
             files_read: self.files_read,
         }
     }
@@ -131,20 +140,29 @@ fn rules_of(section: &DocsSection, scope: &Scope, entry: &Entry) -> (Vec<Finding
     if scope.excludes(entry.path()) {
         return (board, 0);
     }
+    let file = Subject::file(entry.path());
     let (rest, read) = match entry.what() {
         What::Link => (
-            vec![Finding::of_file(
-                entry.path(),
+            vec![Finding::new(
+                &file,
                 None,
                 RuleId::Link,
-                Message::new("a link; the docs check does not follow links"),
+                &Said::new(Message::new("a link; the docs check does not follow links")),
             )],
             0,
         ),
         What::Folder => (evidence(entry), 0),
-        What::Unreadable => (vec![Finding::unreadable(entry.path())], 0),
+        What::Unreadable => (
+            vec![Finding::new(
+                &file,
+                None,
+                RuleId::Unreadable,
+                &Said::new(Message::new("cannot be read")),
+            )],
+            0,
+        ),
         What::Other => (Vec::new(), 0),
-        What::File(contents) => file(section, entry, contents),
+        What::File(contents) => self::file(section, entry, &file, contents),
     };
     (board.into_iter().chain(rest).collect(), read)
 }
@@ -160,23 +178,29 @@ fn board(entry: &Entry) -> Vec<Finding> {
     if !found {
         return Vec::new();
     }
-    let text = Message::new("a task board belongs on the hub");
-    vec![match entry.what() {
-        What::Folder => Finding::of_folder(entry.path(), RuleId::TaskBoard, text),
-        What::Link | What::Other | What::Unreadable | What::File(_) => {
-            Finding::of_file(entry.path(), None, RuleId::TaskBoard, text)
-        }
-    }]
+    let subject = match entry.what() {
+        What::Folder => Subject::folder(entry.path()),
+        What::Link | What::Other | What::Unreadable | What::File(_) => Subject::file(entry.path()),
+    };
+    vec![Finding::new(
+        &subject,
+        None,
+        RuleId::TaskBoard,
+        &Said::new(Message::new("a task board belongs on the hub")),
+    )]
 }
 
 /// DOC105: an evidence or audit folder.
 fn evidence(entry: &Entry) -> Vec<Finding> {
     names::is_evidence_folder(entry.name())
         .then(|| {
-            Finding::of_folder(
-                entry.path(),
+            Finding::new(
+                &Subject::folder(entry.path()),
+                None,
                 RuleId::EvidenceFolder,
-                Message::new("an evidence or audit folder; evidence belongs on the hub"),
+                &Said::new(Message::new(
+                    "an evidence or audit folder; evidence belongs on the hub",
+                )),
             )
         })
         .into_iter()
@@ -184,51 +208,62 @@ fn evidence(entry: &Entry) -> Vec<Finding> {
 }
 
 /// The rules of a regular file, and whether it was read as a doc.
-fn file(section: &DocsSection, entry: &Entry, contents: &Contents) -> (Vec<Finding>, usize) {
+fn file(
+    section: &DocsSection,
+    entry: &Entry,
+    subject: &Subject,
+    contents: &Contents,
+) -> (Vec<Finding>, usize) {
     match contents {
         Contents::Doc(DocText::TooLarge) => (
-            vec![Finding::of_file(
-                entry.path(),
+            vec![Finding::new(
+                subject,
                 None,
                 RuleId::OverLimit,
-                Message::new("larger than 1 MiB; not read"),
+                &Said::new(Message::new("larger than 1 MiB; not read")),
             )],
             0,
         ),
         Contents::Doc(DocText::NotUtf8) => (
-            vec![Finding::of_file(
-                entry.path(),
+            vec![Finding::new(
+                subject,
                 None,
                 RuleId::NotUtf8,
-                Message::new("not valid UTF-8; not read"),
+                &Said::new(Message::new("not valid UTF-8; not read")),
             )],
             0,
         ),
-        Contents::Doc(DocText::Text(text)) => (doc(section, entry, text), 1),
+        Contents::Doc(DocText::Text(text)) => (doc(section, entry, subject, text), 1),
         Contents::Head(head) => (
             raw_source_of(
                 entry,
+                subject,
                 raw_source::by_name(entry.path()).or_else(|| raw_source::by_content(head)),
             ),
             0,
         ),
-        Contents::NotRead => (raw_source_of(entry, raw_source::by_name(entry.path())), 0),
+        Contents::NotRead => (
+            raw_source_of(entry, subject, raw_source::by_name(entry.path())),
+            0,
+        ),
     }
 }
 
 /// DOC106.
-fn raw_source_of(entry: &Entry, kind: Option<raw_source::Kind>) -> Vec<Finding> {
+fn raw_source_of(entry: &Entry, subject: &Subject, kind: Option<raw_source::Kind>) -> Vec<Finding> {
     if is_doc(entry.path()) {
         return Vec::new();
     }
     kind.map(|kind| {
-        Finding::of_file(
-            entry.path(),
+        Finding::new(
+            subject,
             None,
             RuleId::RawSource,
-            Message::new("a raw source (")
-                .then(kind.label())
-                .then("); keep it in the ignored sources folder or on the hub"),
+            &Said::new(
+                Message::new("a raw source (")
+                    .then(kind.label())
+                    .then("); keep it in the ignored sources folder or on the hub"),
+            ),
         )
     })
     .into_iter()
@@ -236,62 +271,78 @@ fn raw_source_of(entry: &Entry, kind: Option<raw_source::Kind>) -> Vec<Finding> 
 }
 
 /// DOC102 to DOC104, and DOC107 and DOC108 for a doc in a doc folder.
-fn doc(section: &DocsSection, entry: &Entry, text: &str) -> Vec<Finding> {
+fn doc(section: &DocsSection, entry: &Entry, subject: &Subject, text: &str) -> Vec<Finding> {
     let lines = lines_of(text);
     let reads = if entry.origin() == Origin::Root && entry.path().eq_ignore_ascii_case(CHANGELOG) {
         Reads::ExceptHeadings
     } else {
         Reads::All
     };
-    let by_line = breaches(&lines, section.history_ids(), reads)
-        .into_iter()
-        .map(|found| match found.breach {
-            Breach::TaskId(template) => Finding::of_file(
-                entry.path(),
-                Some(found.line),
-                RuleId::TaskHistoryId,
-                Message::new("names a task by the history id ")
-                    .then(Stripped::from_untrusted(&template))
-                    .then("; point to one decision or story with the front matter ref"),
-            ),
-            Breach::Narration => Finding::of_file(
-                entry.path(),
-                Some(found.line),
-                RuleId::MoveOrReviewNarration,
-                Message::new("narrates a move or a review; that history belongs on the hub"),
-            ),
-            Breach::HistoryHeading => Finding::of_file(
-                entry.path(),
-                Some(found.line),
-                RuleId::HistoryHeading,
-                Message::new("a changelog or history section; that history belongs on the hub"),
-            ),
-        });
+    let found = breaches(&lines, section.history_ids(), reads);
+    let by_line = lines_findings(section, subject, &found);
     let front: Vec<Finding> = if entry.origin() == Origin::DocFolder {
-        front_matter(section, entry, &lines)
+        front_matter(section, subject, &lines)
     } else {
         Vec::new()
     };
-    by_line.chain(front).collect()
+    by_line.into_iter().chain(front).collect()
 }
 
-fn front_matter(section: &DocsSection, entry: &Entry, lines: &[&str]) -> Vec<Finding> {
+/// A finding for each line that breaks a rule. The text of each kind is built once for the doc, so
+/// a doc of many such lines holds each message and its path once.
+fn lines_findings(section: &DocsSection, subject: &Subject, found: &[Found]) -> Vec<Finding> {
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let ids: Vec<Arc<Said>> = section
+        .history_ids()
+        .iter()
+        .map(|template| {
+            Said::new(
+                Message::new("names a task by the history id ")
+                    .then(Stripped::from_untrusted(&template.text()))
+                    .then("; point to one decision or story with the front matter ref"),
+            )
+        })
+        .collect();
+    let narration = Said::new(Message::new(
+        "narrates a move or a review; that history belongs on the hub",
+    ));
+    let heading = Said::new(Message::new(
+        "a changelog or history section; that history belongs on the hub",
+    ));
+    found
+        .iter()
+        .filter_map(|found| {
+            let (rule, said) = match found.breach {
+                Breach::TaskId(at) => (RuleId::TaskHistoryId, ids.get(at)?),
+                Breach::Narration => (RuleId::MoveOrReviewNarration, &narration),
+                Breach::HistoryHeading => (RuleId::HistoryHeading, &heading),
+            };
+            Some(Finding::new(subject, Some(found.line), rule, said))
+        })
+        .collect()
+}
+
+fn front_matter(section: &DocsSection, subject: &Subject, lines: &[&str]) -> Vec<Finding> {
     match judge(lines, section.front_matter_keys()) {
         Verdict::Valid => Vec::new(),
-        Verdict::Absent => vec![Finding::of_file(
-            entry.path(),
+        Verdict::Absent => vec![Finding::new(
+            subject,
             Some(std::num::NonZeroU32::MIN),
             RuleId::NoFrontMatter,
-            Message::new("no front matter; add created, last-reviewed and owner"),
+            &Said::new(Message::new(
+                "no front matter; add created, last-reviewed and owner",
+            )),
         )],
         Verdict::Invalid(problems) => problems
             .into_iter()
             .map(|problem| {
-                Finding::of_file(
-                    entry.path(),
+                Finding::new(
+                    subject,
                     Some(problem.line),
                     RuleId::InvalidFrontMatter,
-                    problem.message,
+                    &Said::new(problem.message),
                 )
             })
             .collect(),

@@ -36,8 +36,8 @@ const HISTORY_HEADINGS: [&str; 9] = [
 /// What a line breaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Breach {
-    /// DOC102, with the text of the template that matched.
-    TaskId(String),
+    /// DOC102, with the position in `docs.history_ids` of the template that matched.
+    TaskId(usize),
     /// DOC103.
     Narration,
     /// DOC104.
@@ -69,7 +69,8 @@ pub(super) fn lines_of(text: &str) -> Vec<&str> {
 }
 
 /// The lines of a doc that break DOC102, DOC103 or DOC104, in line order. A leading front matter
-/// block that is closed and every fenced code block are not read.
+/// block that is closed and every fenced code block are not read; a fence is looked for only after
+/// the front matter, so one opened inside it (a YAML block scalar) hides nothing of the body.
 pub(super) fn breaches(lines: &[&str], templates: &[HistoryTemplate], reads: Reads) -> Vec<Found> {
     let skipped = match block(lines) {
         Block::Closed { lines } => lines,
@@ -78,10 +79,11 @@ pub(super) fn breaches(lines: &[&str], templates: &[HistoryTemplate], reads: Rea
     lines
         .iter()
         .enumerate()
+        .skip(skipped)
         .scan(None::<Fence>, |open, (index, line)| {
             let (next, in_code) = step(*open, line);
             *open = next;
-            Some((!in_code && index >= skipped).then_some((index, *line)))
+            Some((!in_code).then_some((index, *line)))
         })
         .flatten()
         .filter_map(|(index, line)| {
@@ -96,7 +98,7 @@ pub(super) fn breaches(lines: &[&str], templates: &[HistoryTemplate], reads: Rea
 
 fn breach_of(line: &str, templates: &[HistoryTemplate], reads: Reads) -> Option<Breach> {
     names_a_task(line, templates)
-        .map(|template| Breach::TaskId(template.text()))
+        .map(Breach::TaskId)
         .or_else(|| narrates(line).then_some(Breach::Narration))
         .or_else(|| (reads == Reads::All && opens_history(line)).then_some(Breach::HistoryHeading))
 }
@@ -138,13 +140,13 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// The first template, in order, that the line names a task by: the prefix, then one or more
-/// ASCII digits, with no ASCII letter, digit or `_` before the prefix or after the digits. Prefix
-/// and line are compared ignoring ASCII case.
-fn names_a_task<'t>(line: &str, templates: &'t [HistoryTemplate]) -> Option<&'t HistoryTemplate> {
+/// The position of the first template, in order, that the line names a task by: the prefix, then
+/// one or more ASCII digits, with no ASCII letter, digit or `_` before the prefix or after the
+/// digits. Prefix and line are compared ignoring ASCII case.
+fn names_a_task(line: &str, templates: &[HistoryTemplate]) -> Option<usize> {
     let bytes = line.as_bytes();
     let ends = digit_run_ends(bytes);
-    templates.iter().find(|template| {
+    templates.iter().position(|template| {
         let prefix = template.prefix().as_bytes();
         !prefix.is_empty()
             && bytes.windows(prefix.len()).enumerate().any(|(at, window)| {
@@ -193,20 +195,25 @@ fn bounded(bytes: &[u8], ends: &[usize], at: usize, prefix_length: usize) -> boo
 
 /// The line without its leading white space, block quote marks, list markers and emphasis marks.
 fn without_markers(line: &str) -> &str {
-    let mut rest = line;
-    loop {
-        let trimmed = rest.trim_start_matches(|character: char| {
-            character.is_whitespace() || matches!(character, '>' | '*' | '_' | '-' | '+')
-        });
-        let after_digits = trimmed.trim_start_matches(|character: char| character.is_ascii_digit());
-        match after_digits
-            .strip_prefix(['.', ')'])
-            .filter(|_| after_digits.len() < trimmed.len())
-        {
-            Some(after_marker) => rest = after_marker,
-            None => return trimmed,
-        }
-    }
+    std::iter::successors(Some(trim_markers(line)), |trimmed| {
+        after_number_marker(trimmed).map(trim_markers)
+    })
+    .last()
+    .unwrap_or(line)
+}
+
+fn trim_markers(text: &str) -> &str {
+    text.trim_start_matches(|character: char| {
+        character.is_whitespace() || matches!(character, '>' | '*' | '_' | '-' | '+')
+    })
+}
+
+/// What follows a list number such as `1.` or `2)`, when the text starts with one.
+fn after_number_marker(text: &str) -> Option<&str> {
+    let after_digits = text.trim_start_matches(|character: char| character.is_ascii_digit());
+    after_digits
+        .strip_prefix(['.', ')'])
+        .filter(|_| after_digits.len() < text.len())
 }
 
 /// Whether the line starts, once its markers are removed, with a phrase of narration followed by a
@@ -237,15 +244,27 @@ fn opens_history(line: &str) -> bool {
         .filter(|_| (1..=6).contains(&hashes))
         .filter(|text| text.is_empty() || text.starts_with(' '))
         .is_some_and(|text| {
-            let words = text
+            let words = without_closing_hashes(text)
                 .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_'))
-                .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_' | ':' | '#'))
+                .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_' | ':'))
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
                 .to_ascii_lowercase();
             HISTORY_HEADINGS.contains(&words.as_str())
         })
+}
+
+/// The text of an ATX heading without its closing sequence of `#`, which `CommonMark` takes only
+/// after a space (or when it is all the text): `## History ##` is `History`, `## History#` is not.
+fn without_closing_hashes(text: &str) -> &str {
+    let body = text.trim_end();
+    let kept = body.trim_end_matches('#');
+    if kept.is_empty() || kept.ends_with(char::is_whitespace) {
+        kept
+    } else {
+        body
+    }
 }
 
 #[cfg(test)]
