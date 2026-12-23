@@ -39,7 +39,9 @@ impl TryFrom<&str> for DocsPath {
             WorkspaceDirError::Empty => DocsRefusal::PathEmpty,
             WorkspaceDirError::NotRelative => DocsRefusal::PathNotRelative,
         })?;
-        if text
+        if has_drive_prefix(text) {
+            Err(DocsRefusal::PathNotRelative)
+        } else if text
             .replace('\\', "/")
             .split('/')
             .any(|segment| segment == "..")
@@ -49,10 +51,21 @@ impl TryFrom<&str> for DocsPath {
             Err(DocsRefusal::PathCurrent)
         } else if has_control_or_format(text) {
             Err(DocsRefusal::PathUnprintable)
+        } else if text.contains(':') {
+            Err(DocsRefusal::PathColon)
         } else {
             Ok(Self(normalised.to_string()))
         }
     }
+}
+
+/// Whether `text` starts with a Windows drive, one ASCII letter and `:` (`C:/x`, `C:\x`, `c:x`).
+fn has_drive_prefix(text: &str) -> bool {
+    let mut characters = text.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && characters.next() == Some(':')
 }
 
 /// A file name of the sources folder (`sources.manifest`, `sources.checksums`): one segment of 1 to

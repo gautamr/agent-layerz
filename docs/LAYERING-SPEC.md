@@ -774,7 +774,10 @@ and never prints its value (§10.1 "Schema errors"):
 - `role` is required: `hub` or `repo`.
 - A *docs path* (an entry of `folders`, `sources.folder`, `allow[<n>].path`) is read as
   `workspace.hub` is (a `\` is read as `/`, the path is normalised and a trailing `/` removed). It
-  is not empty (nor only white space), not absolute, does not start with `~`, has no `..` segment
+  is not empty (nor only white space), not absolute, does not start with `~` or with a Windows
+  drive (one ASCII letter and `:`, as in `C:/x`, `C:\x` and the drive-relative `C:x`; a leading `\\?\` is
+  absolute already), holds no `:` in any segment (so no NTFS alternate data stream such as
+  `docs:stream`, and no folder name that cannot exist on Windows), has no `..` segment
   (looked for in the path as written, once `\` is read as `/`, so `a/../b` is refused), is not `.`
   once normalised and holds no control or format character (class 1 of §10.1). Docs paths are compared after the case
   folding of §4.3.
