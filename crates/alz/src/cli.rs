@@ -244,7 +244,11 @@ pub struct BuildArgs {
 
 /// The arguments of `alz check` (§10).
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct CheckArgs {
+    /// A check that is not the comparison with a fresh build.
+    #[command(subcommand)]
+    pub command: Option<CheckCommand>,
     /// Skip the comparison of the git identity with the declared commit identity (§9.4).
     #[arg(long)]
     pub skip_identity: bool,
@@ -252,6 +256,14 @@ pub struct CheckArgs {
     /// A drift check, not a security check.
     #[arg(long)]
     pub lock_only: bool,
+}
+
+/// What `alz check` can check besides the generated files (§10.3).
+#[derive(Debug, Subcommand)]
+pub enum CheckCommand {
+    /// Check this repository's docs against the rules of its `docs.role` (§9.5); reads only the
+    /// repository and writes nothing. Takes no option.
+    Docs,
 }
 
 /// The arguments of `alz lint` (§10).

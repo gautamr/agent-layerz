@@ -1,0 +1,81 @@
+//! `alz check docs` (spec §9.5, §10.3): the documentation rules of the repository's `docs.role`.
+//! It reads `layer.yaml` and `layer.lock` as every command does, walks the repository through the
+//! repository-root capability, and writes nothing. Only this module decides its exit code.
+
+use std::io::{self, Write};
+
+use alz_core::docs_check::{Check, Outcome, Scope};
+use alz_core::stack::docs::DocsSection;
+use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
+
+use crate::command::Surroundings;
+use crate::command::pipeline::{self, StackInputs};
+use crate::report::emit_diagnostics;
+
+/// Runs `alz check docs` and returns the exit code: 0 when no rule found anything, 1 for any
+/// finding or error.
+pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut impl Write) -> u8 {
+    match check(surroundings) {
+        Err(diagnostics) => emit_diagnostics(&diagnostics, stderr),
+        Ok((role, outcome)) => {
+            let printed = emit_diagnostics(&outcome.diagnostics(), stderr);
+            let findings = outcome.findings().len();
+            if findings == 0 {
+                write_text(
+                    stdout,
+                    &format!(
+                        "docs check passed: role {role}, {} files read\n",
+                        outcome.files_read()
+                    ),
+                )
+                .map_or(1, |()| printed)
+            } else {
+                let noun = if findings == 1 { "finding" } else { "findings" };
+                write_text(stderr, &format!("docs check failed: {findings} {noun}\n"))
+                    .map_or(1, |()| printed.max(1))
+            }
+        }
+    }
+}
+
+/// The role of the repository and what the rules found, or the problems that stopped the check.
+fn check(surroundings: Surroundings<'_>) -> Result<(&'static str, Outcome), Diagnostics> {
+    let StackInputs { files, .. } = pipeline::read_inputs(surroundings)?;
+    let Some(section) = files.manifest.docs() else {
+        return Err(Diagnostics::new().with(no_docs_section()));
+    };
+    let repository = pipeline::open_repository(surroundings)
+        .map_err(|diagnostic| Diagnostics::new().with(diagnostic))?;
+    let scope = Scope::of(
+        section,
+        files.lock.iter().flat_map(|lock| lock.files.keys()),
+    );
+    repository
+        .scan_docs(&scope, Check::new(section, &scope), |check, entry| {
+            check.see(&entry)
+        })
+        .map(Check::finish)
+        .map(|outcome| (role_name(section), outcome))
+        .map_err(|error| Diagnostics::new().with(pipeline::write_failure(&error)))
+}
+
+fn role_name(section: &DocsSection) -> &'static str {
+    section.role().as_str()
+}
+
+/// The error `docs` at `layer.yaml` for a manifest without a `docs` section, so that a CI step that
+/// asks for the check cannot pass without running it.
+fn no_docs_section() -> Diagnostic {
+    Diagnostic::error(
+        Code::Docs,
+        Some(Where::repository_file(Stripped::from_untrusted(
+            "layer.yaml",
+        ))),
+        Message::new("no docs section; add docs.role to check the docs (§9.5)"),
+    )
+}
+
+fn write_text(stream: &mut impl Write, text: &str) -> io::Result<()> {
+    stream.write_all(text.as_bytes())?;
+    stream.flush()
+}
