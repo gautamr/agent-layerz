@@ -214,7 +214,7 @@ fn a_docs_path_is_normalised_like_the_workspace_hub_and_a_path_with_a_control_ch
 #[test]
 fn a_windows_drive_a_colon_in_a_segment_and_a_device_path_are_refused_without_printing_the_value() {
     let not_relative = "must be relative to the repository: not absolute and not starting with '~' or a drive letter and ':'";
-    let colon = "must not hold a ':' in any segment (a Windows drive or a stream name)";
+    let colon = "must not hold a ':' (a stream name, or a drive anywhere but at the start)";
     let cases = [
         ("C:/zzx", not_relative),
         ("C:\\\\zzx", not_relative),
@@ -293,8 +293,8 @@ fn an_invalid_glob_is_refused_naming_the_entry() {
     assert_eq!(
         messages("  role: repo\n  ignore: [\"docs/**\", \"\", \"  \"]\n"),
         [
-            "docs.ignore[1] must be a non-empty glob",
-            "docs.ignore[2] must be a non-empty glob"
+            "docs.ignore[1] must be a glob of 1 to 512 characters that is not blank, with no control or format character",
+            "docs.ignore[2] must be a glob of 1 to 512 characters that is not blank, with no control or format character"
         ]
     );
     assert_eq!(
@@ -580,8 +580,15 @@ fn every_problem_of_the_section_is_reported_at_once_in_document_order() {
     let text = messages(
         "  role: nobody\n  folders: [\"../x\"]\n  history_ids: [\"<n>\"]\n  ignore: [\"\"]\n",
     );
-    assert_eq!(text.len(), 4);
-    assert_eq!(text[0], "docs.role must be hub or repo");
+    assert_eq!(
+        text,
+        [
+            "docs.role must be hub or repo".to_owned(),
+            "docs.folders[0] must stay inside the repository: no '..' segment".to_owned(),
+            "docs.history_ids[0] must be a history id template: a prefix of 1 to 32 letters, digits or '-', '_', '.', '#', '/', then '<n>' at the end".to_owned(),
+            "docs.ignore[0] must be a glob of 1 to 512 characters that is not blank, with no control or format character".to_owned(),
+        ]
+    );
 }
 
 #[test]
@@ -657,5 +664,152 @@ fn docs_in_a_layers_layer_yaml_is_refused_as_an_unknown_field() {
 fn a_layer_yaml_with_both_stack_and_docs_is_a_stack_manifest_and_not_a_layer() {
     let errors = LayerMeta::from_yaml(&tree(&format!("{STACK}docs:\n  role: repo\n")))
         .expect_err("a stack manifest is no layer");
-    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors
+            .iter()
+            .map(|error| error.message().to_string())
+            .collect::<Vec<_>>(),
+        ["this file has a 'stack' field, so it is a repository's stack manifest and not a layer"]
+    );
+}
+
+// ---- plain names on every platform, limits ----
+
+const SEGMENT_RULE: &str = "must not have a segment with leading or trailing white space, ending in '.', or named like a Windows device (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, CONIN$, CONOUT$)";
+const FILE_NAME_RULE: &str = "must be one file name of 1 to 255 bytes: no '/', '\\', ':', control or format character, no leading or trailing white space, not ending in '.', and not a Windows device name such as CON or NUL";
+
+#[test]
+fn a_docs_path_segment_that_is_not_the_same_on_every_platform_is_refused() {
+    let cases = [
+        "docs/zz.",
+        "zz./docs",
+        "docs/zz ",
+        " zz/docs",
+        "docs/ zz",
+        "docs/CON",
+        "docs/con.txt",
+        "NUL",
+        "Aux.md/x",
+        "docs/com1",
+        "docs/COM9.log",
+        "docs/lpt5",
+        "docs/LPT9.x.y",
+        "docs/CONIN$",
+        "docs/conout$.txt",
+        "docs/con .txt",
+    ];
+    for path in cases {
+        let text = messages(&format!("  role: repo\n  folders: [\"{path}\"]\n"));
+        assert_eq!(
+            text,
+            [format!("docs.folders[0] {SEGMENT_RULE}")],
+            "{path:?}"
+        );
+    }
+    for path in [
+        "docs/console",
+        "docs/com0",
+        "docs/com10",
+        "docs/lpt",
+        ".github/docs",
+        "a.b/c",
+        "docs/nul-x",
+    ] {
+        assert_eq!(
+            folders(&section(&format!(
+                "  role: repo\n  folders: [\"{path}\"]\n"
+            ))),
+            [path],
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn a_docs_path_is_at_most_1024_bytes_and_each_segment_at_most_255() {
+    let folder = |path: &str| format!("  role: repo\n  folders: [\"{path}\"]\n");
+    let too_long = "must be at most 1024 bytes, each segment at most 255";
+    let segment_255 = "a".repeat(255);
+    assert_eq!(
+        folders(&section(&folder(&segment_255))),
+        [segment_255.as_str()]
+    );
+    assert_eq!(
+        messages(&folder(&"a".repeat(256))),
+        [format!("docs.folders[0] {too_long}")]
+    );
+    let five = |last: usize| {
+        let mut segments = vec!["a".repeat(204); 4];
+        segments.push("a".repeat(last));
+        segments.join("/")
+    };
+    assert_eq!(five(204).len(), 1024);
+    assert_eq!(folders(&section(&folder(&five(204)))), [five(204).as_str()]);
+    assert_eq!(five(205).len(), 1025);
+    assert_eq!(
+        messages(&folder(&five(205))),
+        [format!("docs.folders[0] {too_long}")]
+    );
+}
+
+#[test]
+fn a_sources_file_name_is_refused_for_a_colon_a_trailing_dot_white_space_or_a_device_name() {
+    let manifest = |name: &str| format!("  role: repo\n  sources:\n    manifest: \"{name}\"\n");
+    for name in [
+        "a:b",
+        "C:x",
+        "c:",
+        "x::$DATA",
+        "SHA256SUMS:x",
+        "zz.",
+        " zz",
+        "zz ",
+        "CON",
+        "nul.md",
+        "Lpt1.txt",
+        "COM3",
+        "CONOUT$",
+    ] {
+        assert_eq!(
+            messages(&manifest(name)),
+            [format!("docs.sources.manifest {FILE_NAME_RULE}")],
+            "{name:?}"
+        );
+    }
+    for name in ["MANIFEST.md", ".manifest", "console.md", "a.b", "com10"] {
+        assert_eq!(
+            section(&manifest(name)).sources().manifest().as_str(),
+            name,
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sources_name_with_a_colon_cannot_dodge_the_clash_check() {
+    assert_eq!(
+        messages("  role: repo\n  sources:\n    checksums: \"SHA256SUMS:x\"\n"),
+        [format!("docs.sources.checksums {FILE_NAME_RULE}")]
+    );
+}
+
+#[test]
+fn an_ignore_glob_is_at_most_512_characters_and_holds_no_control_or_format_character() {
+    let glob = |text: &str| format!("  role: repo\n  ignore: [\"{text}\"]\n");
+    let rule = "must be a glob of 1 to 512 characters that is not blank, with no control or format character";
+    let longest = "é".repeat(512);
+    assert_eq!(section(&glob(&longest)).ignore().len(), 1);
+    assert_eq!(
+        messages(&glob(&"é".repeat(513))),
+        [format!("docs.ignore[0] {rule}")]
+    );
+    let bidi = format!("a{}b", scalar(0x202e));
+    let zero_width = format!("a{}b", scalar(0x200b));
+    for text in ["a\\nb", "a\\tb", bidi.as_str(), zero_width.as_str()] {
+        assert_eq!(
+            messages(&glob(text)),
+            [format!("docs.ignore[0] {rule}")],
+            "{text:?}"
+        );
+    }
 }

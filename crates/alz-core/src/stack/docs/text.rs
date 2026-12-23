@@ -45,7 +45,8 @@ impl TryFrom<&str> for FrontMatterKey {
 }
 
 /// An entry of `ignore`: a glob in the syntax of `protected_paths` (§4.5), kept as written. Every
-/// non-blank text is a glob, so only an empty one is refused.
+/// text is a glob in that syntax, so only a blank one (empty or only white space), one of more than
+/// 512 characters and one with a control or format character are refused.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IgnoreGlob(String);
 
@@ -61,7 +62,7 @@ impl TryFrom<&str> for IgnoreGlob {
     type Error = DocsRefusal;
 
     fn try_from(text: &str) -> Result<Self, Self::Error> {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || text.chars().count() > 512 || has_control_or_format(text) {
             Err(DocsRefusal::Glob)
         } else {
             Ok(Self(text.to_owned()))

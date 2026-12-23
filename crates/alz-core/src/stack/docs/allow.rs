@@ -4,6 +4,7 @@
 use crate::schema::{
     Checked, SchemaError, SchemaErrors, refine_list, require, unknown_fields, zip, zip3,
 };
+use crate::stack::docs::distinct;
 use crate::stack::docs::path::DocsPath;
 use crate::stack::docs::refusal::DocsRefusal;
 use crate::stack::docs::rule_id::RuleId;
@@ -71,11 +72,6 @@ fn rules(section: &Section<'_>) -> Checked<Vec<RuleId>> {
             DocsRefusal::NoRules.into(),
             section.node("rules").map_or(section.at(), Node::at),
         ))),
-        Some(rules) => Ok(rules.into_iter().fold(Vec::new(), |mut once, rule| {
-            if !once.contains(&rule) {
-                once.push(rule);
-            }
-            once
-        })),
+        Some(rules) => Ok(distinct(rules, |rule| *rule)),
     })
 }

@@ -773,17 +773,22 @@ and never prints its value (§10.1 "Schema errors"):
   `reason`. A field that is null counts as absent, as in the rest of the manifest.
 - `role` is required: `hub` or `repo`.
 - A *docs path* (an entry of `folders`, `sources.folder`, `allow[<n>].path`) is read as
-  `workspace.hub` is (a `\` is read as `/`, the path is normalised and a trailing `/` removed). It
-  is not empty (nor only white space), not absolute, does not start with `~` or with a Windows
-  drive (one ASCII letter and `:`, as in `C:/x`, `C:\x` and the drive-relative `C:x`; a leading `\\?\` is
-  absolute already), holds no `:` in any segment (so no NTFS alternate data stream such as
-  `docs:stream`, and no folder name that cannot exist on Windows), has no `..` segment
-  (looked for in the path as written, once `\` is read as `/`, so `a/../b` is refused), is not `.`
-  once normalised and holds no control or format character (class 1 of §10.1). Docs paths are compared after the case
-  folding of §4.3.
-- `folders` is a list of 0 to 64 docs paths, `[docs]` when absent. A duplicate is dropped, and a
-  folder inside another listed one is read once. An empty list leaves only the root files (§9.5)
-  to the content rules.
+  `workspace.hub` is (a `\` is read as `/`, the path is normalised and a trailing `/` removed), and
+  must mean the same on every platform. It is not empty (nor only white space), not absolute, does
+  not start with `~` or with a Windows drive (one ASCII letter and `:`, as in `C:/x`, `C:\x` and the
+  drive-relative `C:x`; a leading `\\?\` is absolute already), has no `..` segment (looked for in the
+  path as written, once `\` is read as `/`, so `a/../b` is refused), is not `.` once normalised and
+  holds no control or format character (class 1 of §10.1). Nor does it hold a `:` after its start,
+  because `:` is the drive and stream separator of Windows (`docs:stream` names an NTFS alternate data
+  stream of `docs`), so a path that is one thing on Linux would be another on Windows. It has at most
+  1024 bytes and each segment at most 255. A segment has no leading or trailing white space, does
+  not end in `.` and is not a Windows device name: `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1`
+  to `LPT9`, `CONIN$` and `CONOUT$`, compared ignoring ASCII case, with or without an extension
+  (`con.txt`). Docs paths are compared after the case folding of §4.3.
+- `folders` is a list of 0 to 64 docs paths, `[docs]` when absent. A duplicate after the case folding
+  is dropped. A folder inside another listed one is read once; that is the reading of the check
+  (TASK-180.3), and the manifest keeps both. An empty list leaves only the root files (§9.5) to the
+  content rules.
 - `front_matter` is a list of 0 to 32 key names, each matching `^[a-z][a-z0-9_-]{0,63}$`.
   `created`, `last-reviewed` and `owner` are always required (§9.5 "Front matter"); listing one
   again changes nothing.
@@ -791,11 +796,12 @@ and never prints its value (§10.1 "Schema errors"):
   task id with the default prefix, is always used; listing it again changes nothing. A template
   outside the grammar is an error naming its entry.
 - `ignore` is a list of 0 to 256 globs in the syntax of `protected_paths` (§4.5), compared after the
-  same case folding. Every text is a glob in that syntax, so only an empty one, or one of only white
-  space, is refused.
+  same case folding. Every text is a glob in that syntax, so only a blank one (empty or only white
+  space), one of more than 512 characters and one with a control or format character are refused.
 - `sources.folder` is a docs path. `sources.manifest` and `sources.checksums` are file names:
-  one segment of 1 to 255 bytes that is not `.` or `..` and holds no `/`, `\`, control or format
-  character. After case folding they differ from each other and from `.gitignore`; the error names
+  one segment of 1 to 255 bytes that holds no `/`, `\`, `:`, control or format character, has no
+  leading or trailing white space, does not end in `.` (so is not `.` or `..`) and is not a Windows
+  device name (as for a docs path segment). After case folding they differ from each other and from `.gitignore`; the error names
   `docs.sources.checksums` (or `docs.sources.manifest` when only that one is written), or the name
   that is `.gitignore`.
 - `allow` is a list of 0 to 256 entries. `path` is a required docs path, naming a file or a
