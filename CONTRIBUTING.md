@@ -261,11 +261,24 @@ CI checks the rule on every pull request (`.github/workflows/changelog.yml`, the
 `scripts/release/check-changelog.sh`). The job fails when a pull request changes
 `crates/<crate>/src/**`, or a crate's `Cargo.toml` or `build.rs`, and the `Unreleased` section
 is the same as before. The crate `alz-test-support`, tests, fixtures, the spec and other docs, the
-board, `.layer/` and the workflows do not count by themselves: a behaviour change touches the code,
-which does. A maintainer adds the `no-changelog` label when users see no difference (a refactor, a
-dependency bump, an internal fix); the job runs again when a label is added or removed. The check
-looks at paths only: a change to what a release carries or how it installs, in the release
-workflow and scripts, still needs a line by the policy above, and a reviewer asks for it.
+board, `.layer/`, the workflows, and the root `Cargo.toml` and `Cargo.lock` do not count by
+themselves: a behaviour change touches the code, which does. So a workspace dependency bump (the
+root `Cargo.toml` and `Cargo.lock`) passes, and only a change to a crate's own `Cargo.toml` trips
+the check.
+
+The check looks at paths only, so a reviewer asks for a line in what it cannot see: a change to
+what a release carries or how it installs (the release workflow and scripts), and a security fix
+that only changes `Cargo.lock`, which still needs a `### Security` line by the policy above.
+
+The `no-changelog` label stands for "users see no difference". A maintainer adds it to a pull
+request that trips the check for that reason (a refactor, an internal fix). The owner creates the
+label once (`gh label create no-changelog --repo gautamr/agent-layerz --description "No
+user-visible change: skips the changelog check"`). The job runs again when a label is added or
+removed, or when the pull request is edited, which includes a change of its base branch.
+
+A release-candidate bump (`crates/alz/Cargo.toml` to `0.7.0-rc.1`) leaves `[Unreleased]` alone on
+purpose: `release-notes.sh` gives a release candidate that section as its notes, and the version
+heading appears only at the final release. That pull request takes the `no-changelog` label.
 
 ## Releases
 

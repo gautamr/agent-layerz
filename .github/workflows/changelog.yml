@@ -10,19 +10,21 @@ name: changelog
 # checkout and needs no secret and no write token). The default types (opened, synchronize,
 # reopened) are extended by labeled and unlabeled, because a re-run of a workflow keeps the
 # original commit and event (GitHub, "Re-running workflows and jobs"), so adding the label to a
-# failed pull request only works if the label itself starts a new run.
+# failed pull request only works if the label itself starts a new run, and by edited, which also
+# fires when the base branch of the pull request is changed.
 #
 # There is deliberately no `paths:` filter, so this can become a required check without leaving a
 # pull request that touches no crate "Pending" (the script passes at once for those). Whether it is
 # required is a repository setting the owner decides; see CONTRIBUTING.md.
 #
-# The labels and both commit SHAs come from the event payload through environment variables, never
-# interpolated into the script text, and the job has no permission beyond reading the contents. A
-# pull request from a fork runs it with the same read-only token.
+# The label is turned into the boolean NO_CHANGELOG by an expression that matches the whole label name (GitHub compares
+# strings without regard to case), and reaches the script through an environment variable, never interpolated into the script text.
+# The job has no permission beyond reading the contents. A pull request from a fork runs it with the
+# same read-only token.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 permissions:
   contents: read
@@ -39,9 +41,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # The whole history, so the merge base of the base and the head commit is found. The files of
-      # the repository are those of the merge commit GitHub makes for the pull request; the script
-      # compares the two commits named below, not this checkout.
+      # What is checked out is the merge commit GitHub makes for the pull request (GITHUB_SHA): its
+      # first parent HEAD^1 is the base branch as it is now, and its second parent HEAD^2 is the head
+      # of the pull request, so neither can lag behind the event payload. The whole history, so the
+      # script finds the merge base of the two. Without a merge commit HEAD^2 does not exist and the
+      # script exits 2, so the job fails instead of passing.
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +54,5 @@ jobs:
 
       - name: Check the pull request carries a CHANGELOG line
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: sh scripts/release/check-changelog.sh "$BASE_SHA" "$HEAD_SHA"
+          NO_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+        run: sh scripts/release/check-changelog.sh 'HEAD^1' 'HEAD^2'
