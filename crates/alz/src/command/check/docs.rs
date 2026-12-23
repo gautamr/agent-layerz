@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use alz_core::docs_check::{Check, Outcome, Scope};
 use alz_core::stack::docs::DocsSection;
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
+use alz_io::RepoError;
 
 use crate::command::Surroundings;
 use crate::command::pipeline::{self, StackInputs};
@@ -56,7 +57,17 @@ fn check(surroundings: Surroundings<'_>) -> Result<(&'static str, Outcome), Diag
         })
         .map(Check::finish)
         .map(|outcome| (role_name(section), outcome))
-        .map_err(|error| Diagnostics::new().with(pipeline::write_failure(&error)))
+        .map_err(|error| Diagnostics::new().with(listing_failure(&error)))
+}
+
+/// The error `docs` for a repository root that cannot be listed: the check cannot say anything
+/// about the docs, so it stops.
+fn listing_failure(error: &RepoError) -> Diagnostic {
+    Diagnostic::error(
+        Code::Docs,
+        None,
+        Message::new(Stripped::from_untrusted(&pipeline::chain(error))),
+    )
 }
 
 fn role_name(section: &DocsSection) -> &'static str {

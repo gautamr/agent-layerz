@@ -84,7 +84,8 @@ mod tests {
     }
 
     #[test]
-    fn doc101_a_backlog_folder_in_the_root_fails_and_a_repository_without_one_passes() {
+    fn doc101_a_backlog_folder_in_the_root_fails_with_one_finding_for_the_folder_and_not_its_files()
+    {
         let run = check_docs(&repository("bad-doc101-task-board"));
         assert_eq!(run.code, 1, "{}", run.stderr);
         assert_eq!(
@@ -95,6 +96,23 @@ mod tests {
             ]
         );
         assert_eq!(run.stdout, "");
+    }
+
+    #[test]
+    fn doc101_a_backlog_config_file_in_the_root_fails() {
+        let scratch = repository("clean");
+        scratch
+            .write("repo/backlog.config.yml", "project_name: shop\n")
+            .expect("written");
+        let run = check_docs(&scratch);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert_eq!(
+            stderr_lines(&run),
+            vec![
+                "error [docs] backlog.config.yml: DOC101 a task board belongs on the hub",
+                "docs check failed: 1 finding"
+            ]
+        );
     }
 
     #[test]
@@ -202,6 +220,60 @@ mod tests {
             ]
         );
         assert!(!run.stderr.contains("Jane"), "{}", run.stderr);
+    }
+
+    /// Every problem of one doc's front matter prints, in the order created, last-reviewed, owner,
+    /// also when they are all on line 1.
+    #[test]
+    fn doc108_every_missing_key_prints_in_the_order_created_last_reviewed_owner() {
+        let scratch = repository("clean");
+        scratch
+            .write("repo/docs/payments.md", "---\nteam: x\n---\n# Payments\n")
+            .expect("written");
+        let run = check_docs(&scratch);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert_eq!(
+            stderr_lines(&run),
+            vec![
+                "error [docs] docs/payments.md:1: DOC108 created is missing",
+                "error [docs] docs/payments.md:1: DOC108 last-reviewed is missing",
+                "error [docs] docs/payments.md:1: DOC108 owner is missing",
+                "docs check failed: 3 findings"
+            ]
+        );
+    }
+
+    /// Spec §9.5 "What the check does when the rules are silent": a doc folder the system will not
+    /// open is DOC904, whether it lies in the root or below a folder, and no `allow` entry
+    /// covers it.
+    #[cfg(unix)]
+    #[test]
+    fn doc904_a_doc_folder_that_cannot_be_opened_is_reported_and_no_allow_entry_covers_it() {
+        if alz_test_support::running_as_root() {
+            return;
+        }
+        let scratch = repository("clean");
+        let manifest = scratch.read_text("repo/layer.yaml").expect("read");
+        scratch
+            .write(
+                "repo/layer.yaml",
+                format!(
+                    "{manifest}  allow:\n    - path: docs\n      rules: [DOC904, DOC102]\n      reason: it cannot be allowed\n"
+                ),
+            )
+            .expect("written");
+        scratch.set_mode("repo/docs", 0o000).expect("mode");
+        let run = check_docs(&scratch);
+        scratch.set_mode("repo/docs", 0o755).expect("mode");
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert_eq!(
+            stderr_lines(&run),
+            vec![
+                "error [docs] docs: DOC904 cannot be read",
+                "warning [docs] layer.yaml: docs.allow[0] matches no finding; remove it",
+                "docs check failed: 1 finding"
+            ]
+        );
     }
 
     // ---- links and limits ----
