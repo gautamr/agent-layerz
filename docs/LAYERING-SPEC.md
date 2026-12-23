@@ -638,7 +638,7 @@ options:
   strict_slots: true                           # missing slot = error (else warning)
 memory:                                        # optional; absent: alz wires no memory (§7.14)
   id: billing-api                              # the project's memory id
-docs:                                          # optional, planned (TASK-180.2); absent: no docs check
+docs:                                          # optional (built, TASK-180.2); absent: no docs check
   role: repo                                   # hub | repo (§9.5)
 ```
 
@@ -674,7 +674,7 @@ repository without `layer.yaml` is the error `no-manifest`.
   rule (§7.13 "Account names"): a missing, non-text or malformed `id` is an error that names
   `memory.id` and never prints the value. `memory` opts in to the project memory store (§7.14).
   A `memory` that is null counts as absent.
-- `docs` (planned, TASK-180.2) follows "The docs section" below; a `docs` that is null counts as
+- `docs` (built, TASK-180.2; the check itself is planned, TASK-180.3 to 180.5) follows "The docs section" below; a `docs` that is null counts as
   absent.
 - `mcp`, `workspace`, `budgets`, `options` and `memory` are mappings with only the fields above.
 - An optional field or section whose value is null, written as nothing, `~` or `null`, counts as
@@ -741,7 +741,7 @@ A user name alone stays allowed for `ssh://` and the scp-like form, as in
 helper`. The source is never printed, so the token does not reach the terminal, `layer.lock` or
 `allowed.yaml` (TASK-71).
 
-**The docs section** (planned, TASK-180.2; decision-55). `docs` turns on the documentation check
+**The docs section** (reading and validation built, TASK-180.2; the check is planned, TASK-180.3 to 180.5; decision-55). `docs` turns on the documentation check
 of §9.5 and says how it reads this repository. Only the repository's own `layer.yaml` sets it:
 `docs` in a layer's `layer.yaml` (§5.1) is an unknown field, so there is nothing to merge across
 the stack and no layer can lift or narrow a rule another one set. `alz check docs`, `alz check`
@@ -768,14 +768,15 @@ docs:
 
 Each error is `manifest` at `layer.yaml`, names the field by its key path (`docs.allow[2].reason`)
 and never prints its value (§10.1 "Schema errors"):
-- `docs` is a mapping with only the fields above, `sources` a mapping with only `folder`,
+- `docs` is a mapping with only the fields above (`alz lint` reports every error of the section at once), `sources` a mapping with only `folder`,
   `manifest` and `checksums`, and each entry of `allow` a mapping with only `path`, `rules` and
   `reason`. A field that is null counts as absent, as in the rest of the manifest.
 - `role` is required: `hub` or `repo`.
 - A *docs path* (an entry of `folders`, `sources.folder`, `allow[<n>].path`) is read as
   `workspace.hub` is (a `\` is read as `/`, the path is normalised and a trailing `/` removed). It
-  is not empty, not absolute, does not start with `~`, has no `..` segment, is not `.` and holds
-  no control or format character (class 1 of §10.1). Docs paths are compared after the case
+  is not empty (nor only white space), not absolute, does not start with `~`, has no `..` segment
+  (looked for in the path as written, once `\` is read as `/`, so `a/../b` is refused), is not `.`
+  once normalised and holds no control or format character (class 1 of §10.1). Docs paths are compared after the case
   folding of §4.3.
 - `folders` is a list of 0 to 64 docs paths, `[docs]` when absent. A duplicate is dropped, and a
   folder inside another listed one is read once. An empty list leaves only the root files (§9.5)
@@ -786,17 +787,22 @@ and never prints its value (§10.1 "Schema errors"):
 - `history_ids` is a list of 0 to 16 templates (§9.5 "History ids"). `task-<n>`, a Backlog.md
   task id with the default prefix, is always used; listing it again changes nothing. A template
   outside the grammar is an error naming its entry.
-- `ignore` is a list of 0 to 256 non-empty globs in the syntax of `protected_paths` (§4.5),
-  compared after the same case folding.
+- `ignore` is a list of 0 to 256 globs in the syntax of `protected_paths` (§4.5), compared after the
+  same case folding. Every text is a glob in that syntax, so only an empty one, or one of only white
+  space, is refused.
 - `sources.folder` is a docs path. `sources.manifest` and `sources.checksums` are file names:
   one segment of 1 to 255 bytes that is not `.` or `..` and holds no `/`, `\`, control or format
-  character. After case folding they differ from each other and from `.gitignore`.
+  character. After case folding they differ from each other and from `.gitignore`; the error names
+  `docs.sources.checksums` (or `docs.sources.manifest` when only that one is written), or the name
+  that is `.gitignore`.
 - `allow` is a list of 0 to 256 entries. `path` is a required docs path, naming a file or a
   folder. `rules` is a required, non-empty list of rule ids of the catalogue of §9.5; an id that is
   not in it is an error naming `docs.allow[<n>].rules[<m>]`. `reason` is required text, not empty
   once white space is trimmed, of at most 500 characters and without control or format
-  characters; alz never prints it. A second entry that names a rule for the same path as an
-  earlier entry is an error naming the second.
+  characters; alz never prints it. A rule listed twice in one entry is read once. A second entry that
+  names a rule for the same path as an earlier entry (paths compared after the case folding) is an
+  error naming the second, `docs.allow[<n>]`. A list with more entries than its limit is an error
+  naming the list, such as `docs.folders`.
 
 `docs` is a new manifest field, so a repository that sets it needs the minor release that adds it
 (0.7.0 unless another release comes first): an older alz refuses the manifest because the field is
