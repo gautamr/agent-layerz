@@ -4249,9 +4249,12 @@ the contract only where the table or this section quotes them.
   a device) is never opened and is no finding.
 - A listed folder that is a link, or lies under one, is DOC901 on the first link, as is every link
   among the root entries; the check does not enter it. A root entry is read as such even when it is
-  also a listed folder. Every segment of a listed folder is opened again from the root without
-  following a link, the first one too, so a folder that cannot be opened (DOC904) or that became a
-  link after the root was listed (DOC901) is reported at the segment, and not passed. A folder the
+  also a listed folder. Each folder of the manifest's list is reached from the root one segment
+  at a time without following a link, the first one too, so a folder that cannot be opened (DOC904)
+  or that became a link after the root was listed (DOC901) is reported at the segment, and not
+  passed. A folder found below one is opened from a folder the check still holds open, or else
+  from the root as below; a folder the check holds open is not checked again if another process
+  moves or replaces it during the check, which a cloned repository alone cannot do. A folder the
   walk itself listed that then opens as no folder is DOC904, and one that is gone is no finding;
   a listed folder of the manifest that is missing or no folder is no finding either. The check
   holds at most three folders open at a time (the one it lists, the one above it and the one it
