@@ -7,6 +7,7 @@ status: To Do
 assignee:
   - '@release-engineer'
 created_date: '2026-12-21T14:14:00Z'
+updated_date: '2026-12-23T11:10:00Z'
 labels:
   - area:release
 milestone: m-6
@@ -30,3 +31,9 @@ The client hub bumps its layer ref once this release is out, and the personal-la
 - [ ] #2 CI publishes the release from the owner's tag; checksums and attestation verify and the published binary reports the new version (command output)
 - [ ] #3 The client-hub session that asked for this is told the version (message)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-23: if TASK-182 is done by then, use its reconcile step in this release pull request; do not hold this release for it, because the client hub waits for the docs check.
+<!-- SECTION:NOTES:END -->
