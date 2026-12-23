@@ -8,6 +8,7 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ### Added
 
+- The repository's `layer.yaml` accepts a `docs` section, which `alz lint` validates; the checks it turns on come with `alz check docs`, so nothing is checked yet and a layer's `layer.yaml` still refuses `docs` (decision-55, TASK-180.2).
 - Each release now also carries Debian/Ubuntu packages (`alz_<version>_amd64.deb`,
   `alz_<version>_arm64.deb`) and Fedora/RHEL packages (`alz-<version>-1.x86_64.rpm`,
   `alz-<version>-1.aarch64.rpm`). They hold the same static binary as the archives, are listed in
