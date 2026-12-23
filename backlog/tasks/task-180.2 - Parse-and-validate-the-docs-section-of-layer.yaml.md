@@ -1,11 +1,11 @@
 ---
 id: TASK-180.2
 title: Parse and validate the docs section of layer.yaml
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-23T05:15:00Z'
+updated_date: '2026-12-23T05:18:00Z'
 labels:
   - area:rust
   - area:spec
@@ -57,6 +57,8 @@ Decisions where spec 5.2 was silent, written into the spec: a ".." segment is lo
 Follow-up on the coordinator's request: a docs path with a Windows drive prefix (C:/x, C:\x, c:x) is refused with PathNotRelative, a ":" in any segment (docs/a:b, docs:stream) with the new PathColon, and \\?\C:\x was already refused as absolute. Test: a_windows_drive_a_colon_in_a_segment_and_a_device_path_are_refused_without_printing_the_value; spec 5.2 updated. This replaces the earlier note that drive paths were left to TASK-180.3.
 
 Review changes applied (all stricter, spec 5.2 updated): SourceFileName refuses ":"; ignore globs at most 512 characters with no control or format character; docs paths at most 1024 bytes, segments at most 255; segments and sources names refuse leading or trailing white space, a trailing "." and Windows device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, CONIN$, CONOUT$, with or without an extension). Allow-list repeat check is one scan with the shared distinct helper; coverage row for 5.2 is covered (docs/spec-coverage.md); CHANGELOG line added; the TASK-180.3 and 180.4 notes carry the review security checklist. Tests: a_docs_path_segment_that_is_not_the_same_on_every_platform_is_refused, a_docs_path_is_at_most_1024_bytes_and_each_segment_at_most_255, a_sources_file_name_is_refused_for_a_colon_a_trailing_dot_white_space_or_a_device_name, a_sources_name_with_a_colon_cannot_dodge_the_clash_check, an_ignore_glob_is_at_most_512_characters_and_holds_no_control_or_format_character.
+
+2026-12-23: fresh-context code review and security review found no blocker; all their findings applied in ae5482c, d47f10c, afc978a. Rechecked locally after the fixes: mise run lint exit 0, mise run test exit 0 (no failures), mise run alz:check passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
