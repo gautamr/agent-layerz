@@ -4251,8 +4251,15 @@ the contract only where the table or this section quotes them.
   among the root entries; the check does not enter it. A root entry is read as such even when it is
   also a listed folder. Every segment of a listed folder is opened again from the root without
   following a link, the first one too, so a folder that cannot be opened (DOC904) or that became a
-  link after the root was listed (DOC901) is reported at the segment, and not passed. The check
-  holds at most two folders open at a time, however deep the tree is.
+  link after the root was listed (DOC901) is reported at the segment, and not passed. A folder the
+  walk itself listed that then opens as no folder is DOC904, and one that is gone is no finding;
+  a listed folder of the manifest that is missing or no folder is no finding either. The check
+  holds at most three folders open at a time (the one it lists, the one above it and the one it
+  listed before), however deep the tree is, and what it remembers of the folders still to be
+  listed grows with their number and not with their depth: a sibling opens with one `openat`
+  from the folder above it when that is open, and otherwise the folder above is opened again
+  from the root, one segment at a time, with `O_NOFOLLOW` and `O_DIRECTORY` on each. A name that
+  is empty, `.`, `..` or holds `/` or NUL is never opened.
 - A path is left out (above) by comparing the path itself: `.git` byte for byte, a path of
   `layer.lock` as written, and a `docs.ignore` glob with the case folding of §4.3. The walk does not
   list below a folder that is left out, which is how everything under it is left out. DOC101 is

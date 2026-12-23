@@ -8,14 +8,18 @@
 //! 1 MiB, any other file for at most its first 16 bytes, and `alz-core` is told what it found,
 //! entry by entry, so no more than one doc is in memory at a time.
 //!
-//! The walk holds at most two open folders, however deep the tree is: a folder still to be listed
-//! is remembered by its names, and is opened again from the root, one segment at a time and with
-//! `O_NOFOLLOW` on each, when its turn comes. So the open files of the process do not grow with
-//! the depth of the tree.
+//! The walk holds at most three open folders, however deep the tree is: the folder it lists, the
+//! folder above it, and the one it was in before, which is the folder above the next one when the
+//! next one is a sibling or a child. A folder still to be listed is a node with its own name and
+//! a share of its parent's node, so siblings share their parents and what is remembered grows with
+//! the number of folders, not with the number of folders times their depth. A folder whose parent
+//! is not open is reached again from the root, one segment at a time, with `O_NOFOLLOW` on each; a
+//! folder whose parent is open costs one `openat`.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
+use std::rc::Rc;
 use std::vec::IntoIter;
 
 use alz_core::docs_check::{Contents, DocText, Entry, Origin, Scope, Wanted, What};
@@ -56,44 +60,159 @@ fn failure(path: &str, source: std::io::Error) -> RepoError {
     }
 }
 
+/// A doc folder, by its own name and a share of the node of the folder above it (none for a folder
+/// directly in the root). Siblings share one parent, so a tree of any depth costs a node a folder.
+struct Node {
+    name: OsString,
+    /// Whether the walk itself listed it as a folder, so that finding it gone, or something else,
+    /// when it comes to open it is a change that is reported. A folder of `docs.folders` was not
+    /// listed by the walk, and one that is missing or no folder is no finding (§9.5).
+    listed: bool,
+    parent: Option<Rc<Node>>,
+}
+
+impl Drop for Node {
+    /// Frees a long chain of parents without recursion.
+    fn drop(&mut self) {
+        let mut next = self.parent.take();
+        while let Some(parent) = next {
+            next = Rc::try_unwrap(parent)
+                .ok()
+                .and_then(|mut node| node.parent.take());
+        }
+    }
+}
+
+/// The nodes from the first folder below the root down to `at`, which is none for the root.
+fn ancestry(at: Option<&Rc<Node>>) -> Vec<Rc<Node>> {
+    let mut chain: Vec<Rc<Node>> =
+        std::iter::successors(at.cloned(), |node| node.parent.clone()).collect();
+    chain.reverse();
+    chain
+}
+
+/// The path of the folder `at`, with `/` between names; empty for the root.
+fn path_of(at: Option<&Rc<Node>>) -> Vec<u8> {
+    ancestry(at)
+        .iter()
+        .map(|node| os_str_bytes(&node.name).into_owned())
+        .collect::<Vec<_>>()
+        .join(&b'/')
+}
+
+fn same_folder(a: Option<&Rc<Node>>, b: Option<&Rc<Node>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, Some(_)) | (Some(_), None) => false,
+    }
+}
+
+/// An open folder and the node it is.
+struct Anchor {
+    at: Option<Rc<Node>>,
+    handle: Handle,
+}
+
 /// A folder that is open and listed: the names in it still to be looked at, one at a time.
 struct Open {
-    handle: Handle,
-    segments: Vec<OsString>,
+    anchor: Anchor,
+    /// The path of the folder; empty for the root.
+    prefix: Vec<u8>,
     origin: Origin,
     names: IntoIter<(OsString, Option<EntryKind>)>,
 }
 
 impl Open {
-    /// Lists the folder at `segments` (the repository root when there are none).
-    fn list(handle: Handle, segments: Vec<OsString>, origin: Origin) -> Result<Self, Fault> {
+    /// Lists the folder `handle`, which is `at`.
+    fn list(handle: Handle, at: Option<Rc<Node>>, origin: Origin) -> Result<Self, Fault> {
         let names = list_folder(&handle)?
             .map(|listed| listed.map(|listed| (listed.name().to_owned(), listed.kind())))
             .filter(|listed| {
-                listed.as_ref().map_or(true, |(name, _)| {
-                    !matches!(os_str_bytes(name).as_ref(), b"." | b"..")
-                })
+                listed
+                    .as_ref()
+                    .is_ok_and(|(name, _)| !matches!(os_str_bytes(name).as_ref(), b"." | b".."))
+                    || listed.is_err()
             })
             .collect::<Result<Vec<_>, Fault>>()?;
         Ok(Self {
-            handle,
-            segments,
+            prefix: path_of(at.as_ref()),
+            anchor: Anchor { at, handle },
             origin,
             names: names.into_iter(),
         })
     }
 }
 
+/// Why a doc folder could not be opened: the folder that is a link or could not be opened, or one
+/// that is gone, or is no folder where nothing was promised.
+enum Stop {
+    Link(Rc<Node>),
+    Unreadable(Rc<Node>),
+    Nothing,
+}
+
+/// Whether a segment is one plain name: not empty, not `.` or `..`, no `/` and no NUL.
+fn is_plain(name: &OsStr) -> bool {
+    let bytes = os_str_bytes(name);
+    !bytes.is_empty()
+        && !matches!(bytes.as_ref(), b"." | b"..")
+        && !bytes.iter().any(|byte| matches!(byte, b'/' | 0))
+}
+
+/// Opens the folder `node` in `parent`, without following a link. A link is DOC901. A folder the
+/// walk listed that cannot be opened, or opens as no folder, is DOC904; one that is gone is the
+/// walk's race with whoever deleted it, and no finding.
+fn open_child(parent: &Handle, node: &Rc<Node>) -> Result<Handle, Stop> {
+    if !is_plain(&node.name) {
+        return Err(Stop::Nothing);
+    }
+    match step_into(parent, node.name.as_os_str()) {
+        Ok(Below::Folder(handle)) => Ok(handle),
+        Ok(Below::Stop(Observed::Link)) => Err(Stop::Link(Rc::clone(node))),
+        Ok(Below::Stop(Observed::Absent)) => Err(Stop::Nothing),
+        Ok(Below::Stop(Observed::NotRegular | Observed::Regular { .. } | Observed::TooLarge)) => {
+            if node.listed {
+                Err(Stop::Unreadable(Rc::clone(node)))
+            } else {
+                Err(Stop::Nothing)
+            }
+        }
+        Err(_) => Err(Stop::Unreadable(Rc::clone(node))),
+    }
+}
+
+/// Opens the folder `at` from the root, one segment at a time. Only the folder reached so far is
+/// open. `entering` is the folder that was to be opened, for the failure of the root itself.
+fn reopen(root: &Handle, at: Option<&Rc<Node>>, entering: &Rc<Node>) -> Result<Anchor, Stop> {
+    ancestry(at)
+        .iter()
+        .try_fold(
+            duplicate(root).map_err(|_unreadable| Stop::Unreadable(Rc::clone(entering)))?,
+            |handle, node| open_child(&handle, node),
+        )
+        .map(|handle| Anchor {
+            at: at.cloned(),
+            handle,
+        })
+}
+
 /// The walk, as an iterator of the entries the check reads. It reads one entry at a time, so what
-/// it holds is the names of the folder it is in, and the paths of the folders still to be listed.
+/// it holds is the names of the folder it is in and the nodes of the folders still to be listed.
 struct Walk<'a> {
     root: &'a Handle,
     scope: &'a Scope,
     open: Option<Open>,
-    /// Doc folders still to be listed, each as its segments, the next one last.
-    todo: Vec<Vec<OsString>>,
-    /// The paths of the doc folders that were listed or are in `todo`, so none is listed twice.
-    visited: BTreeSet<Vec<u8>>,
+    /// The folder above the one being listed, kept open, so a sibling opens with one `openat`.
+    above: Option<Anchor>,
+    /// The folder listed before, kept open: the folder above the next one when it is a child.
+    last: Option<Anchor>,
+    /// Doc folders still to be listed, the next one last.
+    todo: Vec<Rc<Node>>,
+    /// The paths of the folders of `docs.folders`, each listed as its own start, so it is not
+    /// queued again when the folder above it lists it. A tree reached without following a link
+    /// has one parent a folder, so no other folder can be listed twice.
+    starts: BTreeSet<Vec<u8>>,
     /// Entries for folders that could not be reached, before the next entry of the walk.
     held: VecDeque<Entry>,
 }
@@ -101,25 +220,22 @@ struct Walk<'a> {
 impl<'a> Walk<'a> {
     /// A walk that has listed the root. A role that reads nothing gives a walk without entries.
     fn start(root: &'a Handle, scope: &'a Scope) -> Result<Self, RepoError> {
-        let mut visited = BTreeSet::new();
         let top = scope
             .reads()
             .then(|| {
                 duplicate(root)
                     .map_err(|source| failure("the repository root", source))
                     .and_then(|top| {
-                        Open::list(top, Vec::new(), Origin::Root)
+                        Open::list(top, None, Origin::Root)
                             .map_err(|fault| failure("the repository root", fault.into()))
                     })
             })
             .transpose()?;
-        let todo = if top.is_some() {
+        let starts: Vec<(Rc<Node>, Vec<u8>)> = if top.is_some() {
             scope
                 .folders()
                 .iter()
-                .rev()
-                .filter_map(|folder| segments_to_read(folder, scope))
-                .filter(|segments| visited.insert(joined(segments)))
+                .filter_map(|folder| start_of(folder, scope))
                 .collect()
         } else {
             Vec::new()
@@ -128,51 +244,71 @@ impl<'a> Walk<'a> {
             root,
             scope,
             open: top,
-            todo,
-            visited,
+            above: None,
+            last: None,
+            starts: starts.iter().map(|(_, path)| path.clone()).collect(),
+            todo: starts.into_iter().rev().map(|(node, _)| node).collect(),
             held: VecDeque::new(),
         })
     }
 
     /// The entry for `name` in the open folder, and the folder to list later when it is a doc
-    /// folder that is not left out and not listed yet. `None` when the name is gone.
+    /// folder that is not left out and not a start of its own. `None` when the name is gone.
     fn look_at(&mut self, name: &OsStr, kind: Option<EntryKind>) -> Option<Entry> {
         let open = self.open.as_ref()?;
-        let segments = [open.segments.as_slice(), &[name.to_owned()]].concat();
-        let path = joined(&segments);
+        let path = joined(&open.prefix, name);
         let text = shown(&path);
-        let what = observe(&open.handle, name, kind, &text, self.scope)?;
-        let listable =
-            open.origin == Origin::DocFolder && what == What::Folder && !self.scope.excludes(&text);
-        let origin = open.origin;
-        if listable && self.visited.insert(path) {
-            self.todo.push(segments);
+        let what = observe(&open.anchor.handle, name, kind, &text, self.scope)?;
+        let listable = open.origin == Origin::DocFolder
+            && what == What::Folder
+            && !self.scope.excludes(&text)
+            && !self.starts.contains(&path);
+        if listable {
+            self.todo.push(Rc::new(Node {
+                name: name.to_owned(),
+                listed: true,
+                parent: open.anchor.at.clone(),
+            }));
         }
-        Some(Entry::new(text, origin, what))
+        Some(Entry::new(text, open.origin, what))
     }
 
-    /// Opens the doc folder at `segments` from the root. A segment that is a link, or cannot be
-    /// opened, is held as an entry for the path up to it, and the folder is not listed.
-    fn enter(&mut self, segments: &[OsString]) {
-        match descend(self.root, segments) {
-            Ok(handle) => match Open::list(handle, segments.to_vec(), Origin::DocFolder) {
-                Ok(open) => self.open = Some(open),
-                Err(_) => self.held.push_back(Entry::new(
-                    shown(&joined(segments)),
-                    Origin::DocFolder,
-                    What::Unreadable,
-                )),
-            },
-            Err(Stop::Link(at)) => self.hold(segments, at, What::Link),
-            Err(Stop::Unreadable(at)) => self.hold(segments, at, What::Unreadable),
+    /// The open folder that is `at`: one the walk still holds, or the folder opened again from
+    /// the root. The others are closed.
+    fn folder_at(&mut self, at: Option<&Rc<Node>>, entering: &Rc<Node>) -> Result<Anchor, Stop> {
+        [self.above.take(), self.last.take()]
+            .into_iter()
+            .flatten()
+            .find(|anchor| same_folder(anchor.at.as_ref(), at))
+            .map_or_else(|| reopen(self.root, at, entering), Ok)
+    }
+
+    /// Opens the doc folder `node` and lists it. A folder that is a link, or cannot be opened, is
+    /// held as an entry for the path up to it, and is not listed.
+    fn enter(&mut self, node: &Rc<Node>) {
+        let opened = self
+            .folder_at(node.parent.as_ref(), node)
+            .and_then(|above| open_child(&above.handle, node).map(|handle| (above, handle)));
+        match opened {
+            Ok((above, handle)) => {
+                self.above = Some(above);
+                match Open::list(handle, Some(Rc::clone(node)), Origin::DocFolder) {
+                    Ok(open) => self.open = Some(open),
+                    Err(_) => self.hold(node, What::Unreadable),
+                }
+            }
+            Err(Stop::Link(at)) => self.hold(&at, What::Link),
+            Err(Stop::Unreadable(at)) => self.hold(&at, What::Unreadable),
             Err(Stop::Nothing) => {}
         }
     }
 
-    fn hold(&mut self, segments: &[OsString], at: usize, what: What) {
-        let reached = segments.get(..=at).unwrap_or(segments);
-        self.held
-            .push_back(Entry::new(shown(&joined(reached)), Origin::DocFolder, what));
+    fn hold(&mut self, at: &Rc<Node>, what: What) {
+        self.held.push_back(Entry::new(
+            shown(&path_of(Some(at))),
+            Origin::DocFolder,
+            what,
+        ));
     }
 }
 
@@ -190,52 +326,37 @@ impl Iterator for Walk<'_> {
                         return Some(entry);
                     }
                 }
-                Some(None) => self.open = None,
+                Some(None) => self.last = self.open.take().map(|open| open.anchor),
                 None => {
-                    let segments = self.todo.pop()?;
-                    self.enter(&segments);
+                    let node = self.todo.pop()?;
+                    self.enter(&node);
                 }
             }
         }
     }
 }
 
-/// Why a doc folder could not be opened: the segment (by position) that is a link or could not be
-/// opened, or a folder that is gone, not a folder, or no longer a folder.
-enum Stop {
-    Link(usize),
-    Unreadable(usize),
-    Nothing,
-}
-
-/// Opens the folder at `segments` one segment at a time from the root, without following a link.
-/// Only the folder reached so far is open.
-fn descend(root: &Handle, segments: &[OsString]) -> Result<Handle, Stop> {
-    segments.iter().enumerate().try_fold(
-        duplicate(root).map_err(|_unreadable| Stop::Unreadable(0))?,
-        |handle, (at, segment)| match step_into(&handle, segment) {
-            Ok(Below::Folder(next)) => Ok(next),
-            Ok(Below::Stop(Observed::Link)) => Err(Stop::Link(at)),
-            Ok(Below::Stop(
-                Observed::Absent
-                | Observed::NotRegular
-                | Observed::Regular { .. }
-                | Observed::TooLarge,
-            )) => Err(Stop::Nothing),
-            Err(_) => Err(Stop::Unreadable(at)),
-        },
-    )
-}
-
-/// The segments of a doc folder of the manifest, unless it or a folder above it is left out.
-fn segments_to_read(folder: &DocsPath, scope: &Scope) -> Option<Vec<OsString>> {
+/// A doc folder of the manifest as a node and its path, unless it or a folder above it is left
+/// out.
+fn start_of(folder: &DocsPath, scope: &Scope) -> Option<(Rc<Node>, Vec<u8>)> {
     let segments: Vec<&str> = folder.as_str().split('/').collect();
     let left_out = (1..=segments.len()).any(|length| {
         segments
             .get(..length)
             .is_some_and(|prefix| scope.excludes(&prefix.join("/")))
     });
-    (!left_out).then(|| segments.into_iter().map(OsString::from).collect())
+    (!left_out)
+        .then(|| {
+            segments.iter().fold(None, |parent, segment| {
+                Some(Rc::new(Node {
+                    name: OsString::from(segment),
+                    listed: false,
+                    parent,
+                }))
+            })
+        })
+        .flatten()
+        .map(|node| (node, folder.as_str().as_bytes().to_vec()))
 }
 
 /// What the entry `name` of `directory` is, and what of it the check reads. `None` when it is gone.
@@ -306,16 +427,16 @@ fn contents(handle: Handle, wanted: Wanted) -> What {
     }
 }
 
-/// The segments joined with `/`.
-fn joined(segments: &[OsString]) -> Vec<u8> {
-    segments
-        .iter()
-        .map(|segment| os_str_bytes(segment).into_owned())
-        .collect::<Vec<_>>()
-        .join(&b'/')
+/// `parent` and `name` joined with `/`; `parent` is empty for the repository root.
+fn joined(parent: &[u8], name: &OsStr) -> Vec<u8> {
+    let separator: &[u8] = if parent.is_empty() { b"" } else { b"/" };
+    [parent, separator, os_str_bytes(name).as_ref()].concat()
 }
 
 /// The path as the rules read it: a name that is not Unicode with replacement characters.
 fn shown(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()
 }
+
+#[cfg(test)]
+mod tests;

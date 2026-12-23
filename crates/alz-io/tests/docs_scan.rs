@@ -438,4 +438,51 @@ mod tests {
             &What::File(Contents::Head(b"TOKEN=2".to_vec()))
         );
     }
+
+    /// A deep chain with thousands of sibling folders at the bottom: each sibling opens relative to
+    /// the folder above it that the walk keeps open, and the walk remembers a node for each, not
+    /// the whole path of each.
+    #[test]
+    fn thousands_of_sibling_folders_at_depth_250_are_all_listed() {
+        let place = Place::new();
+        let chain = "d/".repeat(250);
+        let siblings = 3_000;
+        (0..siblings).for_each(|number| {
+            fs::create_dir_all(place.repo(&format!("docs/{chain}s{number:04}"))).expect("made");
+        });
+        place.write(&format!("docs/{chain}s0007/inner.md"), "I");
+        place.write(&format!("docs/{chain}s2999/inner.md"), "J");
+        let entries = place.scan(REPO);
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry.what() != &What::Unreadable)
+        );
+        let folders = entries
+            .iter()
+            .filter(|entry| entry.what() == &What::Folder && entry.path().contains("/s"))
+            .count();
+        assert_eq!(folders, siblings);
+        assert_eq!(
+            text_of(find(&entries, &format!("docs/{chain}s0007/inner.md"))),
+            Some("I")
+        );
+        assert_eq!(
+            text_of(find(&entries, &format!("docs/{chain}s2999/inner.md"))),
+            Some("J")
+        );
+    }
+
+    /// A folder of `docs.folders` that the folder above it lists too is listed once.
+    #[test]
+    fn a_folder_listed_by_the_manifest_and_found_below_another_is_listed_once() {
+        let place = Place::new();
+        place.write("docs/api/a.md", "A");
+        place.write("docs/api/deeper/b.md", "B");
+        let entries = place.scan(&format!("{REPO}  folders: [docs, docs/api]\n"));
+        let count = |path: &str| entries.iter().filter(|entry| entry.path() == path).count();
+        assert_eq!(count("docs/api/a.md"), 1);
+        assert_eq!(count("docs/api/deeper/b.md"), 1);
+        assert_eq!(count("docs/api"), 1);
+    }
 }
