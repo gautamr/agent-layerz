@@ -1,25 +1,30 @@
 #!/bin/sh
-# Usage: PR_LABELS=<comma-separated labels> check-changelog.sh <base> <head>
+# Usage: [NO_CHANGELOG=true] check-changelog.sh <base> <head>
 # The pull request rule behind the `changelog` workflow (TASK-181, CONTRIBUTING.md "Changelog").
 # Fails when the pull request, <head> compared with its merge base with <base>, changes a file that
 # changes what a user of alz sees, and the `Unreleased` section of CHANGELOG.md is the same in
-# both. Passes when PR_LABELS holds `no-changelog`.
+# both. Passes when NO_CHANGELOG is exactly `true` (the pull request has the `no-changelog` label;
+# the workflow turns the label into that value).
 #
 # A file counts when it is, in a crate other than alz-test-support:
 #   crates/<crate>/src/**   crates/<crate>/Cargo.toml   crates/<crate>/build.rs
 # Everything else does not count: tests (crates/<crate>/tests, fixtures), the spec and other docs
-# (a behaviour change touches the code too, which counts), the board, the agent layer, CI and the
-# release scripts. Exit 0: nothing to do or a line is there. 1: a line is missing. 2: bad usage or
-# git could not answer.
+# (a behaviour change touches the code too, which counts), the board, the agent layer, CI, the
+# release scripts, and the root Cargo.toml and Cargo.lock.
 #
-# Paths come from the pull request and are untrusted: they are only compared as text, git prints
-# an unusual name in quotes (a leading quote is skipped), and the label list is compared as text.
+# Exit codes: 0 nothing to do, or a line is there, or the label. 1 a line is missing. 2 bad usage,
+# or git or changelog-section.sh could not answer (an error is never taken for "changed").
+#
+# Paths come from the pull request and are untrusted: they are only compared as text, and git
+# prints an unusual name in quotes (a leading quote is skipped).
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-label=no-changelog
-base=${1:?usage: PR_LABELS=<labels> check-changelog.sh <base> <head>}
-head=${2:?usage: PR_LABELS=<labels> check-changelog.sh <base> <head>}
-labels=${PR_LABELS:-}
+if [ "$#" -ne 2 ]; then
+  echo "usage: [NO_CHANGELOG=true] check-changelog.sh <base> <head>" >&2
+  exit 2
+fi
+base=$1
+head=$2
 
 if ! mergebase=$(git merge-base "$base" "$head"); then
   echo "check-changelog: no merge base for the two revisions" >&2
@@ -64,17 +69,21 @@ if [ -z "$needing" ]; then
   exit 0
 fi
 
-# The `Unreleased` section at both revisions, compared without blank lines. A missing
-# CHANGELOG.md or section is an empty one.
+# The `Unreleased` section at both revisions, compared without blank lines. A revision without a
+# CHANGELOG.md has an empty section; a failure of git or of changelog-section.sh is exit 2.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 unreleased() {
   if git cat-file -e "$1:CHANGELOG.md" 2>/dev/null; then
-    git show "$1:CHANGELOG.md" >"$tmp/$2.md"
+    git show "$1:CHANGELOG.md" >"$tmp/$2.md" || exit 2
   else
     : >"$tmp/$2.md"
   fi
-  "$here/changelog-section.sh" Unreleased "$tmp/$2.md" | grep -v '^[[:space:]]*$' >"$tmp/$2.section" || true
+  "$here/changelog-section.sh" Unreleased "$tmp/$2.md" >"$tmp/$2.raw" || {
+    echo "check-changelog: changelog-section.sh failed" >&2
+    exit 2
+  }
+  grep -v '^[[:space:]]*$' "$tmp/$2.raw" >"$tmp/$2.section" || true
 }
 unreleased "$mergebase" before
 unreleased "$head" after
@@ -83,22 +92,15 @@ if ! cmp -s "$tmp/before.section" "$tmp/after.section"; then
   exit 0
 fi
 
-# Labels are separated by commas; a label is matched whole, never as a part of another.
-old_ifs=$IFS
-IFS=,
-for item in $labels; do
-  if [ "$item" = "$label" ]; then
-    IFS=$old_ifs
-    echo "check-changelog: the pull request has the $label label"
-    exit 0
-  fi
-done
-IFS=$old_ifs
+if [ "${NO_CHANGELOG:-}" = true ]; then
+  echo "check-changelog: the pull request has the no-changelog label"
+  exit 0
+fi
 
 echo "check-changelog: files that change what a user of alz sees changed, and the Unreleased section of CHANGELOG.md did not:" >&2
 printf '%s' "$needing" | sed 's/^/  /' >&2
 {
   echo "Add a line under \"## [Unreleased]\" in CHANGELOG.md that names its task or decision (see CONTRIBUTING.md, Changelog),"
-  echo "or ask a maintainer to add the $label label when users see no difference."
+  echo "or ask a maintainer to add the no-changelog label when users see no difference."
 } >&2
 exit 1
