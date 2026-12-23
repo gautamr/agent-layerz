@@ -454,3 +454,8 @@ jobs:
 
       - name: Lint the workflows
         run: mise run workflows:lint
+
+      # The release scripts, including the changelog rule of the `changelog` workflow, have tests
+      # that need only sh and git.
+      - name: Test the release scripts
+        run: mise run scripts:test

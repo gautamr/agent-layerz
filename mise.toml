@@ -91,13 +91,14 @@ cargo check --locked --target x86_64-pc-windows-msvc -p alz-core -p alz-adapter 
 '''
 
 [tasks."rust:ci"]
-description = "Rust workspace, the full local set: rust:check, rust:doc, rust:msrv, rust:deny, rust:audit"
+description = "Rust workspace, the full local set: rust:check, rust:doc, rust:msrv, rust:deny, rust:audit, and the release script tests"
 run = [
   { task = "rust:check" },
   { task = "rust:doc" },
   { task = "rust:msrv" },
   { task = "rust:deny" },
   { task = "rust:audit" },
+  { task = "scripts:test" },
 ]
 
 [tasks."workflows:lint"]
@@ -106,6 +107,10 @@ run = """
 actionlint
 zizmor --pedantic --offline .github/workflows
 """
+
+[tasks."scripts:test"]
+description = "Test the release scripts: check-changelog.sh (the pull request changelog rule) and changelog-section.sh"
+run = "sh scripts/release/test-check-changelog.sh"
 
 [tasks."rust:build"]
 description = "Build the Rust alz release binary from the locked dependency graph"
