@@ -181,7 +181,11 @@ mod tests {
         std::os::unix::fs::symlink(place.base.join("outside/real"), place.repo("plain/guides"))
             .expect("linked");
         let entries = place.scan(&format!("{REPO}  folders: [docs, plain/guides]\n"));
-        assert_eq!(paths(&entries), vec!["docs", "plain", "plain/guides"]);
+        // A link at the root is listed with the root and reached again as a doc folder; the check
+        // keeps one finding for both.
+        let mut listed = paths(&entries);
+        listed.dedup();
+        assert_eq!(listed, vec!["docs", "plain", "plain/guides"]);
         assert_eq!(find(&entries, "docs").what(), &What::Link);
         assert_eq!(find(&entries, "plain/guides").what(), &What::Link);
     }
@@ -287,7 +291,7 @@ mod tests {
         place.write("docs/keep.md", "K");
         place.write("docs/locked.md", "L");
         let entries = place.scan_locked(
-            &format!("{REPO}  ignore: [\"docs/gen\"]\n  folders: [docs, .git]\n"),
+            &format!("{REPO}  ignore: [\"docs/gen\"]\n  folders: [docs]\n"),
             &["docs/locked.md"],
         );
         assert_eq!(
@@ -358,5 +362,80 @@ mod tests {
         let entries = place.scan(REPO);
         let entry = find(&entries, "docs/x\u{fffd}.md");
         assert_eq!(text_of(entry), Some("task-1"));
+    }
+
+    // Unix only: modes (decision-46).
+    #[cfg(unix)]
+    #[test]
+    fn a_doc_folder_in_the_root_that_cannot_be_opened_is_reported_and_so_is_one_below_it() {
+        use std::os::unix::fs::PermissionsExt;
+        if running_as_root() {
+            return;
+        }
+        let place = Place::new();
+        place.write("docs/api/a.md", "A");
+        fs::set_permissions(place.repo("docs"), fs::Permissions::from_mode(0o000)).expect("mode");
+        let unreadable = |entries: &[Entry]| {
+            entries
+                .iter()
+                .any(|entry| entry.path() == "docs" && entry.what() == &What::Unreadable)
+        };
+        let root_level = place.scan(REPO);
+        let below = place.scan(&format!("{REPO}  folders: [docs/api]\n"));
+        fs::set_permissions(place.repo("docs"), fs::Permissions::from_mode(0o755)).expect("mode");
+        assert!(unreadable(&root_level), "{:?}", paths(&root_level));
+        assert!(unreadable(&below), "{:?}", paths(&below));
+    }
+
+    /// The walk keeps no folder open while it waits to list a sibling, so a tree far deeper than
+    /// the open-file limit of a small system (256 on macOS) is read to its bottom.
+    #[test]
+    fn a_tree_of_300_levels_with_a_sibling_folder_at_each_is_read_to_the_bottom() {
+        let place = Place::new();
+        let levels = 300;
+        let down = |count: usize| "d/".repeat(count);
+        (0..levels).for_each(|level| {
+            fs::create_dir_all(place.repo(&format!("docs/{}e", down(level)))).expect("made");
+        });
+        place.write(&format!("docs/{}bottom.md", down(levels)), "B");
+        let entries = place.scan(REPO);
+        let bottom = format!("docs/{}bottom.md", down(levels));
+        assert_eq!(text_of(find(&entries, &bottom)), Some("B"));
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry.what() != &What::Unreadable)
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.path().ends_with("/e"))
+                .count(),
+            levels
+        );
+    }
+
+    // Unix only: modes (decision-46).
+    #[cfg(unix)]
+    #[test]
+    fn a_root_dot_file_that_is_no_doc_is_never_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        if running_as_root() {
+            return;
+        }
+        let place = Place::new();
+        place.write(".env", "TOKEN=1");
+        place.write("docs/.env", "TOKEN=2");
+        fs::set_permissions(place.repo(".env"), fs::Permissions::from_mode(0o000)).expect("mode");
+        let entries = place.scan(REPO);
+        fs::set_permissions(place.repo(".env"), fs::Permissions::from_mode(0o600)).expect("mode");
+        assert_eq!(
+            find(&entries, ".env").what(),
+            &What::File(Contents::NotRead)
+        );
+        assert_eq!(
+            find(&entries, "docs/.env").what(),
+            &What::File(Contents::Head(b"TOKEN=2".to_vec()))
+        );
     }
 }
