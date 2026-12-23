@@ -13,6 +13,7 @@ use crate::item::{
     RuleModeError, SkillDescriptionError,
 };
 use crate::layer::{KindError, LayerNameError, VisibilityError};
+use crate::stack::docs::DocsRefusal;
 use crate::stack::{BudgetError, GitRefError, SourceError, StackError, WorkspaceDirError};
 use crate::untrusted_text::Stripped;
 use crate::yaml::Node;
@@ -67,6 +68,8 @@ pub enum Refusal {
     Permission(PermissionRefusal),
     /// A server id of `mcp.yaml` or `mcp.enable`, or a `transport`.
     Mcp(McpRefusal),
+    /// A value of the `docs` section of the stack manifest (§5.2).
+    Docs(DocsRefusal),
 }
 
 impl Refusal {
@@ -98,6 +101,7 @@ impl Refusal {
             Self::Hook(error) => error.rule(),
             Self::Permission(error) => error.rule(),
             Self::Mcp(error) => error.rule(),
+            Self::Docs(error) => error.rule(),
         }
     }
 }
@@ -135,6 +139,7 @@ refusal_from! {
     HookRefusal => Hook,
     PermissionRefusal => Permission,
     McpRefusal => Mcp,
+    DocsRefusal => Docs,
 }
 
 /// One problem of a file against its schema, with the position it is reported at.

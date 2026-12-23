@@ -3,6 +3,7 @@
 //! is R3's.
 
 mod budgets;
+pub mod docs;
 mod entry;
 mod git_ref;
 mod manifest;

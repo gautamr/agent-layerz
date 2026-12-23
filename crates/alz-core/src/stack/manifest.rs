@@ -6,6 +6,7 @@ use crate::schema::{
     Checked, SchemaError, SchemaErrors, refine_list, text_list, unknown_fields, zip, zip3,
 };
 use crate::stack::budgets::Budgets;
+use crate::stack::docs::DocsSection;
 use crate::stack::entry::DeclaredStack;
 use crate::stack::memory::MemorySetting;
 use crate::stack::workspace::Workspace;
@@ -14,7 +15,7 @@ use crate::yaml::fields::{KeyPath, Section};
 use alz_adapter::TargetId;
 
 /// The fields a stack manifest knows.
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "stack",
     "targets",
     "mcp",
@@ -23,6 +24,7 @@ const FIELDS: [&str; 8] = [
     "budgets",
     "options",
     "memory",
+    "docs",
 ];
 
 macro_rules! free_text {
@@ -144,6 +146,14 @@ fn memory(section: &Section<'_>) -> Checked<Option<MemorySetting>> {
         .transpose()
 }
 
+/// The `docs` section, `None` when the manifest has none.
+fn docs(section: &Section<'_>) -> Checked<Option<DocsSection>> {
+    section
+        .node("docs")
+        .map(|node| DocsSection::from_node(node, section.field_path("docs")))
+        .transpose()
+}
+
 fn protected_paths(section: &Section<'_>) -> Checked<Vec<ProtectedPattern>> {
     text_list::<ProtectedPattern>(section, "protected_paths")
 }
@@ -159,6 +169,7 @@ pub struct Manifest {
     budgets: Budgets,
     options: Options,
     memory: Option<MemorySetting>,
+    docs: Option<DocsSection>,
 }
 
 impl Manifest {
@@ -180,7 +191,7 @@ impl Manifest {
             zip3(
                 unknown_fields(&section, &FIELDS),
                 DeclaredStack::from_section(&section),
-                memory(&section),
+                zip(memory(&section), docs(&section)),
             ),
             zip3(
                 targets(&section),
@@ -200,7 +211,7 @@ impl Manifest {
         )
         .map(
             |(
-                ((), stack, memory),
+                ((), stack, (memory, docs)),
                 (targets, mcp_enable, protected_paths),
                 (workspace, budgets, options),
             )| Self {
@@ -212,6 +223,7 @@ impl Manifest {
                 budgets,
                 options,
                 memory,
+                docs,
             },
         )
     }
@@ -263,5 +275,11 @@ impl Manifest {
     #[must_use]
     pub const fn memory(&self) -> Option<&MemorySetting> {
         self.memory.as_ref()
+    }
+
+    /// The `docs` section: present when the manifest turns on the documentation check (§5.2, §9.5).
+    #[must_use]
+    pub const fn docs(&self) -> Option<&DocsSection> {
+        self.docs.as_ref()
     }
 }
