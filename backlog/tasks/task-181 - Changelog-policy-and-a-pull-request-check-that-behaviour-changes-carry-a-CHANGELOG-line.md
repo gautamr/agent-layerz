@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@release-engineer'
 created_date: '2026-12-23T11:10:00Z'
-updated_date: '2026-12-23T11:17:00Z'
+updated_date: '2026-12-23T11:27:00Z'
 labels:
   - area:release
   - area:ci
@@ -50,6 +50,8 @@ Slice 1 (0f42ea8): scripts/release/check-changelog.sh and test-check-changelog.s
 Slice 2: .github/workflows/changelog.yml (pull_request types opened, synchronize, reopened, labeled, unlabeled; contents: read; checkout pinned by SHA, fetch-depth 0, persist-credentials false; labels and SHAs through env), mise task scripts:test (also in rust:ci), a step in rust.yml's workflows job, CONTRIBUTING Changelog section. actionlint (with shellcheck on PATH) exit 0 and zizmor --pedantic --offline: No findings. Local quirk: mise run workflows:lint itself fails here because the mise shellcheck shim has no version set, so I ran the two commands of the task directly.
 Docs used: GitHub events reference (pull_request activity types and defaults, GITHUB_SHA merge commit, fork token), actions/checkout README (fetch-depth), GitHub re-run docs (same GITHUB_SHA and GITHUB_REF on a re-run).
 Not provable locally, so AC2 stays unchecked: that the job runs on GitHub, fails on a real pull request without a line, and passes after the no-changelog label is added (needs the label to exist in the repository). No CHANGELOG line: contributor-only change.
+
+Review round (code and security review, no blocker), applied in 4dc5b7d, 39256da and the commit after them: check-changelog.sh takes the label as NO_CHANGELOG=true (no IFS loop), exits 2 on wrong argument count, failing git show, merge-base or changelog-section.sh; the workflow passes HEAD^1 and HEAD^2 of the merge commit and the boolean contains(labels, 'no-changelog'), and also reruns on edited; the weak last test is replaced by 0.6.0 section equality with and without the file argument and release-notes.sh starting with that section; new tests for a base with its own line (merged or not, and as merge-commit parents), an rc bump with and without the label, exact exit codes, a failing changelog-section.sh stub. Results: sh scripts/release/test-check-changelog.sh and mise run scripts:test: 41 tests, 0 failed; the same under /bin/dash: 41 tests, 0 failed. Three mutations of the script (label test -n, drop exit 2 after changelog-section.sh failure, argument count -lt 1) each made the matching tests fail. shellcheck 0.11.0 -s sh: no findings; actionlint exit 0; zizmor --pedantic --offline: no findings. git ls-files -s: check-changelog.sh and test-check-changelog.sh are 100755. mise run alz:build (1 file updated, AGENTS.md, plus layer.lock) and mise run alz:check: check passed, 67 generated files match. CONTRIBUTING now says who creates the label, that rc bumps take it, that root Cargo.toml and Cargo.lock do not trip the check, and that a Cargo.lock-only security fix still needs a Security line. Reviewer memory files that had landed in this worktree were discarded.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

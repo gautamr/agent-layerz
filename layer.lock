@@ -65,7 +65,7 @@
     ".claude/skills/triage/SKILL.md": "sha256:2140fe3ffdb2c2b79752f67360d000b0a9c00c90cd93257f6e7bc4e9db4f10ff",
     ".claude/skills/verify-target-fact/SKILL.md": "sha256:95496d22e8f2e1030735d46dc6514709f65aa52f83c4a5760f521c436b62a8e5",
     ".mcp.json": "sha256:c9fa449c98d80e009db40b6011c37e8ccd2c6c92888bb60e4c7d3d76d45affda",
-    "AGENTS.md": "sha256:514eb0fcad66c18a703109d8b5a6774d8cd7bb6600465c1b81b915dc9edfbdb1",
+    "AGENTS.md": "sha256:074f6dca943889c8c94dd20c185cc11be2fb75025b3ef3d093ede2e3d81c9556",
     "CLAUDE.md": "sha256:1e0e37a837d64044fa950a681c73c7d59f15f46c3f2b0448336d78cebc05dc19"
   },
   "layers": [
@@ -77,7 +77,7 @@
       "source": "github:gautamr/agent-layerz-personal@v0.5.0"
     },
     {
-      "contentHash": "sha256:baae45927cbd5a715676242d8d760935ee164422bd3caf9c9da2fc82dc31a8dd",
+      "contentHash": "sha256:ae201488e13d3ba3aa44e0346a52b70a2e84f5953cd9500dda58c1b252de1d3f",
       "name": "agent-layerz",
       "source": "path:./.layer"
     }
