@@ -212,6 +212,38 @@ fn a_docs_path_is_normalised_like_the_workspace_hub_and_a_path_with_a_control_ch
 }
 
 #[test]
+fn a_windows_drive_a_colon_in_a_segment_and_a_device_path_are_refused_without_printing_the_value() {
+    let not_relative = "must be relative to the repository: not absolute and not starting with '~' or a drive letter and ':'";
+    let colon = "must not hold a ':' in any segment (a Windows drive or a stream name)";
+    let cases = [
+        ("C:/zzx", not_relative),
+        ("C:\\\\zzx", not_relative),
+        ("c:zzx", not_relative),
+        ("\\\\\\\\?\\\\C:\\\\zzx", not_relative),
+        ("docs/zza:b", colon),
+        ("docs:zzstream", colon),
+        ("a/b:/c", colon),
+    ];
+    for (path, rule) in cases {
+        let text = messages(&format!("  role: repo\n  folders: [\"{path}\"]\n"));
+        assert_eq!(text, [format!("docs.folders[0] {rule}")], "{path:?}");
+        assert!(!text[0].contains("zz"), "{path:?}: {text:?}");
+    }
+    for field in [
+        "sources:\n    folder",
+        "allow:\n    - rules: [DOC104]\n      reason: ok\n      path",
+    ] {
+        let text = messages(&format!("  role: repo\n  {field}: \"C:/zzx\"\n"));
+        assert_eq!(text.len(), 1, "{field:?}: {text:?}");
+        assert!(
+            text[0].contains("must be relative to the repository"),
+            "{text:?}"
+        );
+        assert!(!text[0].contains("zz"), "{text:?}");
+    }
+}
+
+#[test]
 fn a_duplicate_folder_is_dropped_after_the_case_folding_of_the_spec() {
     assert_eq!(
         folders(&section(

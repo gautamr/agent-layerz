@@ -49,6 +49,9 @@ pub enum DocsRefusal {
     /// A docs path that is the repository itself.
     #[error("a docs path is not the repository itself")]
     PathCurrent,
+    /// A docs path with a `:` in a segment: a drive, or an NTFS alternate data stream.
+    #[error("a docs path holds no ':'")]
+    PathColon,
     /// A docs path with a control or format character.
     #[error("a docs path holds no control or format character")]
     PathUnprintable,
@@ -95,10 +98,13 @@ impl DocsRefusal {
             Self::Role => "must be hub or repo",
             Self::PathEmpty => "must be a non-empty path",
             Self::PathNotRelative => {
-                "must be relative to the repository: not absolute and not starting with '~'"
+                "must be relative to the repository: not absolute and not starting with '~' or a drive letter and ':'"
             }
             Self::PathParent => "must stay inside the repository: no '..' segment",
             Self::PathCurrent => "must name a file or folder inside the repository, not '.'",
+            Self::PathColon => {
+                "must not hold a ':' in any segment (a Windows drive or a stream name)"
+            }
             Self::PathUnprintable => "must not hold a control or format character",
             Self::FileName => {
                 "must be one file name of 1 to 255 bytes: not '.' or '..' and with no '/', '\\', control or format character"
