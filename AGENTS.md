@@ -70,7 +70,7 @@ run `mise run alz:build`. Never edit generated files.
 | Tests: the Rust workspace's unit, integration and command tests | `mise run test` |
 | Format check and clippy with `-D warnings` | `mise run lint` |
 | Rust workspace: lint and tests | `mise run rust:check` |
-| Rust workspace, the full local set (check, doc, MSRV, deny, audit) | `mise run rust:ci` |
+| Rust workspace, the full local set (check, doc, MSRV, deny, audit, the release script tests) | `mise run rust:ci` |
 | Build the Rust alz release binary | `mise run rust:build` |
 | Install or update the Rust alz as one regular file at `~/.local/bin/alz` | `mise run install:local` |
 | Lint GitHub Actions workflows (actionlint, zizmor) | `mise run workflows:lint` |
