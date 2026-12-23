@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-21T14:44:00Z'
+updated_date: '2026-12-23T05:15:00Z'
 labels:
   - area:rust
   - area:cli
@@ -33,6 +33,12 @@ A hub keeps raw sources (chat exports, PDFs, call notes) out of git: only the so
 - [ ] #2 The repo-role rules do not run in hub role, with a test (test name)
 - [ ] #3 Ignore status is decided as the decision says, and a security review covers it (review notes)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Security checklist from the review of feat/docs-section, for the reading code of this task: read folder by folder through the repository-root capability; open each part with O_NOFOLLOW and report a link as DOC901 rather than follow it; put "--" before every path in git commands; run git with --literal-pathspecs so "*", "?" and "[" in names are not patterns.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
