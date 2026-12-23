@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-23T20:15:00Z'
+updated_date: '2026-12-23T20:34:00Z'
 labels:
   - area:rust
   - area:cli
@@ -70,6 +70,21 @@ Verification (run in the worktree): mise run lint passed (fmt and clippy -D warn
 Choices where the spec was silent, each written into spec 9.5 "What the check does when the rules are silent" (and 10.1 docs row, 10.3, 5.2 wording): a file or folder that cannot be opened or listed is "error [docs] <path>: cannot be read" with no rule id (not allowable, counts as a finding, the walk goes on); a listed doc folder that is or lies under a link is DOC901 at the first link; exclusions compare the path itself and the walk does not list below an excluded folder, DOC101 is never left out by docs.ignore; non-Unicode names are shown with U+FFFD; the file count of "docs check passed" counts docs read as text; warnings for unmatched allow entries print after the findings; a hub reads nothing and passes with 0 files read until TASK-180.4; RIFF/ftyp/ZIP kind rules.
 
 Open: AC #5 security review; TASK-180.4 (DOC201, DOC202) and TASK-180.5 (inside alz check) are not done; Windows is untouched (decision for the owner). Binary tests make links with ScratchDir::make_link because the alz crate's clippy.toml bans std::os::unix::fs::symlink; alz-io tests use std symlink directly.
+
+Review round 1 of TASK-180.3 (security and code review, no blocker). Applied, in order of the request:
+1. Memory: a finding holds its path once (an Arc shared by every finding of the entry) and the map key shares it and the message text; findings of one kind in one doc share one message. No per-file cap was added (needs a spec change and the owner). Test: a_large_doc_deep_in_the_tree_with_many_narration_lines_holds_its_path_once_and_stays_fast (70000 findings, one path allocation; alz-core cannot read the clock, so it asserts the sharing and relies on the harness for time). NOT done: printing still builds one Diagnostic per finding, which copies the path again at print time; a streaming printer is a later change.
+2. The first segment of a doc folder is reported too: a root-level doc folder that cannot be opened is DOC904, one that became a link is DOC901; duplicates (a link listed with the root and reached again) are one finding in Check. Tests: a_doc_folder_in_the_root_that_cannot_be_opened_is_reported_and_so_is_one_below_it (alz-io), doc904_a_doc_folder_that_cannot_be_opened_is_reported_and_no_allow_entry_covers_it (binary).
+3. The fence scan starts after the front matter: a_fence_opened_inside_front_matter_hides_nothing_of_the_body.
+4. DOC108 problems on one line all print, the message is part of the finding key: every_problem_of_the_front_matter_on_line_one_prints_in_the_order_created_last_reviewed_owner, doc108_every_missing_key_prints_in_the_order_created_last_reviewed_owner, two_entries_that_print_the_same_path_keep_each_message_whatever_the_order_of_the_walk.
+5. 'cannot be read' is DOC904 (new RuleId::Unreadable); no allow entry covers it (an entry listing it warns): doc904_cannot_be_kept_back_by_an_allow_entry_that_lists_it_and_that_entry_warns, an_entry_the_system_would_not_let_alz_read_is_doc904, the_catalogue_ids_are_the_fourteen_of_the_spec.
+6. No unused-allow warning for an entry none of whose rules runs in the role (DOC201 and DOC202 for repo, everything for hub until TASK-180.4): an_allow_entry_whose_rules_did_not_run_in_this_role_is_no_warning.
+7. A failure to list the root is the error docs (crates/alz/src/command/check/docs.rs listing_failure). No test: the root cannot be made unlistable while layer.yaml is still read.
+8. A docs path whose first segment folds to .git is refused (DocsRefusal::PathGit, all docs paths): a_docs_path_that_starts_inside_git_is_refused_whatever_its_case.
+9. A root dot file that is no doc is never opened (Wanted::Nothing): a_root_dot_file_that_is_no_doc_is_never_opened (alz-io), a_root_dot_file_that_is_no_doc_is_never_opened_and_a_doc_or_a_nested_dot_file_is (core).
+10. Handles are bounded: the walk is an iterator that holds the folder it is listing, and remembers pending folders by their names and reopens them from the root segment by segment with O_NOFOLLOW (at most two folders open, however deep): a_tree_of_300_levels_with_a_sibling_folder_at_each_is_read_to_the_bottom. It did not turn out large.
+Nits: README row for alz check docs and a Documentation rules section; spec wording (the command row no longer says the built check runs git; the check inside alz check and --lock-only is marked planned for TASK-180.5; the 9.5 opener cites TASK-180.4); doc101 test renamed to doc101_a_backlog_folder_in_the_root_fails_with_one_finding_for_the_folder_and_not_its_files plus doc101_a_backlog_config_file_in_the_root_fails; DOC104 does not count '## History#' (a_closing_sequence_of_hashes_counts_only_after_a_space); without_markers is a successors pipeline (a_very_long_run_of_list_numbers_is_read_in_linear_time_without_recursion) and the fold of the walk is Iterator::fold with no state Option.
+Spec edits (reason): DOC904 row and wording, findings order by message, the silent-cases paragraph (first segment, handles, dot files, unused-allow rule, root listing failure), the .git docs path rule in 5.2, the fence and closing-hash wording in Lines, planned marks for alz check and --lock-only.
+Results (worktree): mise run lint passed; mise run test passed (96 test binaries, 2967 passed, 0 failed); mise run alz:check passed (67 generated files match the layers and the lock); the spec_coverage guard passes. AC #5 stays unchecked: it needs the security review of this round.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
