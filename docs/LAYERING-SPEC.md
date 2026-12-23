@@ -674,7 +674,7 @@ repository without `layer.yaml` is the error `no-manifest`.
   rule (§7.13 "Account names"): a missing, non-text or malformed `id` is an error that names
   `memory.id` and never prints the value. `memory` opts in to the project memory store (§7.14).
   A `memory` that is null counts as absent.
-- `docs` (built, TASK-180.2; the check itself is planned, TASK-180.3 to 180.5) follows "The docs section" below; a `docs` that is null counts as
+- `docs` (built, TASK-180.2; the check is built for the repo role, TASK-180.3, and planned inside `alz check`, TASK-180.5) follows "The docs section" below; a `docs` that is null counts as
   absent.
 - `mcp`, `workspace`, `budgets`, `options` and `memory` are mappings with only the fields above.
 - An optional field or section whose value is null, written as nothing, `~` or `null`, counts as
@@ -741,7 +741,7 @@ A user name alone stays allowed for `ssh://` and the scp-like form, as in
 helper`. The source is never printed, so the token does not reach the terminal, `layer.lock` or
 `allowed.yaml` (TASK-71).
 
-**The docs section** (reading and validation built, TASK-180.2; the check is planned, TASK-180.3 to 180.5; decision-55). `docs` turns on the documentation check
+**The docs section** (reading and validation built, TASK-180.2; the repo role's check built, TASK-180.3; the sources rules planned, TASK-180.4; the check inside `alz check` planned, TASK-180.5; decision-55). `docs` turns on the documentation check
 of §9.5 and says how it reads this repository. Only the repository's own `layer.yaml` sets it:
 `docs` in a layer's `layer.yaml` (§5.1) is an unknown field, so there is nothing to merge across
 the stack and no layer can lift or narrow a rule another one set. `alz check docs`, `alz check`
@@ -4052,9 +4052,11 @@ With a named `commit_identity` (§7.12; `each-person` runs none of this):
   gets `LC_ALL=C` (TASK-55.7).
 - The lines each command prints are in §10.3, "The commit identity step".
 
-### 9.5 Documentation rules (planned)
+### 9.5 Documentation rules
 
-Planned (TASK-180.3, TASK-180.4; decision-55); nothing here is built. A hub repository (§4.4) keeps
+Built for the repo role (TASK-180.3: DOC101 to DOC108 and DOC901 to DOC903 for docs); the sources
+rules DOC201 and DOC202 are planned (TASK-180.4) and until then a hub reads nothing and passes
+(decision-55). A hub repository (§4.4) keeps
 the board and the whole audit trail of its docs: their history, moves, review evidence and the
 reasoning behind them. Any other repository keeps only final-state docs, which say what is true
 now. Their audit trail is their front matter (when a doc was created and last reviewed, and the
@@ -4221,14 +4223,39 @@ paths under its folder, and its own finding fails the check. For DOC106 alz read
 16 bytes of any other file, so a large raw source costs nothing to find. A doc's lines have no limit
 of their own: every rule reads a line in linear time, and no finding prints a line.
 
-**Findings.** Each finding is a diagnostic of §10.1 with the code `docs`, which joins the table of
-§10.1 when TASK-180.3 builds it: `error [docs] <path>:<line>: <rule> <message>` for a line, and
+**Findings.** Each finding is a diagnostic of §10.1 with the code `docs`, which is in the table of
+§10.1 (built, TASK-180.3): `error [docs] <path>:<line>: <rule> <message>` for a line, and
 `error [docs] <path>: <rule> <message>` for a whole file or a folder, whose path ends in `/`.
 `<path>` is the path from the repository root with `/` between segments on every platform,
 stripped (class 1). Findings are sorted by path (the bytes of the printed path), then line (none
 first), then rule id, each (path, line, rule) at most once, so two runs on the same files print
 the same bytes. A finding prints no text of a doc or a `.gitignore` file. The messages are part of
 the contract only where the table or this section quotes them.
+
+**What the check does when the rules are silent** (TASK-180.3).
+- A file or folder in scope that the operating system will not let alz open or list is reported as
+  `error [docs] <path>: cannot be read`, with no rule id, so no `allow` entry covers it; it counts as
+  a finding, and the check goes on with the rest. A file that is no regular file (a pipe, a socket,
+  a device) is never opened and is no finding.
+- A listed folder that is a link, or lies under one, is DOC901 on the first link, as is every link
+  among the root entries; the check does not enter it. A root entry is read as such even when it is
+  also a listed folder.
+- A path is left out (above) by comparing the path itself: `.git` byte for byte, a path of
+  `layer.lock` as written, and a `docs.ignore` glob with the case folding of §4.3. The walk does not
+  list below a folder that is left out, which is how everything under it is left out. DOC101 is
+  never left out by `docs.ignore`, which only the rules DOC102 to DOC108 and DOC901 to DOC903 respect.
+- A name that is not valid Unicode is shown with U+FFFD for each invalid byte and is read like any
+  other; two such names that show the same are one finding.
+- The `<n>` of "docs check passed" counts the docs read as text, so a doc that was too large or not
+  UTF-8 is in no count.
+- The same finding on two entries is printed once; a finding of no rule sorts before one with a rule
+  at the same path and line.
+- A `.md` file whose name is only its extension (`.md`) is a doc; a file named only `.pdf` has no
+  extension and is no raw source by name. A file in a doc folder whose name says it is a raw source is
+  not opened. A `RIFF` file is an image when its form type (bytes 8 to 11) is `WEBP` and audio or
+  video otherwise, and an `ftyp` file is an image when its brand (bytes 8 to 11) is `heic`,
+  `heix`, `mif1`, `msf1`, `avif` or `avis` and video or audio otherwise; a ZIP signature is
+  named an archive.
 
 **The allow-list.** A finding is not reported when an `allow` entry lists its rule and the
 entry's path is the finding's path or a folder above it, compared after the case folding of §4.3.
@@ -4264,7 +4291,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz init [--stack <source>]… [--hub <dir>]` | Scaffold a repo manifest with these layers, then `.layer/`. `--hub` also adds the hub's `layer/`, pinned to its newest `layer-v*` tag. Then resolves the stack and, with a named commit identity, sets the repo-local git identity (§9.4). A source that is not there to read yet (a `path:` directory that does not exist, a fetch that fails, a ref that does not resolve) only gets a note that `alz build --adopt` will do it. Any other problem with the stack or with a declaration (a refused source, a schema error, a layer that may not declare `commit_identity` or `account`) is printed as a warning, nothing is written (a refused `account` declaration also stops `init` from setting the commit identity), and `init` still exits 0 because the scaffold succeeded; `alz build` fails on the same problem. `--kind layer` scaffolds a new layer. |
 | `alz build [--adopt]` | Resolve, merge, render, write, update the lock. Warns when the effective git identity differs from the named commit identity (§9.4). `--adopt` also adopts hand-written config (§4.3) and sets the repo-local git identity. |
 | `alz check [--skip-identity] [--lock-only]` | Rebuild in memory and fail if the repo differs from it or from the lock (for CI and the Stop hook), or if the effective git identity differs from the named commit identity (§9.4). `--skip-identity` skips the identity check, for CI runners and for people other than the owner. `--lock-only` compares the repository with `layer.lock` alone and reads no layer outside the repository, no cache and no network, so CI needs no credential for a private layer; it is a drift check, not a security check (§10.4). *Planned (TASK-180.5):* when `layer.yaml` has `docs`, both forms also run the docs check (§9.5). |
-| `alz check docs` | *Planned (TASK-180.3, TASK-180.4; decision-55).* Check this repository's docs against the rules of its `docs.role` (§9.5) and print each finding as `<path>:<line>` with its rule id. Reads only the repository, writes nothing, never fetches, and runs git only to ask which files of the sources folder it tracks. Takes no option. Exits 0 when no rule found anything (warnings included), 1 on any finding or error, 2 for a usage error (§10.3 "`alz check docs`"). |
+| `alz check docs` | *Built for the repo role (TASK-180.3); the sources rules are planned (TASK-180.4); decision-55.* Check this repository's docs against the rules of its `docs.role` (§9.5) and print each finding as `<path>:<line>` with its rule id. Reads only the repository, writes nothing, never fetches, and runs git only to ask which files of the sources folder it tracks. Takes no option. Exits 0 when no rule found anything (warnings included), 1 on any finding or error, 2 for a usage error (§10.3 "`alz check docs`"). |
 | `alz ls [--live]` | List what the stack builds and the layer that decides each item. `--live` also asks Claude what it loaded (one short model call) and fails on any built item it did not load. |
 | `alz explain <type> <name>` | Show which layers contributed to an item, in order, with the merged result. |
 | `alz diff` | Show the effective change a pending build would make. |
@@ -4429,6 +4456,7 @@ How values print in these messages:
 | `ls` | error | `alz ls --live`: no claude target, a probe that failed, a built item Claude did not load (§10.3) |
 | `claude` | warning | a line that Claude printed on its standard error or as non-JSON output during `alz ls --live` |
 | `init` | error | `alz init` where a `layer.yaml` exists, with a name that is not a layer name, or with a hub tag that is not a git ref (§10.3) |
+| `docs` | error, or warning | `alz check docs`: a finding of a rule of the catalogue (§9.5 "Findings", with its rule id), a file or folder it cannot read, and a `layer.yaml` without `docs` (errors); an `allow` entry that keeps no finding back (a warning) (§9.5 "The allow-list", §10.3) |
 
 **Adapter codes.** (decision-40, TASK-109) A diagnostic that an adapter returns (§8.0) has one of
 two kinds of code:
@@ -4674,14 +4702,15 @@ them is an error. `doctor` reports them as part of its report (TASK-55.6).
   only the docs check failed, the last line is `check failed: the docs break the rules of
   docs.role (§9.5)`, and exit 1. Without `docs` nothing of this runs and the output is as before.
 
-**`alz check docs`.** *Planned (TASK-180.3 to TASK-180.5; decision-55).* It makes no write.
+**`alz check docs`.** *Built for the repo role (TASK-180.3); inside `alz check` planned (TASK-180.5); decision-55.* It makes no write.
 - It reads and validates `layer.yaml` and `layer.lock` as every command does (§5.2, §5.3), then
   runs the rules of §9.5 for `docs.role`. A `layer.yaml` without `docs` is the error `docs` at
   `layer.yaml`, `no docs section; add docs.role to check the docs (§9.5)`, and exit 1, so a CI step
   that asks for the check cannot pass without running it.
 - Each finding is one line on standard error, `error [docs] <path>:<line>: <rule> <message>`, or
   `error [docs] <path>: <rule> <message>` for a whole file or a folder, in the order of §9.5
-  "Findings". An `allow` entry that keeps no finding back is a warning (§9.5 "The allow-list").
+  "Findings". An `allow` entry that keeps no finding back is a warning (§9.5 "The allow-list"); the
+  warnings come after the findings and before the line that sums them up.
 - After any finding comes `docs check failed: <n> findings` (`finding` when n is 1) on standard
   error, and exit 1. Otherwise it prints `docs check passed: role <role>, <n> files read` on
   standard output, where `<n>` counts the docs and `.gitignore` files it read, and exits 0.

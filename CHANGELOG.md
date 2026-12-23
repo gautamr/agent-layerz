@@ -8,6 +8,7 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ### Added
 
+- `alz check docs` checks a repository whose `layer.yaml` has `docs.role: repo` against the documentation rules DOC101 to DOC108 and DOC901 to DOC903, prints each finding as `error [docs] <path>:<line>: <rule> <message>` in a fixed order, honours `docs.allow` (an entry that keeps no finding back is a warning), never follows a link and writes nothing. It is a separate command for now: plain `alz check` does not run it yet, and the hub role's rules come later (decision-55, TASK-180.3).
 - The repository's `layer.yaml` accepts a `docs` section, which `alz lint` validates; the checks it turns on come with `alz check docs`, so nothing is checked yet and a layer's `layer.yaml` still refuses `docs` (decision-55, TASK-180.2).
 - Each release now also carries Debian/Ubuntu packages (`alz_<version>_amd64.deb`,
   `alz_<version>_arm64.deb`) and Fedora/RHEL packages (`alz-<version>-1.x86_64.rpm`,

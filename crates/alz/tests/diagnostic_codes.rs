@@ -546,6 +546,18 @@ mod tests {
                 after_build: &[],
             },
             running("init", "error", &["init"], &[]),
+            running(
+                "docs",
+                "error",
+                &["check", "docs"],
+                &[
+                    (
+                        "repo/layer.yaml",
+                        "stack:\n  - source: path:./.layer\ntargets: [claude]\ndocs:\n  role: repo\n",
+                    ),
+                    ("repo/backlog/keep", ""),
+                ],
+            ),
             build(
                 "identity",
                 "note",
