@@ -1,0 +1,56 @@
+---
+name: changelog
+
+# A pull request that changes what a user of alz sees carries a CHANGELOG.md line (TASK-181;
+# CONTRIBUTING.md, Changelog). The rule is scripts/release/check-changelog.sh: a change under
+# crates/<crate>/src, or a crate's Cargo.toml or build.rs (alz-test-support excluded), needs a change
+# to the `Unreleased` section of CHANGELOG.md, unless the pull request has the `no-changelog` label.
+#
+# Triggers: pull_request only (never pull_request_target: this job runs the pull request's own
+# checkout and needs no secret and no write token). The default types (opened, synchronize,
+# reopened) are extended by labeled and unlabeled, because a re-run of a workflow keeps the
+# original commit and event (GitHub, "Re-running workflows and jobs"), so adding the label to a
+# failed pull request only works if the label itself starts a new run.
+#
+# There is deliberately no `paths:` filter, so this can become a required check without leaving a
+# pull request that touches no crate "Pending" (the script passes at once for those). Whether it is
+# required is a repository setting the owner decides; see CONTRIBUTING.md.
+#
+# The labels and both commit SHAs come from the event payload through environment variables, never
+# interpolated into the script text, and the job has no permission beyond reading the contents. A
+# pull request from a fork runs it with the same read-only token.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per pull request. A newer run (a push, a label) replaces the older one, so a slow old
+  # run cannot report after the new one.
+  group: changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: changelog line
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The whole history, so the merge base of the base and the head commit is found. The files of
+      # the repository are those of the merge commit GitHub makes for the pull request; the script
+      # compares the two commits named below, not this checkout.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the pull request carries a CHANGELOG line
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: sh scripts/release/check-changelog.sh "$BASE_SHA" "$HEAD_SHA"

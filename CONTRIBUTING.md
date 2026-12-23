@@ -45,14 +45,16 @@ runs in.
 | Before every push | `mise run rust:check` | Format check, clippy with `-D warnings`, every test |
 | Before a pull request | `mise run rust:ci` | `rust:check`, rustdoc with warnings as errors, the MSRV check, cargo-deny and cargo-audit |
 | After changing `.github/workflows/` | `mise run workflows:lint` | actionlint, and zizmor's security checks |
+| After changing `scripts/release/` | `mise run scripts:test` | Tests of the release scripts, including the changelog rule (`rust:ci` runs them too) |
 | After changing `.layer/` | `mise run alz:build`, then `mise run alz:check` | Rebuild this repository's agent config and check it is current |
 
 `mise run test` and `mise run lint` run the two halves of `rust:check` on their own.
 
 CI runs the same mise tasks. On macOS and Linux it runs `rust:check` and `rust:doc`. On Linux it
 also runs `rust:msrv`, `rust:deny`, `rust:audit`, `alz:check -- --skip-identity` and
-`workflows:lint`. Before a pull request, run `rust:ci` and `alz:check`, and `workflows:lint`
-when you changed a workflow.
+`workflows:lint` and `scripts:test`. Before a pull request, run `rust:ci` and `alz:check`, and `workflows:lint`
+when you changed a workflow. The `changelog` workflow runs on every pull request; see
+[Changelog](#changelog).
 
 ## This repository builds itself
 
@@ -230,6 +232,40 @@ crate, so it cannot do I/O or reach core internals. To write one:
   [Releases](#releases).
 - This repository is public. Never put client, employer or private project names, secrets or
   paths from your machine into code, tests, docs, tasks or commit messages.
+
+## Changelog
+
+`CHANGELOG.md` is the one place where changes for users are written, by hand, in the pull request
+that makes them. It is not generated from commit messages: a line says what a user of `alz` sees,
+in plain words. `scripts/release/release-notes.sh` turns a version's section into the body of its
+GitHub release, so what you write here is what users read.
+
+- **Which changes need a line:** behaviour (what a command does, prints or refuses), the CLI (a
+  command, flag, exit code or error name), the generated output, the layer format, and anything
+  that changes security (a new check, a stricter rule, a fixed hole). So does a change to what a
+  release carries or how it installs. A refactor with byte-identical output, tests, docs and board
+  changes do not.
+- **Where:** under `## [Unreleased]`, in the heading that fits: `### Added`, `### Changed`,
+  `### Deprecated`, `### Removed`, `### Fixed` or `### Security`
+  ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)). The release pull request moves the
+  section under the version's heading.
+- **Citation:** each entry (a bullet, which may wrap over several lines) ends with one parenthesised
+  group before its full stop, naming the task or decision it comes from, for example
+  `(decision-54, TASK-179)` or `(spec §7.14, decision-52, TASK-153.9.5.2)`. IDs are `TASK-<n>`
+  with an optional `.<n>` per sub-level, upper case, and `decision-<n>`, lower case, separated by
+  commas; a spec section may stand in the group too. The group is for tools: the release
+  reconcile (TASK-182) and the changelog mode planned for arz (ARZ-39) read it to match an entry
+  with the board and the commits of the release, so keep the shape.
+
+CI checks the rule on every pull request (`.github/workflows/changelog.yml`, the script
+`scripts/release/check-changelog.sh`). The job fails when a pull request changes
+`crates/<crate>/src/**`, or a crate's `Cargo.toml` or `build.rs`, and the `Unreleased` section
+is the same as before. The crate `alz-test-support`, tests, fixtures, the spec and other docs, the
+board, `.layer/` and the workflows do not count by themselves: a behaviour change touches the code,
+which does. A maintainer adds the `no-changelog` label when users see no difference (a refactor, a
+dependency bump, an internal fix); the job runs again when a label is added or removed. The check
+looks at paths only: a change to what a release carries or how it installs, in the release
+workflow and scripts, still needs a line by the policy above, and a reviewer asks for it.
 
 ## Releases
 
