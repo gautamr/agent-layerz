@@ -49,9 +49,16 @@ pub enum DocsRefusal {
     /// A docs path that is the repository itself.
     #[error("a docs path is not the repository itself")]
     PathCurrent,
-    /// A docs path with a `:` in a segment: a drive, or an NTFS alternate data stream.
+    /// A docs path with a `:` after its start: a drive prefix is `PathNotRelative`, so this is a
+    /// stream name or a drive anywhere else.
     #[error("a docs path holds no ':'")]
     PathColon,
+    /// A docs path of more than 1024 bytes, or with a segment of more than 255.
+    #[error("a docs path is not too long")]
+    PathTooLong,
+    /// A docs path with a segment that is not the same on every platform.
+    #[error("a docs path segment is plain")]
+    PathSegment,
     /// A docs path with a control or format character.
     #[error("a docs path holds no control or format character")]
     PathUnprintable,
@@ -64,8 +71,8 @@ pub enum DocsRefusal {
     /// A sources file name that is `.gitignore`.
     #[error("a sources file name is not .gitignore")]
     SourcesNameIsGitignore,
-    /// An `ignore` glob that is empty or only white space.
-    #[error("an ignore glob is not empty")]
+    /// An `ignore` glob that is blank, over 512 characters, or holds a control or format character.
+    #[error("an ignore glob is plain text of a limited length")]
     Glob,
     /// A `history_ids` entry outside the template grammar.
     #[error("a history id is a template")]
@@ -103,11 +110,15 @@ impl DocsRefusal {
             Self::PathParent => "must stay inside the repository: no '..' segment",
             Self::PathCurrent => "must name a file or folder inside the repository, not '.'",
             Self::PathColon => {
-                "must not hold a ':' in any segment (a Windows drive or a stream name)"
+                "must not hold a ':' (a stream name, or a drive anywhere but at the start)"
+            }
+            Self::PathTooLong => "must be at most 1024 bytes, each segment at most 255",
+            Self::PathSegment => {
+                "must not have a segment with leading or trailing white space, ending in '.', or named like a Windows device (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, CONIN$, CONOUT$)"
             }
             Self::PathUnprintable => "must not hold a control or format character",
             Self::FileName => {
-                "must be one file name of 1 to 255 bytes: not '.' or '..' and with no '/', '\\', control or format character"
+                "must be one file name of 1 to 255 bytes: no '/', '\\', ':', control or format character, no leading or trailing white space, not ending in '.', and not a Windows device name such as CON or NUL"
             }
             Self::SourcesNamesAlike => {
                 "must be another file than the other sources file name (names are compared ignoring ASCII case)"
@@ -115,7 +126,9 @@ impl DocsRefusal {
             Self::SourcesNameIsGitignore => {
                 "must not be '.gitignore' (names are compared ignoring ASCII case)"
             }
-            Self::Glob => "must be a non-empty glob",
+            Self::Glob => {
+                "must be a glob of 1 to 512 characters that is not blank, with no control or format character"
+            }
             Self::HistoryTemplate => {
                 "must be a history id template: a prefix of 1 to 32 letters, digits or '-', '_', '.', '#', '/', then '<n>' at the end"
             }

@@ -141,26 +141,38 @@ fn sources(section: &Section<'_>) -> Checked<Sources> {
     )
 }
 
+/// The (folded path, rule) pairs an entry allows.
+fn allowed_keys(entry: &AllowEntry) -> Vec<(String, RuleId)> {
+    let folded = entry.path().folded();
+    entry
+        .rules()
+        .iter()
+        .map(|rule| (folded.clone(), *rule))
+        .collect()
+}
+
 /// The `allow` list: every entry valid, and no entry that names a rule for a path an earlier entry
 /// names it for (paths compared after the case folding of §4.3).
 fn allow(section: &Section<'_>) -> Checked<Vec<AllowEntry>> {
     let items = section.items("allow")?.unwrap_or_default();
-    let mut allowed = BTreeSet::new();
-    let read = items.into_iter().map(|(path, node)| {
-        AllowEntry::from_node(node, path.clone()).and_then(|entry| {
-            let keys: Vec<(String, RuleId)> = entry
-                .rules()
-                .iter()
-                .map(|rule| (entry.path().folded(), *rule))
-                .collect();
-            if keys.iter().any(|key| allowed.contains(key)) {
-                Err(SchemaError::refused(path, DocsRefusal::AllowRepeated.into(), node.at()).into())
-            } else {
-                allowed.extend(keys);
-                Ok(entry)
-            }
-        })
-    });
+    let read = items.into_iter().scan(
+        BTreeSet::<(String, RuleId)>::new(),
+        |allowed, (path, node)| {
+            let entry = AllowEntry::from_node(node, path.clone());
+            let keys = entry.as_ref().map_or_default(allowed_keys);
+            let repeated = keys.iter().any(|key| allowed.contains(key));
+            allowed.extend(keys);
+            Some(match entry {
+                Ok(_) if repeated => {
+                    Err(
+                        SchemaError::refused(path, DocsRefusal::AllowRepeated.into(), node.at())
+                            .into(),
+                    )
+                }
+                entry => entry,
+            })
+        },
+    );
     zip(
         crate::schema::all(read),
         within(section, "allow", Limit::Allow),
@@ -211,7 +223,7 @@ impl DocsSection {
         self.role
     }
 
-    /// The doc folders, each once; `docs` when the manifest lists none.
+    /// The doc folders, with no duplicate after case folding; `docs` when the manifest lists none.
     #[must_use]
     pub fn folders(&self) -> &[DocsPath] {
         &self.folders
