@@ -3,11 +3,11 @@ id: TASK-181
 title: >-
   Changelog policy, and a pull-request check that behaviour changes carry a
   CHANGELOG line
-status: In Progress
+status: Done
 assignee:
   - '@release-engineer'
 created_date: '2026-12-23T11:10:00Z'
-updated_date: '2026-12-23T11:27:00Z'
+updated_date: '2026-12-23T18:56:00Z'
 labels:
   - area:release
   - area:ci
@@ -28,7 +28,7 @@ CHANGELOG.md is the one home for user-facing changes: release-notes.sh turns its
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 CONTRIBUTING states the changelog policy: which changes need a line (behaviour, CLI, output, layer format, security), the Keep a Changelog headings, that each line cites its task or decision, and the citation format
-- [ ] #2 A pull-request CI job fails when the paths the policy names change and CHANGELOG.md [Unreleased] does not, and passes with a no-changelog label; it uses pull_request with read-only permissions, and mise run workflows:lint passes
+- [x] #2 A pull-request CI job fails when the paths the policy names change and CHANGELOG.md [Unreleased] does not, and passes with a no-changelog label; it uses pull_request with read-only permissions, and mise run workflows:lint passes
 - [x] #3 The path rule lives in a script under scripts/release/ with tests for a change that needs a line, one that does not, and the label (test names)
 <!-- AC:END -->
 
@@ -52,10 +52,12 @@ Docs used: GitHub events reference (pull_request activity types and defaults, GI
 Not provable locally, so AC2 stays unchecked: that the job runs on GitHub, fails on a real pull request without a line, and passes after the no-changelog label is added (needs the label to exist in the repository). No CHANGELOG line: contributor-only change.
 
 Review round (code and security review, no blocker), applied in 4dc5b7d, 39256da and the commit after them: check-changelog.sh takes the label as NO_CHANGELOG=true (no IFS loop), exits 2 on wrong argument count, failing git show, merge-base or changelog-section.sh; the workflow passes HEAD^1 and HEAD^2 of the merge commit and the boolean contains(labels, 'no-changelog'), and also reruns on edited; the weak last test is replaced by 0.6.0 section equality with and without the file argument and release-notes.sh starting with that section; new tests for a base with its own line (merged or not, and as merge-commit parents), an rc bump with and without the label, exact exit codes, a failing changelog-section.sh stub. Results: sh scripts/release/test-check-changelog.sh and mise run scripts:test: 41 tests, 0 failed; the same under /bin/dash: 41 tests, 0 failed. Three mutations of the script (label test -n, drop exit 2 after changelog-section.sh failure, argument count -lt 1) each made the matching tests fail. shellcheck 0.11.0 -s sh: no findings; actionlint exit 0; zizmor --pedantic --offline: no findings. git ls-files -s: check-changelog.sh and test-check-changelog.sh are 100755. mise run alz:build (1 file updated, AGENTS.md, plus layer.lock) and mise run alz:check: check passed, 67 generated files match. CONTRIBUTING now says who creates the label, that rc bumps take it, that root Cargo.toml and Cargo.lock do not trip the check, and that a Cargo.lock-only security fix still needs a Security line. Reviewer memory files that had landed in this worktree were discarded.
+
+GitHub proof (PR #125, merged 2026-12-23 as rebase onto main): the changelog line job ran on pull_request with contents: read and passed; the workflows job (actionlint, zizmor) and the new "Test the release scripts" step passed in CI. The failing case and the no-changelog label are proven only by the 41 script tests, not yet by a real pull request: the label does not exist in the repository yet (the owner creates it, see CONTRIBUTING). Before making the check required, the owner wants one real failing run as well; that is tracked as an owner step, not as this task.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added the changelog policy (CONTRIBUTING, Changelog) and the rule script check-changelog.sh with 28 tests, wired into a pull_request-only changelog workflow (read-only, SHA-pinned, reruns on labeled and unlabeled), the scripts:test mise task, rust:ci and rust.yml. Files that count: crates/<crate>/src/**, Cargo.toml and build.rs outside alz-test-support. AC2 awaits a run on GitHub. Left In Progress for review.
+Added the changelog policy (CONTRIBUTING, Changelog) and check-changelog.sh with 41 tests, wired into a pull_request-only, read-only, SHA-pinned changelog workflow, the scripts:test mise task, rust:ci and rust.yml. Files that count: crates/<crate>/src/**, Cargo.toml and build.rs outside alz-test-support. Merged in PR #125; the job passed on GitHub. Owner steps left: create the no-changelog label, and make the check required after a real failing run.
 <!-- SECTION:FINAL_SUMMARY:END -->
