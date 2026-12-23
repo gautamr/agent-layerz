@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-01T05:01:00Z'
+updated_date: '2026-12-23T11:10:00Z'
 labels:
   - area:personal-layer
 dependencies: []
@@ -28,3 +29,9 @@ The owner runs two-week sprints on a Backlog.md board and wants release notes at
 - [ ] #6 A client or repository profile can set the repositories, audiences, where notes are saved, and a changelog tool to reuse per repository (for example git-cliff)
 - [ ] #7 The sprint-planning skill's close step points to it, and an eval or test covers the citation check and the deployed rule
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-23: agent-releasez (arz) now does most of this task: facts from a git range, notes per audience, a citation check and the deployed rule. Recommendation, waiting for the owner: rescope this to a thin personal-layer skill that drives arz (facts, prompt, render, check) for sprint notes, or archive it as superseded. See TASK-182.
+<!-- SECTION:NOTES:END -->
