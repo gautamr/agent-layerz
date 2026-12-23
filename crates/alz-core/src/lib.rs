@@ -9,6 +9,7 @@ pub mod adapter_model;
 pub mod adopt;
 pub mod cache;
 mod diagnostic;
+pub mod docs_check;
 pub mod doctor;
 pub mod env;
 pub mod explain;

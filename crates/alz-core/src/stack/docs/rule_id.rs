@@ -32,11 +32,14 @@ pub enum RuleId {
     OverLimit,
     /// DOC903: a file the check reads that is not valid UTF-8.
     NotUtf8,
+    /// DOC904: a file or folder in scope that the operating system would not let the check open or
+    /// list. No `allow` entry keeps it back.
+    Unreadable,
 }
 
 impl RuleId {
     /// Every rule of the catalogue, in the order of its ids.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::TaskBoard,
         Self::TaskHistoryId,
         Self::MoveOrReviewNarration,
@@ -50,6 +53,7 @@ impl RuleId {
         Self::Link,
         Self::OverLimit,
         Self::NotUtf8,
+        Self::Unreadable,
     ];
 
     /// The id as written in a manifest and in a finding, such as `DOC104`.
@@ -69,6 +73,7 @@ impl RuleId {
             Self::Link => "DOC901",
             Self::OverLimit => "DOC902",
             Self::NotUtf8 => "DOC903",
+            Self::Unreadable => "DOC904",
         }
     }
 }

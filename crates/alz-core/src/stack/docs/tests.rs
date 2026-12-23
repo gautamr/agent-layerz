@@ -475,7 +475,7 @@ fn allow_rules_must_be_a_non_empty_list_of_catalogue_ids() {
     };
     let unknown = |index: usize| {
         format!(
-            "docs.allow[0].rules[{index}] must be a rule id of the catalogue: DOC101 to DOC108, DOC201, DOC202 or DOC901 to DOC903"
+            "docs.allow[0].rules[{index}] must be a rule id of the catalogue: DOC101 to DOC108, DOC201, DOC202 or DOC901 to DOC904"
         )
     };
     assert_eq!(
@@ -500,18 +500,35 @@ fn allow_rules_must_be_a_non_empty_list_of_catalogue_ids() {
             .allow()
             .first()
             .map(|entry| entry.rules().len()),
-        Some(13)
+        Some(14)
     );
 }
 
 #[test]
-fn the_catalogue_ids_are_the_thirteen_of_the_spec() {
+fn the_catalogue_ids_are_the_fourteen_of_the_spec() {
     assert_eq!(
         RuleId::ALL.map(RuleId::as_str),
         [
             "DOC101", "DOC102", "DOC103", "DOC104", "DOC105", "DOC106", "DOC107", "DOC108",
-            "DOC201", "DOC202", "DOC901", "DOC902", "DOC903"
+            "DOC201", "DOC202", "DOC901", "DOC902", "DOC903", "DOC904"
         ]
+    );
+}
+
+#[test]
+fn a_docs_path_that_starts_inside_git_is_refused_whatever_its_case() {
+    for path in [".git", ".GIT/hooks", ".Git/info", ".git/docs"] {
+        assert_eq!(
+            messages(&format!("  role: repo\n  folders: [\"{path}\"]\n")),
+            ["docs.folders[0] must not start with '.git' (names are compared ignoring case)"],
+            "{path}"
+        );
+    }
+    assert_eq!(
+        section("  role: repo\n  folders: [docs/.git, .github, git]\n")
+            .folders()
+            .len(),
+        3
     );
 }
 

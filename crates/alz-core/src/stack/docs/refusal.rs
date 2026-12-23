@@ -62,6 +62,9 @@ pub enum DocsRefusal {
     /// A docs path with a control or format character.
     #[error("a docs path holds no control or format character")]
     PathUnprintable,
+    /// A docs path that starts inside `.git`.
+    #[error("a docs path is not inside .git")]
+    PathGit,
     /// A sources file name that is not one plain file name.
     #[error("a sources file name is one plain file name")]
     FileName,
@@ -117,6 +120,7 @@ impl DocsRefusal {
                 "must not have a segment with leading or trailing white space, ending in '.', or named like a Windows device (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, CONIN$, CONOUT$)"
             }
             Self::PathUnprintable => "must not hold a control or format character",
+            Self::PathGit => "must not start with '.git' (names are compared ignoring case)",
             Self::FileName => {
                 "must be one file name of 1 to 255 bytes: no '/', '\\', ':', control or format character, no leading or trailing white space, not ending in '.', and not a Windows device name such as CON or NUL"
             }
@@ -136,7 +140,7 @@ impl DocsRefusal {
                 "must be a key name: a lower-case letter, then lower-case letters, digits, '-' or '_', 1 to 64 characters"
             }
             Self::RuleId => {
-                "must be a rule id of the catalogue: DOC101 to DOC108, DOC201, DOC202 or DOC901 to DOC903"
+                "must be a rule id of the catalogue: DOC101 to DOC108, DOC201, DOC202 or DOC901 to DOC904"
             }
             Self::NoRules => "must list at least one rule id",
             Self::Reason => {

@@ -5,6 +5,7 @@
 
 mod adopt;
 mod create;
+mod docs;
 mod error;
 mod git_config;
 mod list;
@@ -236,6 +237,25 @@ impl RepoRoot {
     /// The error of looking at either folder.
     pub fn is_this_folder(&self, path: &std::path::Path) -> std::io::Result<bool> {
         same_folder(self.root.handle(), path).map_err(std::io::Error::from)
+    }
+
+    /// Folds `step` over what the documentation check reads (spec §9.5 "What the check reads"): the
+    /// entries of the root, then every entry of each doc folder at any depth, each as it is
+    /// found and never through a link. A link is an entry of its own, reported and not followed;
+    /// a doc is read up to 1 MiB and any other file for at most its first 16 bytes; nothing is
+    /// written. A role that reads nothing gives `init`.
+    ///
+    /// # Errors
+    ///
+    /// [`RepoError`] when the repository root cannot be listed. An entry or folder below it that
+    /// cannot be read is an entry of its own (`What::Unreadable`).
+    pub fn scan_docs<A>(
+        &self,
+        scope: &alz_core::docs_check::Scope,
+        init: A,
+        step: impl FnMut(A, alz_core::docs_check::Entry) -> A,
+    ) -> Result<A, RepoError> {
+        docs::fold(self.root.handle(), scope, init, step)
     }
 
     /// Every file named `name` anywhere in the repository, in path order, found without following

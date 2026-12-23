@@ -1,0 +1,15 @@
+stack:
+  - source: path:./.layer
+targets: [claude]
+docs:
+  role: repo
+  allow:
+    - path: docs/domain
+      rules: [DOC104]
+      reason: the domain has an order history; the heading names it, not the doc's past
+    - path: docs/payments.md
+      rules: [DOC102]
+      reason: quotes the id of the task that introduced the service
+    - path: docs/gone.md
+      rules: [DOC103]
+      reason: the file was removed

@@ -23,7 +23,8 @@ const DEVICE_NAMES: [&str; 24] = [
 /// removed) and then stays inside the repository, the same on every platform: it is not empty,
 /// not absolute, does not start with `~` or a Windows drive (`C:/x`, `C:\x`, `c:x`), holds no
 /// `:` (a stream name), has no `..` segment, is not `.`, holds no control or format character,
-/// has at most 1024 bytes, and each segment has at most 255 bytes, has no leading or trailing white
+/// does not start inside `.git` (its first segment is not `.git`, compared after the case folding of
+/// §4.3), has at most 1024 bytes, and each segment has at most 255 bytes, has no leading or trailing white
 /// space, does not end in `.` and is not a Windows device name (`CON`, `NUL`, `COM1`, `LPT1` and
 /// the rest, with or without an extension).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -71,6 +72,13 @@ impl TryFrom<&str> for DocsPath {
             Err(DocsRefusal::PathUnprintable)
         } else if text.contains(':') {
             Err(DocsRefusal::PathColon)
+        } else if normalised
+            .as_str()
+            .split('/')
+            .next()
+            .is_some_and(|first| fold_text(first) == ".git")
+        {
+            Err(DocsRefusal::PathGit)
         } else if normalised.as_str().len() > MAX_PATH_BYTES
             || segments.any(|segment| segment.len() > MAX_SEGMENT_BYTES)
         {

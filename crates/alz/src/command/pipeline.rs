@@ -293,7 +293,7 @@ pub fn write_failure(error: &RepoError) -> Diagnostic {
 }
 
 /// An error and its sources, joined by `: `.
-fn chain(error: &(dyn std::error::Error + 'static)) -> String {
+pub(crate) fn chain(error: &(dyn std::error::Error + 'static)) -> String {
     std::iter::successors(Some(error), |error| error.source())
         .map(ToString::to_string)
         .collect::<Vec<_>>()

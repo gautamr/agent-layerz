@@ -1,0 +1,5 @@
+stack:
+  - source: path:./.layer
+targets: [claude]
+docs:
+  role: repo
