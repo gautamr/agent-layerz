@@ -338,6 +338,7 @@ reproducible builds.
 | Command | Does |
 |---|---|
 | `alz check [--skip-identity] [--lock-only]` | With `--lock-only`: compare the repository with `layer.lock` alone, reading no layer, cache or network; a drift check, not a security check (an edited lock with edited files passes). Otherwise rebuild in memory; fail if the repo, the `.gitattributes` block or the lock differs, or the effective git identity differs from the named commit identity. `--skip-identity` skips that last check; with `each-person` there is none. |
+| `alz check docs` | Check this repository's docs against the rules of its `docs.role` (see [Documentation rules](#documentation-rules)) and print each finding as `path:line` with a rule id such as `DOC104`. Reads only the repository, follows no link and writes nothing. Exits 0 when nothing is found, 1 on any finding or error, 2 for a usage error. Plain `alz check` does not run it yet. |
 | `alz lint [--layer <path>]` | Validate a layer (`--layer`), or this repository's stack and lock: schema, leak guard for public layers, slots. |
 | `alz account allow [--remove]` | Accept (or withdraw) the account this repository's layers name: shows what it would record and asks you to type each account name. Only a person at a terminal outside an agent session can run it; there is no `--yes`. Writes `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`. Until it runs, a layer-named account does not apply; `alz build` and `alz check` print the command on a terminal. |
 
@@ -496,6 +497,32 @@ characters) and says to follow the steps below.
 
 Those are the steps `alz memory migrate` does for you, with a dry run first. The command and the
 `memory-migrate` warning need agent-layerz 0.5.0.
+
+### Documentation rules
+
+A repository that sets `docs` in its own `layer.yaml` (a layer's `layer.yaml` cannot) gets its docs
+checked by `alz check docs`. `docs.role: repo` keeps only final-state docs: no task board, no lines
+that name a task by an id such as `task-12`, no "moved by" or "reviewed by" narration, no changelog
+or history sections, no evidence folders, no raw sources (chat exports, PDFs, images, recordings),
+and front matter with `created`, `last-reviewed` and `owner` on every doc in a doc folder. A link,
+a file over 1 MiB, a file that is not UTF-8 and a path alz cannot read are findings too. A doc may
+point to one decision or story by one id (`See decision-12`).
+
+```yaml
+docs:
+  role: repo                         # required: hub | repo
+  folders: [docs]                    # the doc folders; [docs] when absent
+  ignore: ["docs/api/generated/**"]  # globs the content rules leave out
+  allow:
+    - path: docs/domain/order-history.md
+      rules: [DOC104]
+      reason: the domain has an order history; the heading names it, not the doc's past
+```
+
+An `allow` entry keeps the listed rules back for a file or for everything under a folder, and is a
+warning when it keeps nothing back. The `hub` role's own rules (the sources folder) are not built
+yet, so `alz check docs` passes a hub without reading anything. The rule ids and what each blocks
+are in [§9.5 of the spec](docs/LAYERING-SPEC.md). The check arrives with the release after 0.6.0.
 
 ### Commit identity
 
