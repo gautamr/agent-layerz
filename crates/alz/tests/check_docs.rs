@@ -276,6 +276,40 @@ mod tests {
         );
     }
 
+    /// Spec §9.5 "Findings": a doc with very many findings, deep in the tree, prints one line for
+    /// each, in line order, and the summary counts them.
+    #[test]
+    fn a_doc_with_very_many_findings_deep_in_the_tree_prints_them_all_in_order() {
+        let scratch = repository("clean");
+        let folder = format!("repo/docs/{}", "deep/".repeat(60));
+        scratch.make_dirs(&folder).expect("made");
+        let front = "---\ncreated: 2026-01-15\nlast-reviewed: 2026-02-01\nowner: architect\n---\n";
+        scratch
+            .write(
+                format!("{folder}big.md"),
+                format!("{front}{}", "Moved by hand\n".repeat(30_000)),
+            )
+            .expect("written");
+        let run = check_docs(&scratch);
+        assert_eq!(run.code, 1);
+        let lines = stderr_lines(&run);
+        assert_eq!(lines.len(), 30_001);
+        let path = format!("docs/{}big.md", "deep/".repeat(60));
+        assert_eq!(
+            lines.first().copied(),
+            Some(
+                format!(
+                    "error [docs] {path}:6: DOC103 narrates a move or a review; that history belongs on the hub"
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            lines.last().copied(),
+            Some("docs check failed: 30000 findings")
+        );
+    }
+
     // ---- links and limits ----
 
     /// Spec §9.5 "What the check reads", §4.3 "Links": a link is DOC901, never followed, and what

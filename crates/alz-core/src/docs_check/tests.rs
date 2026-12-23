@@ -667,3 +667,45 @@ fn a_large_doc_deep_in_the_tree_with_many_narration_lines_holds_its_path_once_an
             .all(|finding| finding.shares_path_with(&findings[0]))
     );
 }
+
+#[test]
+fn a_finding_displays_the_line_of_its_diagnostic_so_the_command_can_print_it_without_a_copy() {
+    let outcome = run_with(
+        &section(
+            "  allow:\n    - path: gone.md\n      rules: [DOC102]\n      reason: it is gone\n",
+        ),
+        &[],
+        &[
+            in_folder(
+                "docs/a.md",
+                &format!("{GOOD_FRONT}task-1\nMoved by hand\n## History\n"),
+            ),
+            in_folder("docs/b.md", "no front matter\n"),
+            Entry::new("docs/locked", Origin::DocFolder, What::Unreadable),
+            Entry::new("docs/evidence", Origin::DocFolder, What::Folder),
+            Entry::new("docs/l", Origin::DocFolder, What::Link),
+        ],
+    );
+    assert!(outcome.findings().len() >= 6);
+    let lines = |texts: Vec<String>| {
+        texts
+            .iter()
+            .map(|text| text.clone() + "\n")
+            .collect::<Vec<_>>()
+            .concat()
+    };
+    let by_display = lines(outcome.findings().iter().map(ToString::to_string).collect());
+    let by_diagnostics = lines(
+        outcome
+            .findings()
+            .iter()
+            .cloned()
+            .map(|finding| finding.into_diagnostic().to_string())
+            .collect(),
+    );
+    assert_eq!(by_display, by_diagnostics);
+    assert_eq!(
+        format!("{}{}", by_display, outcome.warnings()),
+        outcome.diagnostics().to_string()
+    );
+}

@@ -110,15 +110,25 @@ impl Outcome {
         self.files_read
     }
 
-    /// The findings as errors, in order, then a warning for each `allow` entry that kept nothing
-    /// back, in the order of the manifest.
+    /// The findings as errors, in order, then the warnings. It holds every finding as a
+    /// diagnostic at once; the command prints the findings one by one instead (`Finding`'s
+    /// `Display`), with the same bytes.
     #[must_use]
     pub fn diagnostics(&self) -> Diagnostics {
         self.findings
             .iter()
             .cloned()
             .map(Finding::into_diagnostic)
-            .chain(self.unused_allow.iter().map(|at| {
+            .fold(Diagnostics::new(), Diagnostics::with)
+            .merge(self.warnings())
+    }
+
+    /// A warning for each `allow` entry that kept nothing back, in the order of the manifest.
+    #[must_use]
+    pub fn warnings(&self) -> Diagnostics {
+        self.unused_allow
+            .iter()
+            .map(|at| {
                 Diagnostic::warning(
                     Code::Docs,
                     Some(Where::repository_file(Stripped::from_untrusted(
@@ -128,7 +138,7 @@ impl Outcome {
                         .then(*at)
                         .then("] matches no finding; remove it"),
                 )
-            }))
+            })
             .fold(Diagnostics::new(), Diagnostics::with)
     }
 }

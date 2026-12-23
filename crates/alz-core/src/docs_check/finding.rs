@@ -1,9 +1,10 @@
 //! A finding of the documentation check (spec §9.5 "Findings").
 
+use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use crate::diagnostic::{Code, Diagnostic, Message, Where};
+use crate::diagnostic::{Code, Diagnostic, Level, Message, Where};
 use crate::stack::docs::RuleId;
 use crate::untrusted_text::Stripped;
 
@@ -60,6 +61,25 @@ pub struct Finding {
     line: Option<NonZeroU32>,
     rule: RuleId,
     said: Arc<Said>,
+}
+
+impl fmt::Display for Finding {
+    /// The line the command prints, without its line feed: `error [docs] <path>[:<line>]: <rule>
+    /// <message>`. It is the text of [`into_diagnostic`](Self::into_diagnostic), written straight
+    /// from the shared path and message, so printing a finding allocates nothing.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{} [{}] {}",
+            Level::Error,
+            Code::Docs,
+            self.subject.shown
+        )?;
+        if let Some(line) = self.line {
+            write!(formatter, ":{line}")?;
+        }
+        write!(formatter, ": {} {}", self.rule.as_str(), self.said.message)
+    }
 }
 
 /// What orders findings and keeps one for each: the printed path, the line (none first), the rule

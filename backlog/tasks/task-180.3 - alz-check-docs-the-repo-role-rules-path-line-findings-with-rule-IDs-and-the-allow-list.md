@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-23T20:34:00Z'
+updated_date: '2026-12-23T20:42:00Z'
 labels:
   - area:rust
   - area:cli
@@ -85,6 +85,8 @@ Review round 1 of TASK-180.3 (security and code review, no blocker). Applied, in
 Nits: README row for alz check docs and a Documentation rules section; spec wording (the command row no longer says the built check runs git; the check inside alz check and --lock-only is marked planned for TASK-180.5; the 9.5 opener cites TASK-180.4); doc101 test renamed to doc101_a_backlog_folder_in_the_root_fails_with_one_finding_for_the_folder_and_not_its_files plus doc101_a_backlog_config_file_in_the_root_fails; DOC104 does not count '## History#' (a_closing_sequence_of_hashes_counts_only_after_a_space); without_markers is a successors pipeline (a_very_long_run_of_list_numbers_is_read_in_linear_time_without_recursion) and the fold of the walk is Iterator::fold with no state Option.
 Spec edits (reason): DOC904 row and wording, findings order by message, the silent-cases paragraph (first segment, handles, dot files, unused-allow rule, root listing failure), the .git docs path rule in 5.2, the fence and closing-hash wording in Lines, planned marks for alz check and --lock-only.
 Results (worktree): mise run lint passed; mise run test passed (96 test binaries, 2967 passed, 0 failed); mise run alz:check passed (67 generated files match the layers and the lock); the spec_coverage guard passes. AC #5 stays unchecked: it needs the security review of this round.
+
+Review round 2 of TASK-180.3: findings are printed as they are formatted. Finding now implements Display, which writes the line of its diagnostic (error [docs] <path>[:<line>]: <rule> <message>) straight from the shared path and message; crates/alz/src/command/check/docs.rs print_findings writes each finding to a 64 KiB BufWriter on stderr and then the warnings (Outcome::warnings), so no Diagnostic or String is held for the whole list. Bytes and order are unchanged: the existing sorted and byte-identical tests pass unchanged, and a_finding_displays_the_line_of_its_diagnostic_so_the_command_can_print_it_without_a_copy (core) proves Display equals the diagnostic line and findings plus warnings equal Outcome::diagnostics. New binary test: a_doc_with_very_many_findings_deep_in_the_tree_prints_them_all_in_order (30000 findings under a 60-level path). Outcome::diagnostics stays for tests. Results: mise run lint passed; mise run test passed (96 test binaries, 2969 passed, 0 failed). The result of alz:check from round 1 stands (no .layer or renderer change). AC #5 stays unchecked.
 <!-- SECTION:NOTES:END -->
 
 ## Comments

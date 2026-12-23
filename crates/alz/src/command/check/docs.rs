@@ -2,7 +2,7 @@
 //! It reads `layer.yaml` and `layer.lock` as every command does, walks the repository through the
 //! repository-root capability, and writes nothing. Only this module decides its exit code.
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 
 use alz_core::docs_check::{Check, Outcome, Scope};
 use alz_core::stack::docs::DocsSection;
@@ -13,13 +13,16 @@ use crate::command::Surroundings;
 use crate::command::pipeline::{self, StackInputs};
 use crate::report::emit_diagnostics;
 
+/// How much output is gathered before it is written: findings are many small lines.
+const OUTPUT_BUFFER: usize = 64 * 1024;
+
 /// Runs `alz check docs` and returns the exit code: 0 when no rule found anything, 1 for any
 /// finding or error.
 pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut impl Write) -> u8 {
     match check(surroundings) {
         Err(diagnostics) => emit_diagnostics(&diagnostics, stderr),
         Ok((role, outcome)) => {
-            let printed = emit_diagnostics(&outcome.diagnostics(), stderr);
+            let printed = print_findings(&outcome, stderr);
             let findings = outcome.findings().len();
             if findings == 0 {
                 write_text(
@@ -36,6 +39,25 @@ pub fn run(surroundings: Surroundings<'_>, stdout: &mut impl Write, stderr: &mut
                     .map_or(1, |()| printed.max(1))
             }
         }
+    }
+}
+
+/// Writes each finding to `stderr` as it is formatted, straight from the path and message it
+/// shares, then the warnings: no diagnostic and no string is built for the whole list. The bytes
+/// are those of `Outcome::diagnostics`. Returns the exit code of the diagnostics: 1 when a finding
+/// was printed or the stream failed, else 0.
+fn print_findings(outcome: &Outcome, stderr: &mut impl Write) -> u8 {
+    let mut buffered = BufWriter::with_capacity(OUTPUT_BUFFER, &mut *stderr);
+    let written = outcome
+        .findings()
+        .iter()
+        .try_for_each(|finding| writeln!(buffered, "{finding}"))
+        .and_then(|()| buffered.flush());
+    drop(buffered);
+    match written {
+        Ok(()) => emit_diagnostics(&outcome.warnings(), stderr)
+            .max(u8::from(!outcome.findings().is_empty())),
+        Err(_) => 1,
     }
 }
 
