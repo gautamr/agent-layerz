@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-21T14:14:00Z'
-updated_date: '2026-12-23T05:05:00Z'
+updated_date: '2026-12-23T05:15:00Z'
 labels:
   - area:rust
   - area:spec
@@ -55,6 +55,8 @@ AC4: lint_reports_the_errors_of_the_docs_section_naming_each_field_and_no_value,
 Decisions where spec 5.2 was silent, written into the spec: a ".." segment is looked for in the path as written, so a/../b is refused; a glob of only white space is refused as empty; the repeated-allow error names docs.allow[n]; a sources name clash names docs.sources.checksums (or manifest when only that is written); a rule listed twice in one entry is read once. Not done, left to TASK-180.3: nested folders are kept as written (read once is a reading concern); Windows drive paths such as C:/x are not refused by the docs path rule, as the spec does not list them and later reads go through the repository-root capability.
 
 Follow-up on the coordinator's request: a docs path with a Windows drive prefix (C:/x, C:\x, c:x) is refused with PathNotRelative, a ":" in any segment (docs/a:b, docs:stream) with the new PathColon, and \\?\C:\x was already refused as absolute. Test: a_windows_drive_a_colon_in_a_segment_and_a_device_path_are_refused_without_printing_the_value; spec 5.2 updated. This replaces the earlier note that drive paths were left to TASK-180.3.
+
+Review changes applied (all stricter, spec 5.2 updated): SourceFileName refuses ":"; ignore globs at most 512 characters with no control or format character; docs paths at most 1024 bytes, segments at most 255; segments and sources names refuse leading or trailing white space, a trailing "." and Windows device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, CONIN$, CONOUT$, with or without an extension). Allow-list repeat check is one scan with the shared distinct helper; coverage row for 5.2 is covered (docs/spec-coverage.md); CHANGELOG line added; the TASK-180.3 and 180.4 notes carry the review security checklist. Tests: a_docs_path_segment_that_is_not_the_same_on_every_platform_is_refused, a_docs_path_is_at_most_1024_bytes_and_each_segment_at_most_255, a_sources_file_name_is_refused_for_a_colon_a_trailing_dot_white_space_or_a_device_name, a_sources_name_with_a_colon_cannot_dodge_the_clash_check, an_ignore_glob_is_at_most_512_characters_and_holds_no_control_or_format_character.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
