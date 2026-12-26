@@ -1,0 +1,32 @@
+---
+id: TASK-185.9
+title: >-
+  Hard block option: refuse code edits under a task with no approved change
+  (phase 3)
+status: To Do
+assignee:
+  - '@implementer'
+created_date: '2026-12-25T15:17:00Z'
+labels:
+  - area:rust
+  - area:spec
+dependencies:
+  - TASK-185.7
+parent_task_id: TASK-185
+priority: medium
+type: feature
+ordinal: 349390
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Unattended runs cannot rely on an agent noticing a warning. Once the warning of the workflow hooks has run on real work without false positives, a project can choose to block instead.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 When the workflow section sets the block option, an Edit or Write to code under a task whose change has no approved spec gate is refused with the gate named
+- [ ] #2 The fast lane (a bug or small change with one EARS line and a test) is not blocked
+- [ ] #3 Tests cover warn and block modes and the fast lane
+<!-- AC:END -->
