@@ -3,11 +3,11 @@ id: TASK-185.1
 title: >-
   Spec and decision: the spec files alz reads, the REQ id grammar, the workflow
   section and the SPEC rule catalogue
-status: To Do
+status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-25T15:15:00Z'
-updated_date: '2026-12-26T04:26:00Z'
+updated_date: '2026-12-26T04:31:00Z'
 labels:
   - area:spec
   - needs:owner-approval
