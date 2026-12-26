@@ -44,6 +44,7 @@ the source makes a fact read-only knowledge, not a run, so it still needs a pinn
 body by hand, and point to the decision ID from the task plan or notes. See [[spec-edits-while-planning]].
 
 The board's statuses are only To Do, In Progress and Done (seen 2026-11-23, R3.1). `-s "In Review"` fails with "Invalid status" and applies none of the edit's other changes, so check ACs and notes in a separate call or drop the `-s`. A finished task with no review yet stays In Progress, with the final summary written.
+Two `backlog task edit` calls on the same task at once (Promise.all) fail with "being modified by another process" and apply nothing; run edits of one task in sequence (TASK-185.1, 2026-12-26).
 `backlog task edit --acceptance-criteria` (repeatable) replaces every criterion. Rewording one criterion means passing all the others with their text unchanged. A Python script calling `subprocess.run(["backlog", ...])` avoids shell quoting of `$HOME` and apostrophes.
 
 Titles (2026-11-24, TASK-55.9 replan): a `§` in a title goes into the task's file name (git shows it
