@@ -41,16 +41,16 @@ task walks it and the spec gets sub-anchors.
 | §4 | 17 | 2 | 4 | 0 | 23 |
 | §5 | 16 | 1 | 0 | 0 | 17 |
 | §6 | 13 | 1 | 2 | 0 | 16 |
-| §7 | 51 | 2 | 11 | 0 | 64 |
+| §7 | 51 | 2 | 22 | 0 | 75 |
 | §8 | 7 | 1 | 8 | 0 | 16 |
-| §9 | 9 | 1 | 18 | 0 | 28 |
+| §9 | 9 | 1 | 41 | 0 | 51 |
 | §10 | 38 | 4 | 4 | 0 | 46 |
 | §11 | 0 | 1 | 0 | 0 | 1 |
 | §12 | 0 | 1 | 0 | 0 | 1 |
 | §13 | 30 | 1 | 4 | 0 | 35 |
 | §14 | 0 | 1 | 0 | 0 | 1 |
 | §15 | 0 | 1 | 0 | 0 | 1 |
-| all | 182 | 25 | 51 | 0 | 258 |
+| all | 182 | 25 | 85 | 0 | 292 |
 
 | Gap task | Sections | gap rows |
 | --- | --- | ---: |
@@ -204,6 +204,17 @@ them.
 | §7.14 Reading the settings files. | covered | crates/alz-core/src/memory/settings.rs::the_two_keys_are_read_from_the_top_level_object, crates/alz-core/src/memory/settings.rs::a_byte_order_mark_is_dropped_and_a_repeated_key_makes_the_file_unreadable, crates/alz-core/src/memory/settings.rs::a_file_that_is_not_a_json_object_is_ignored_whole, crates/alz-core/src/memory/settings.rs::a_value_of_the_wrong_type_ignores_the_whole_file, crates/alz-core/src/memory/settings.rs::an_observed_path_becomes_a_file_state, crates/alz-io/src/env.rs::auto_memory_is_disabled_only_by_the_value_one, crates/alz-io/tests/memory_mode.rs::a_regular_file_is_parsed_and_a_missing_one_is_absent, crates/alz-io/tests/memory_mode.rs::a_link_a_folder_or_a_pipe_is_not_read, crates/alz-io/tests/memory_mode.rs::the_cap_is_one_mebibyte_to_the_byte, crates/alz-io/tests/memory_mode.rs::a_linked_worktree_has_no_local_file_to_read, crates/alz/tests/memory_mode.rs::a_malformed_or_wrongly_typed_settings_file_is_ignored_and_said_so, crates/alz/tests/memory_mode.rs::a_link_as_the_local_file_is_never_followed, crates/alz/tests/memory_mode.rs::a_local_file_over_one_mebibyte_is_not_read, crates/alz/tests/memory_mode.rs::a_repeated_key_makes_the_local_file_unreadable_and_the_mode_unknown, crates/alz/tests/memory_mode.rs::check_never_reads_the_local_file, crates/alz/tests/memory_mode.rs::what_claude_may_read_and_alz_refuses_leaves_the_mode_unknown, crates/alz/tests/memory_mode.rs::an_unreadable_or_ignored_committed_file_does_not_assume_the_store, crates/alz/tests/memory_mode.rs::memory_use_in_a_linked_worktree_names_the_main_checkouts_file, crates/alz/tests/memory_mode.rs::asking_whether_the_local_file_is_tracked_never_runs_the_fsmonitor_of_the_repository, crates/alz-core/src/json/tests.rs::what_javascript_reads_and_alz_refuses_is_told_from_a_syntax_error, crates/alz-core/src/memory/switch.rs::in_a_linked_worktree_the_main_checkouts_file_is_the_one_to_edit |
 | §7.14 Moving memory back to an account. | planned | TASK-153.9.5.3: `alz memory migrate --to account` and its account-folder writer are not built; the plan, the widened same rule and the round-trip law are (TASK-153.9.5.1, `crates/alz-core/src/memory/migrate/tests/reverse.rs`) |
 | §7.14 Extension points. | planned | TASK-153.7: the memory provider contract and its verbs are not built |
+| §7.15 | planned | TASK-185.6: the workflow section (decision-57) is specified and not built |
+| §7.15 Gates. | planned | TASK-185.6: the seven fixed gate ids; an unknown gate id is refused |
+| §7.15 The section. | planned | TASK-185.6: each field rule, one error per field by key path without its value |
+| §7.15 Defaults. | planned | TASK-185.6: the owner gates, the thresholds of 100, edits warn and empty lists |
+| §7.15 Merging. | planned | TASK-185.6: tightening is free, any other change to an earlier layer's key needs an override, and each override warns |
+| §7.15 Locks. | planned | TASK-185.6: a locked key can only be tightened, override or not |
+| §7.15 Two parts. | planned | TASK-185.6: gates and review take effect separately; a stack without workflow builds the same bytes |
+| §7.15 Rendering. | planned | TASK-185.6: the generated Workflow section (golden fixture) and alz doctor |
+| §7.15 Hooks. | planned | TASK-185.7 and TASK-185.9: the session brief, the edit warning or refusal and the hidden-scenario refusal |
+| §7.15 Gate records. | planned | TASK-185.7: reading the gate record lines of a parent task |
+| §7.15 Review. | planned | TASK-56.1 to TASK-56.4: the review key of the workflow section |
 | §8 | n/a | container heading; the rules are in §8.0 to §8.4 and the bold-lead paragraphs of §8 |
 | §8 What an adapter may rely on | covered | crates/alz-core/src/adapter_model/claude_stacks/facts.rs::every_output_key_the_claude_adapter_writes_rests_on_a_recorded_fact, crates/alz-core/src/adapter_model/claude_stacks/facts.rs::the_stack_makes_the_adapter_write_every_kind_of_key_section_8_1_lists, crates/alz-test-support/src/facts/tests.rs::a_key_that_no_verified_row_records_fails, crates/alz-test-support/src/facts/tests.rs::a_key_that_only_an_unverified_row_or_another_section_records_fails, crates/alz-test-support/src/facts/tests.rs::a_key_that_a_verified_row_records_passes, crates/alz-test-support/src/facts/tests.rs::a_stale_exemption_fails_when_no_output_uses_it_any_more, crates/alz-test-support/src/facts/tests.rs::a_stale_exemption_fails_when_the_facts_record_the_key_now, crates/alz-core/src/adapter_model/claude_stacks/facts.rs::the_rows_the_spec_lists_as_unverified_are_the_only_unverified_rows_the_adapter_relies_on |
 | §8 Targets without an adapter | covered | crates/alz/tests/open_target_ids.rs::a_target_id_without_an_adapter_is_the_error_target_listing_the_available_adapters, crates/alz/tests/open_target_ids.rs::each_target_without_an_adapter_is_reported_once, crates/alz/tests/open_target_ids.rs::the_codex_target_keeps_its_message_and_exit_code, crates/alz-core/src/render/rendered/tests.rs::a_target_without_an_adapter_is_the_error_target_at_layer_yaml |
@@ -248,6 +259,29 @@ them.
 | §9.5 The allow-list. | planned | TASK-180.3: an entry keeps its rules back and an unused entry warns |
 | §9.5 Windows. | planned | TASK-180.3 and TASK-180.4: separators, reparse points and case on Windows |
 | §9.5 Limits. | planned | TASK-180.3: the stated limits of the check, which a test of each rule keeps true |
+| §9.6 | planned | TASK-185.2 to TASK-185.5: the spec rules (decision-57) are specified and not built |
+| §9.6 The spec store. | planned | TASK-185.2: the layout and its names; SPEC102 |
+| §9.6 Untrusted content. | planned | TASK-185.2: reads through the repository root without following links, linear matching, findings print no file text |
+| §9.6 Hidden scenarios. | planned | TASK-185.2 and TASK-185.4: nothing under specs/scenarios/ is listed, read or printed without --scenarios |
+| §9.6 The contexts. | planned | TASK-185.2: the README context table; SPEC101 |
+| §9.6 Markdown as alz reads it. | planned | TASK-185.2: lines, fences, headings, tables and front matter |
+| §9.6 Requirement ids. | planned | TASK-185.2: the id grammar, its boundaries and the used ids; SPEC110 |
+| §9.6 Requirement blocks. | planned | TASK-185.2: blocks, Based on, sentence, links and scenarios; SPEC111, SPEC113, SPEC116, SPEC132, SPEC133 |
+| §9.6 EARS. | planned | TASK-185.2: the five shapes, their order and the unmeasurable words; SPEC114, SPEC115 |
+| §9.6 Scenarios. | planned | TASK-185.2: Given, one When, Then and the tag; SPEC117 |
+| §9.6 The clarification marker. | planned | TASK-185.2: well-formed and open markers; SPEC120, SPEC121 |
+| §9.6 Deltas. | planned | TASK-185.2: the delta grammar and the proposal Board line; SPEC112, SPEC130, SPEC131, SPEC134, SPEC135 |
+| §9.6 Intake files. | planned | TASK-185.2: front matter, tables and items; SPEC140 to SPEC147 |
+| §9.6 Hidden scenario files. | planned | TASK-185.2: SPEC160 with --scenarios |
+| §9.6 Links. | planned | TASK-185.2: SPEC150 and SPEC151 |
+| §9.6 Gates. | planned | TASK-185.2 (spec gate) and TASK-185.4 (plan and verify gates): --change and --gate |
+| §9.6 Trace. | planned | TASK-185.4: the five measures, the integer threshold and SPEC201 to SPEC220 |
+| §9.6 Archive. | planned | TASK-185.3: the merge, the Based on check through one git call per file and commit, and SPEC301 to SPEC303 |
+| §9.6 Contract. | planned | TASK-185.5: SPEC401 and SPEC402 |
+| §9.6 Read limits. | planned | TASK-185.2: SPEC901 to SPEC904 at the 1 MiB and 10000-entry limits |
+| §9.6 Findings. | planned | TASK-185.2: the finding line, its order, byte-identical output and the exit codes |
+| §9.6 Rule catalogue. | planned | TASK-185.2 to TASK-185.5: one test per rule on a bad and a clean fixture |
+| §9.6 Limits. | planned | TASK-185.2: the stated limits of the rules, which a test of each rule keeps true |
 | §10 | covered | crates/alz/tests/command_line.rs::version_prints_the_package_version_on_stdout_and_exits_zero, crates/alz/tests/command_line.rs::help_prints_usage_on_stdout_and_exits_zero, crates/alz/tests/command_line.rs::a_usage_error_goes_to_stderr_and_exits_two, crates/alz/tests/init.rs::a_schema_error_or_a_refused_declaration_in_the_stack_is_a_warning_and_init_exits_zero, crates/alz/tests/account_which.rs::it_exits_0_when_every_target_resolves_and_prints_the_report_on_standard_output, crates/alz/tests/account_which.rs::it_exits_1_when_a_named_account_fails_closed, crates/alz/tests/account_which.rs::it_exits_2_with_nothing_on_standard_output_for_a_usage_error, crates/alz/tests/account_allow.rs::with_no_entry_it_says_nothing_to_remove_creates_nothing_and_asks_nothing, crates/alz/tests/account_allow.rs::a_wrong_answer_ctrl_c_and_the_end_of_input_each_end_not_confirmed_and_change_nothing, crates/alz/tests/account_allow.rs::there_is_no_way_to_answer_for_the_person, crates/alz/tests/memory_mode.rs::memory_use_prints_the_line_and_writes_nothing, crates/alz/tests/memory_mode.rs::memory_use_refuses_without_memory_id_and_a_usage_error_exits_2 |
 | §10 Planned commands. | planned | TASK-99: `alz update`; TASK-100: `alz publish`. They are not built |
 | §10 Implementation: | n/a | statement of the implementation language and toolchain; no behaviour to test |
