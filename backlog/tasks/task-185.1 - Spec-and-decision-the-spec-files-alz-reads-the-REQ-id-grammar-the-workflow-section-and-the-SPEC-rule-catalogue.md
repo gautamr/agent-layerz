@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - '@architect'
 created_date: '2026-12-25T15:15:00Z'
-updated_date: '2026-12-25T17:01:00Z'
+updated_date: '2026-12-26T04:26:00Z'
 labels:
   - area:spec
   - needs:owner-approval
@@ -30,5 +30,5 @@ Code, the personal-layer skills and the hub pilot all cite the same formats and 
 - [ ] #2 The REQ-<CONTEXT>-<nnn> id grammar, the accepted EARS forms, the NEEDS CLARIFICATION marker and the delta grammar are specified so matching is linear and no regular expression is built from repository text
 - [ ] #3 A rule catalogue gives each rule a stable id, its roles and an example finding: lint, trace, archive and contract rules in separate id ranges, never reused
 - [ ] #4 The workflow section is specified: phases, gates, the agent per phase, owner gates, coverage thresholds per gate, which layers may set it, and how a lower layer may change a gate only by an explicit override; its relation to the review section of TASK-56 is settled
-- [ ] #5 The owner approves the spec section, and decision-56 records the context, decision and consequences
+- [ ] #5 The owner approves the spec section, and decision-57 records the context, decision and consequences
 <!-- AC:END -->
