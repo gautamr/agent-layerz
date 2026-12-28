@@ -5,6 +5,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
+updated_date: '2026-12-28T15:19:00Z'
 labels:
   - area:rust
   - area:cli
@@ -29,3 +30,9 @@ In the change model a living spec changes only when a finished change is archive
 - [ ] #3 Removed ids stay recorded so lint refuses their reuse, and the archived change keeps a pointer to its board task
 - [ ] #4 A dry run prints the merge without writing; writes go only through the repository-root capability; a security review finds no blocker
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-28 (owner, through TASK-185.1; decision-58): alz spec archive may rewrite spec.md and move change folders, only inside specs/, refusing on conflict and printing the diff before it writes. LAYERING-SPEC §4.3, §4.5 and §9.6 "Archive" state this as the one exception to never overwriting a file alz did not generate. The repository invariant "Never overwrite a file the tool did not generate" (AGENTS.md Invariants, generated from .layer/) changes with this task: add the archive exception to the .layer/ source and rebuild with mise run alz:build in the same pull request.
+<!-- SECTION:NOTES:END -->

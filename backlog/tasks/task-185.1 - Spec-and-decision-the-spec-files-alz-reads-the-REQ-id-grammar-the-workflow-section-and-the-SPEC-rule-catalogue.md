@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-25T15:15:00Z'
-updated_date: '2026-12-26T04:51:00Z'
+updated_date: '2026-12-28T15:19:00Z'
 labels:
   - area:spec
   - needs:owner-approval
@@ -27,10 +27,10 @@ Code, the personal-layer skills and the hub pilot all cite the same formats and 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 LAYERING-SPEC states the files alz reads (intake files from any source, capability specs, change folders with their deltas, hidden scenario folders), where they live in a hub, and which agents may read hidden scenarios, matching the gr-spec formats after the pilot
-- [ ] #2 The REQ-<CONTEXT>-<nnn> id grammar, the accepted EARS forms, the NEEDS CLARIFICATION marker and the delta grammar are specified so matching is linear and no regular expression is built from repository text
-- [ ] #3 A rule catalogue gives each rule a stable id, its roles and an example finding: lint, trace, archive and contract rules in separate id ranges, never reused
-- [ ] #4 The workflow section is specified: phases, gates, the agent per phase, owner gates, coverage thresholds per gate, which layers may set it, and how a lower layer may change a gate only by an explicit override; its relation to the review section of TASK-56 is settled
-- [ ] #5 The owner approves the spec section, and decision-57 records the context, decision and consequences
+- [x] #2 The REQ-<CONTEXT>-<nnn> id grammar, the accepted EARS forms, the NEEDS CLARIFICATION marker and the delta grammar are specified so matching is linear and no regular expression is built from repository text
+- [x] #3 A rule catalogue gives each rule a stable id, its roles and an example finding: lint, trace, archive and contract rules in separate id ranges, never reused
+- [x] #4 The workflow section is specified: phases, gates, the agent per phase, owner gates, coverage thresholds per gate, which layers may set it, and how a lower layer may change a gate only by an explicit override; its relation to the review section of TASK-56 is settled
+- [x] #5 The owner approves the spec section, and decision-57 records the context, decision and consequences
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -75,4 +75,12 @@ Q8 Trace counts a test only when a line holds REQ-ORD-004 as written; a Rust tes
 Q9 AC3 "roles": read as the gr-spec §8 role that owns the fix (routing), not hub or repo as in the DOC rules.
 Q10 Placement: the owner brief put hidden scenarios at specs/<context>/scenarios/; the spec follows gr-spec, specs/scenarios/<context>/, so one path rule can deny them. workflow is a layer.yaml key, as the brief says, not a workflow.yaml file.
 AC1 waits for the phase-1 pilot to fix the formats; AC5 waits for the owner. Neither is checked.
+
+2026-12-28 owner answers (relayed by the coordinator), folded into LAYERING-SPEC §4.3, §4.5, §7.15, §9.6 and §10, and into decision-58, now accepted:
+1. All recommendations approved: defaults may be weakened without an override, and the personal layer locks the owner gates; the strict readings where gr-spec is silent stand; only the literal REQ id text counts for trace, never a test name such as req_ord_004 (§9.6 "Trace"); roles in AC3 are the gr-spec roles that own the fix; hidden scenarios live under specs/scenarios/<context>/; workflow is a key of layer.yaml; the assumed not-applicable gate record and the intake files a change uses stand; a requirement with no client-only marking counts as a gap until gr-spec defines one (§9.6 "Trace").
+2. Hidden scenarios: listed agents only, denied by default to every session and agent, the owner's main session included. Spec: hidden_scenarios.main_session (true or false, default false) lets a layer list the main session, which runs as no agent; tightening is true to false.
+3. alz spec archive may rewrite spec.md and move change folders inside specs/ only, refuses on conflict and prints the diff before it writes; stated as the one exception in §4.3, §4.5, §9.6 "Archive" and the §10 row. The .layer invariant changes with TASK-185.3 (note added there).
+4. Trace and the contract check run per repository, then in the hub: a code repository prints its own report (trace: the ids its tests, contract and journeys name; contract: its breaking changes and SPEC402), the hub reads its store, its board, its own sources and the reports named by --report (files inside the hub) and decides coverage and SPEC401. alz never reads outside the repository it runs in. New rules SPEC214 (bad trace report) and SPEC403 (bad contract report).
+5. TASK-56.1 description and AC1 updated, TASK-56.2 and 56.3 depend on TASK-185.6, and TASK-56 has a note citing decision-58.
+AC2 to AC5 checked on 2026-12-28. AC1 stays unchecked: it waits for the phase-1 pilot to fix the formats; the task stays In Progress until then.
 <!-- SECTION:NOTES:END -->
