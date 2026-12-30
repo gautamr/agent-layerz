@@ -1418,6 +1418,10 @@ fn a_finding_prints_only_ids_paths_and_lines_never_the_text_of_a_file() {
 
 /// Runs `found` and fails when it takes longer than `seconds`: a crafted file must not make the
 /// run slow (spec §9.6 "Untrusted content").
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test of a time bound reads the clock; the rules themselves never do"
+)]
 fn found_within(store: &Memory, seconds: u64) -> Vec<String> {
     let start = std::time::Instant::now();
     let all = found(store);
@@ -1512,7 +1516,8 @@ fn a_readme_with_many_rows_is_read_in_time_that_does_not_grow_with_its_square() 
     };
     let rows: String = (0..20_000_u32)
         .map(|n| format!("| c{n} | {} | c{n}/spec.md | domain-expert |\n", letters(n)))
-        .collect();
+        .collect::<Vec<String>>()
+        .concat();
     let readme = format!(
         "# Specs\n\n| Context | Prefix | Spec | Owner role |\n| --- | --- | --- | --- |\n{rows}"
     );
@@ -1617,5 +1622,38 @@ fn a_change_run_fails_on_a_file_a_rule_of_the_change_needs_and_cannot_read() {
             "specs/changes/other/deltas.md SPEC901",
             "specs/orders/notes.md SPEC102"
         ]
+    );
+}
+
+#[test]
+fn a_living_spec_without_a_requirements_heading_has_no_requirements_and_no_finding_of_its_own() {
+    let store = clean().put(
+        "specs/orders/spec.md",
+        "# Orders capability spec\n\nNo requirements yet.\n",
+    );
+    // The ids the intake files and the change name are then defined nowhere (SPEC144); the spec
+    // itself is not a finding.
+    let all = found(&store);
+    assert!(
+        all.iter()
+            .all(|finding| !finding.starts_with("specs/orders/spec.md")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|finding| finding.ends_with("SPEC144")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn spec150_a_link_into_dot_git_is_a_broken_link() {
+    let store = clean().replace(
+        "specs/changes/refunds/proposal.md",
+        "## Why",
+        "See [config](../../../.git/config).\n## Why",
+    );
+    assert_eq!(
+        found(&store),
+        ["specs/changes/refunds/proposal.md:4 SPEC150"]
     );
 }

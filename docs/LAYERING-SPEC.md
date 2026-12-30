@@ -4819,7 +4819,15 @@ SPEC102. A broken `## ADDED`, `## MODIFIED` or `## REMOVED` block in an archived
 for the ids it uses (SPEC112). SPEC111, SPEC112, SPEC131 and SPEC144 are not decided while a file
 they need was not read. SPEC113 is not decided while `specs/README.md` has no usable context
 table. The images of a link count as links (SPEC150), code spans are not skipped, and SPEC151 is
-raised whether or not `--scenarios` is given, without looking at the folder.
+raised whether or not `--scenarios` is given, without looking at the folder; the names `specs` and
+`scenarios` of its target are compared without regard to ASCII case. A link into `.git`, or whose path
+has an empty, `.`, `..` or backslash segment after it is resolved, is SPEC150: no command asks for
+such a path. A list position that is not an id, in the `requirements` of front matter or in a
+`Covers:` line, is SPEC110 (an empty `Covers:` is SPEC160); a Requirement cell that starts with
+`REQ-` and breaks the id grammar is SPEC110, and any other text that is not one id, `needs
+requirement` or one marker is SPEC143. A living spec without a `## Requirements` heading has no
+requirements and no finding of its own; the ids that intake files and changes name from it are then
+SPEC144.
 
 **Rule catalogue.** A rule keeps its id while it exists, a retired id is never given to another
 rule, and a new rule gets a new id. SPEC1xx are the lint rules (TASK-185.2), SPEC2xx the trace

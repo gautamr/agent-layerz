@@ -35,18 +35,6 @@ impl Problem {
             message,
         }
     }
-
-    /// The line, when the problem is about one.
-    #[must_use]
-    pub const fn line(&self) -> Option<NonZeroU32> {
-        self.line
-    }
-
-    /// The rule that found it.
-    #[must_use]
-    pub const fn rule(&self) -> Rule {
-        self.rule
-    }
 }
 
 /// A [`Problem`] in a file or folder of the repository. The path is the path from the repository

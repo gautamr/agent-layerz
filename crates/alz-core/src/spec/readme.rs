@@ -26,7 +26,7 @@ pub(super) struct ContextRow {
 /// table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Rows {
-    rows: Vec<ContextRow>,
+    ordered: Vec<ContextRow>,
     by_context: BTreeMap<ContextName, usize>,
     by_prefix: BTreeMap<Prefix, usize>,
 }
@@ -34,7 +34,7 @@ pub(super) struct Rows {
 impl Rows {
     /// The rows in the order of the table.
     pub fn iter(&self) -> impl Iterator<Item = &ContextRow> + '_ {
-        self.rows.iter()
+        self.ordered.iter()
     }
 
     /// Whether a row names `context`.
@@ -47,15 +47,15 @@ impl Rows {
     }
 
     fn with(mut self, row: ContextRow) -> Self {
-        let at = self.rows.len();
+        let at = self.ordered.len();
         self.by_context.insert(row.context.clone(), at);
         self.by_prefix.insert(row.prefix.clone(), at);
-        self.rows.push(row);
+        self.ordered.push(row);
         self
     }
 
     fn row(&self, at: Option<&usize>) -> Option<&ContextRow> {
-        at.and_then(|at| self.rows.get(*at))
+        at.and_then(|at| self.ordered.get(*at))
     }
 }
 

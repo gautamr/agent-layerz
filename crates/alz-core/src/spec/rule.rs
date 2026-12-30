@@ -126,41 +126,4 @@ impl Rule {
             Self::TooManyEntries => "SPEC904",
         }
     }
-
-    /// Every rule that `alz spec lint` runs, in the order of the ids.
-    pub const ALL: [Self; 33] = [
-        Self::ContextTable,
-        Self::StoreLayout,
-        Self::IdGrammar,
-        Self::IdDefinedTwice,
-        Self::IdReused,
-        Self::IdPrefix,
-        Self::EarsShape,
-        Self::UnmeasurableWord,
-        Self::NoScenario,
-        Self::ScenarioForm,
-        Self::MarkerForm,
-        Self::OpenMarker,
-        Self::DeltaGrammar,
-        Self::DeltaTarget,
-        Self::BasedOn,
-        Self::WasOrReason,
-        Self::IdTwiceInChange,
-        Self::ChangeFiles,
-        Self::IntakeFrontMatter,
-        Self::IntakeTable,
-        Self::ItemSource,
-        Self::ItemMapping,
-        Self::IdNotDefined,
-        Self::ItemStatus,
-        Self::NeedsRequirement,
-        Self::StateImage,
-        Self::LinkTarget,
-        Self::HiddenLink,
-        Self::HiddenScenarioForm,
-        Self::Link,
-        Self::TooLarge,
-        Self::NotUtf8,
-        Self::TooManyEntries,
-    ];
 }

@@ -67,13 +67,7 @@ impl Printable for KebabName {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ContextName(KebabName);
 
-impl ContextName {
-    /// The name as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
+impl ContextName {}
 
 impl TryFrom<&str> for ContextName {
     type Error = NameError;
@@ -147,19 +141,7 @@ pub struct ArchiveName {
     change: KebabName,
 }
 
-impl ArchiveName {
-    /// The change's id, without the date.
-    #[must_use]
-    pub const fn change(&self) -> &KebabName {
-        &self.change
-    }
-
-    /// The folder's name.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.text
-    }
-}
+impl ArchiveName {}
 
 const fn is_leap(year: u32) -> bool {
     year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
@@ -224,13 +206,7 @@ impl Printable for ArchiveName {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Prefix(String);
 
-impl Prefix {
-    /// The prefix as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+impl Prefix {}
 
 impl TryFrom<&str> for Prefix {
     type Error = NameError;
@@ -272,12 +248,6 @@ impl ReqId {
     #[must_use]
     pub const fn prefix(&self) -> &Prefix {
         &self.prefix
-    }
-
-    /// The id as written.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.text
     }
 }
 
@@ -321,13 +291,7 @@ impl Printable for ReqId {
     }
 }
 
-impl ReqId {
-    /// The number of the id, as a value.
-    #[must_use]
-    pub const fn number(&self) -> u32 {
-        self.number
-    }
-}
+impl ReqId {}
 
 /// An owner role of `specs/README.md`: `^[a-z][a-z0-9-]{0,63}$`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,26 +315,14 @@ impl TryFrom<&str> for RoleName {
     }
 }
 
-impl RoleName {
-    /// The role as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+impl RoleName {}
 
 /// A full git object name: 40 or 64 lower-case hexadecimal digits (spec §9.6 "Requirement
 /// blocks").
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CommitId(String);
 
-impl CommitId {
-    /// The commit as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+impl CommitId {}
 
 impl TryFrom<&str> for CommitId {
     type Error = NameError;
@@ -407,13 +359,7 @@ impl TryFrom<&str> for RegisterId {
     }
 }
 
-impl RegisterId {
-    /// The id as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+impl RegisterId {}
 
 /// The id of a change's parent task on the board: 1 to 64 characters, each an ASCII letter, digit,
 /// `-` or `.`.
@@ -437,10 +383,4 @@ impl TryFrom<&str> for BoardId {
     }
 }
 
-impl BoardId {
-    /// The id as text.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+impl BoardId {}

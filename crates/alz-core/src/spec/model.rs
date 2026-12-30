@@ -3,18 +3,15 @@
 
 use std::num::NonZeroU32;
 
-use crate::spec::names::{CommitId, ReqId};
+use crate::spec::names::ReqId;
 
-/// A requirement block: its id, the line of its heading and, in MODIFIED and REMOVED, the commit
-/// its `Based on:` line names.
+/// A requirement block: its id and the line of its heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     /// The requirement's id.
     pub id: ReqId,
     /// The line of the heading.
     pub line: NonZeroU32,
-    /// The commit the delta was written against, when its line is valid.
-    pub based_on: Option<CommitId>,
 }
 
 /// A section of a `deltas.md`.

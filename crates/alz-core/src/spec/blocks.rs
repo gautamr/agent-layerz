@@ -95,12 +95,10 @@ pub(super) fn read(region: &[Line<'_>], kind: BlockKind) -> Read {
             match id_of_heading(line.number, text) {
                 Err(problem) => read.problems.push(problem),
                 Ok(id) => {
-                    let (based_on, problems) = check(&id, kind, line.number, &body);
-                    read.problems.extend(problems);
+                    read.problems.extend(check(&id, kind, line.number, &body));
                     read.blocks.push(Block {
                         id,
                         line: line.number,
-                        based_on,
                     });
                 }
             }
@@ -125,24 +123,19 @@ fn based_on_problem(line: NonZeroU32) -> Problem {
     )
 }
 
-/// The `Based on:` line of a MODIFIED or REMOVED block: the commit, the index of the first line
-/// the rest of the block starts at, and the problem.
-fn based_on(heading: NonZeroU32, body: &[Line<'_>]) -> (Option<CommitId>, usize, Option<Problem>) {
+/// The `Based on:` line of a MODIFIED or REMOVED block: the index of the first line the rest of the
+/// block starts at, and the problem.
+fn based_on(heading: NonZeroU32, body: &[Line<'_>]) -> (usize, Option<Problem>) {
     match body.iter().position(|line| !line.is_blank()) {
-        None => (None, body.len(), Some(based_on_problem(heading))),
+        None => (body.len(), Some(based_on_problem(heading))),
         Some(at) => {
             let first = body.get(at);
             match first.and_then(|line| labelled(line, "Based on:").map(|text| (line, text))) {
                 Some((line, text)) => match CommitId::try_from(text) {
-                    Ok(commit) => (Some(commit), at.saturating_add(1), None),
-                    Err(_) => (
-                        None,
-                        at.saturating_add(1),
-                        Some(based_on_problem(line.number)),
-                    ),
+                    Ok(_) => (at.saturating_add(1), None),
+                    Err(_) => (at.saturating_add(1), Some(based_on_problem(line.number))),
                 },
                 None => (
-                    None,
                     at,
                     Some(based_on_problem(first.map_or(heading, |line| line.number))),
                 ),
@@ -204,15 +197,10 @@ fn scenarios<'a, 'l>(body: &'l [Line<'a>]) -> Vec<(&'l Line<'a>, Vec<&'l Line<'a
 }
 
 /// Checks one block against its kind.
-fn check(
-    id: &ReqId,
-    kind: BlockKind,
-    heading: NonZeroU32,
-    body: &[Line<'_>],
-) -> (Option<CommitId>, Vec<Problem>) {
-    let (commit, start, based_on_problem) = match kind {
+fn check(id: &ReqId, kind: BlockKind, heading: NonZeroU32, body: &[Line<'_>]) -> Vec<Problem> {
+    let (start, based_on_problem) = match kind {
         BlockKind::Modified | BlockKind::Removed => based_on(heading, body),
-        BlockKind::Living | BlockKind::Added => (None, 0, None),
+        BlockKind::Living | BlockKind::Added => (0, None),
     };
     let rest: Vec<Line<'_>> = body.iter().skip(start).copied().collect();
     let sentence_problems = match kind {
@@ -264,12 +252,11 @@ fn check(
             None => Some(Problem::at(heading, Rule::WasOrReason, about(id, message))),
         }
     });
-    let problems = based_on_problem
+    based_on_problem
         .into_iter()
         .chain(sentence_problems)
         .chain(none.then(|| Problem::at(heading, Rule::NoScenario, about(id, " has no scenario"))))
         .chain(scenario_problems)
         .chain(label_problem)
-        .collect();
-    (commit, problems)
+        .collect()
 }
