@@ -15,6 +15,7 @@ use crate::diagnostic::Diagnostics;
 use crate::live::Built;
 use crate::memory::{ModeReport, TRACKED_WARNING};
 use crate::untrusted_text::Stripped;
+use crate::workflow::EffectiveWorkflow;
 
 pub use claude_version::{VERIFIED_RANGE, VerifiedRange, Version};
 
@@ -189,6 +190,8 @@ pub struct Facts {
     pub blocked: Vec<Stripped>,
     /// Present when the manifest sets `memory`.
     pub memory: Option<MemoryFacts>,
+    /// The effective workflow (§7.15), shown when a layer sets a key of its gates part.
+    pub workflow: Option<EffectiveWorkflow>,
     /// What the build found.
     pub build: Diagnostics,
 }
@@ -369,6 +372,7 @@ impl Report {
             .chain(facts.client_root.iter().flat_map(client_root_lines))
             .chain(facts.workspace.iter().filter_map(workspace_line))
             .chain(facts.memory.iter().flat_map(memory_lines))
+            .chain(facts.workflow.iter().flat_map(EffectiveWorkflow::report_lines))
             .chain(facts.ancestors.iter().flat_map(ancestor_lines))
             .chain(std::iter::once(format!(
                 "build: {}, {}",

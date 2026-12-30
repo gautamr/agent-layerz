@@ -209,6 +209,10 @@ pub enum Code {
     /// `alz memory use` refuses: no repository, no usable manifest or no `memory.id` (§7.14
     /// "Memory mode").
     MemoryUse,
+    /// The workflow section of a layer's `layer.yaml` merged across the stack: a looser value that
+    /// no override lists, a change to a locked key (errors), and each override and unused override
+    /// entry (warnings) (§7.15).
+    Workflow,
     /// A `block_reads_outside` floor together with `memory`, a warning (§7.14, §8.1).
     ClaudeMemory,
     /// An agent tool with a scope, which Claude cannot keep, a warning (§8.1).
@@ -306,6 +310,7 @@ impl Code {
             Self::MemoryMigrate => "memory-migrate",
             Self::MemoryUse => "memory-use",
             Self::ClaudeAgent => "claude-agent",
+            Self::Workflow => "workflow",
             Self::ClaudeMemory => "claude-memory",
             Self::ToolScope => "tool-scope",
             Self::HookOnFail => "hook-on-fail",

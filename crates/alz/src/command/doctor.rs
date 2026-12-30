@@ -13,6 +13,7 @@ use std::path::Path;
 use alz_core::doctor::Version;
 use alz_core::doctor::{ClaudeFacts, Facts, Installed, MemoryFacts, Report};
 use alz_core::live::Built;
+use alz_core::workflow::EffectiveWorkflow;
 use alz_core::{Diagnostics, Stripped};
 use alz_io::{
     Purpose, RepoRoot, ToolRunner, blocked_folders, claude_account_folders, client_root_of,
@@ -58,6 +59,10 @@ fn facts_of(
         .computed
         .as_ref()
         .map_or_default(|computed| memory_migrate::warnings(surroundings, repository, computed));
+    let workflow = pipeline
+        .computed
+        .as_ref()
+        .map(|computed| computed.merged.workflow().clone());
     let manifest = pipeline.manifest.as_ref();
     let memory = pipeline
         .computed
@@ -93,6 +98,7 @@ fn facts_of(
                 .map(|root| memory_mode::doctor_facts(surroundings, repository, root, store)),
             ..observe_memory_store(surroundings.env, store)
         }),
+        workflow: workflow.filter(EffectiveWorkflow::gates_take_effect),
         build: pipeline.diagnostics.merge(unmigrated),
     }
 }

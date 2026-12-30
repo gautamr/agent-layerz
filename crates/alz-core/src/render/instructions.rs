@@ -3,7 +3,8 @@
 //!
 //! `AGENTS.md` is the header, then one `## <Kind>: <name>` heading for each run of blocks of one
 //! layer with the blocks under it, then the Project memory section when the manifest sets `memory`
-//! (§7.14), then the Commits section of the commit identity rule (§7.12): the named identity that
+//! (§7.14), then the Workflow section when a layer sets a key of the workflow's gates part (§7.15
+//! "Rendering"), then the Commits section of the commit identity rule (§7.12): the named identity that
 //! won, or the rule that each person commits under their own. The text is composed from the merged
 //! model and the project store alone, and the same inputs give the same bytes. Both budgets count the whole text, the Commits section included.
 
@@ -16,6 +17,7 @@ use crate::render::header::{SourceRef, Sources, html_header};
 use crate::render::sources::refs_of;
 use crate::render::tree::OutputPath;
 use crate::stack::Budgets;
+use crate::workflow::EffectiveWorkflow;
 
 /// The path of the composed instructions.
 const AGENTS_MD: &str = "AGENTS.md";
@@ -50,6 +52,7 @@ impl AgentsMd {
             .instructions()
             .iter()
             .map(|block| block.value().origin())
+            .chain(merged.workflow().contributors())
             .chain(rule.origin());
         refs_of(origins).map(|refs| {
             let mut refs = refs.into_iter();
@@ -60,11 +63,13 @@ impl AgentsMd {
             let header = html_header(&sources);
             let blocks = blocks_text(merged.instructions());
             let memory = store.map(memory_section);
+            let workflow = workflow_section(merged.workflow());
             let section = commits_section(&rule);
             Self(finish(
                 std::iter::once(header)
                     .chain(blocks)
                     .chain(memory)
+                    .chain(workflow)
                     .chain(section),
             ))
         })
@@ -158,6 +163,11 @@ fn memory_section(store: &MemoryStore) -> String {
         ),
     ]
     .join("\n")
+}
+
+/// The Workflow section (§7.15 "Rendering"), `None` when no layer sets a key of the gates part.
+fn workflow_section(workflow: &EffectiveWorkflow) -> Option<String> {
+    workflow.section()
 }
 
 /// The Commits section of `rule` (§7.12), `None` when no layer declares a commit identity.

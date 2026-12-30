@@ -29,6 +29,7 @@ fn empty_account(path: &str) -> AccountFolder {
 fn facts() -> Facts {
     Facts {
         root: stripped("/work/repo"),
+        workflow: None,
         claude: Some(ClaudeFacts {
             accounts: vec![],
             installed: Installed::NotFound,

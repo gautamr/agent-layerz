@@ -16,6 +16,7 @@ use alz_core::merge::check_alone;
 use alz_core::stack::resolution_failure::layer_unreadable;
 use alz_core::stack::{ResolvedLayer, Source};
 use alz_core::target::Registry;
+use alz_core::workflow;
 use alz_core::{Diagnostic, Diagnostics, Stripped, leak_guard};
 use alz_io::{ReadOnlyDir, StackResolver};
 
@@ -177,9 +178,16 @@ fn lint_stack(
                         .iter()
                         .map(checked_alone)
                         .fold(Diagnostics::new(), Diagnostics::merge);
+                    let workflow = report
+                        .stack()
+                        .map_or_else(Diagnostics::new, |stack| workflow::of_stack(stack).1);
                     Outcome {
                         summary: Some(joined(report.names())),
-                        diagnostics: report.diagnostics().clone().merge(guarded),
+                        diagnostics: report
+                            .diagnostics()
+                            .clone()
+                            .merge(guarded)
+                            .merge(workflow),
                     }
                 }
             }
