@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T12:26:00Z'
+updated_date: '2026-12-30T13:05:00Z'
 labels:
   - area:rust
   - area:cli
@@ -27,8 +27,38 @@ A spec gate is only as strict as its check: an agent can declare a spec ready wh
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 alz spec lint reads specs, intake files and changes, prints each finding as path:line with its rule id, and exits 0 with no finding, 1 on a finding, 2 on a usage error
-- [ ] #2 It reports duplicate or reused ids (removed ids included), a requirement not in EARS form, a requirement without a scenario, a NEEDS CLARIFICATION marker, a MODIFIED or REMOVED delta naming an id that does not exist, an intake item without a source reference or mapped to neither a requirement id nor an open question, and a link that does not resolve inside the repository
+- [x] #1 alz spec lint reads specs, intake files and changes, prints each finding as path:line with its rule id, and exits 0 with no finding, 1 on a finding, 2 on a usage error
+- [x] #2 It reports duplicate or reused ids (removed ids included), a requirement not in EARS form, a requirement without a scenario, a NEEDS CLARIFICATION marker, a MODIFIED or REMOVED delta naming an id that does not exist, an intake item without a source reference or mapped to neither a requirement id nor an open question, and a link that does not resolve inside the repository
 - [ ] #3 It reads only through the repository-root capability, never follows a link, bounds file sizes, and writes nothing; a security review finds no blocker
-- [ ] #4 Tests written from the spec with generic fixtures cover every rule, and the spec section and CHANGELOG change in the same pull request
+- [x] #4 Tests written from the spec with generic fixtures cover every rule, and the spec section and CHANGELOG change in the same pull request
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implementation notes (implementer, branch feat/spec-lint-task-185.2; not pushed).
+
+Built: alz spec lint [--change <id> [--gate <gate>]] [--scenarios]. Rules SPEC101, 102, 110 to 117, 120, 121, 130 to 135, 140 to 147, 150, 151, 160 and SPEC901 to 904.
+- alz-core spec module: pure parsing and rules over a SpecSource port (list, read, look); a parsed model (Block, Deltas, IdAt) that trace and archive can reuse; 84 unit tests over an in-memory store, one or more per rule.
+- alz-io: RepoRoot::spec_reader() implements SpecSource: component walk with O_NOFOLLOW and O_NONBLOCK, fstat on the handle, 1 MiB cap, UTF-8 check, listing with a caller limit; no write path. 8 integration tests (links, fifo, big, non-UTF-8, tree unchanged).
+- alz: spec lint command; clap value enum for the 7 gates; --gate requires --change. 11 assert_cmd tests over fixtures/spec-lint/clean. New diagnostic code spec (spec 10.1 table, diagnostic_codes case).
+- Docs: spec 9.6 and 10 updated, spec-coverage rows, CHANGELOG line.
+Checks run: mise run rust:check exit 0 (2954 tests passed, 0 failed); mise run alz:check exit 0. rust:ci (doc, MSRV, deny, audit) was not run.
+
+Card vs spec: the card says exit 0/1/2; the spec 9.6 Findings and 10.1 also give 70 for an internal failure, handled by main. The spec wins.
+
+Decisions where the spec was silent or ambiguous (all written into spec 9.6 "Findings"):
+1. Summary on stdout: "spec lint: N files read, E findings, K open clarification markers" plus one line per file with open markers; it names no scenario without --scenarios.
+2. Usage errors (exit 2, nothing on stdout): bad change id, a change that is not open, --gate without --change, an unknown gate.
+3. A store the OS cannot read: error [spec] <path>: cannot be read: <cause>, no rule id, exit 1.
+4. SPEC904 is deterministic: a folder whose listing does not fit in the remaining 10000 entries is not read, SPEC904 names specs/, nothing after it is read.
+5. --change keeps findings under specs/changes/<id>/, specs/README.md, specs/ and the gate rules; open markers are counted likewise.
+6. A list position (requirements, Covers) that is not an id is SPEC110; a Requirement cell starting with REQ- that breaks the grammar is SPEC110, other non-mapping text is SPEC143; an empty Covers is SPEC160.
+7. SPEC113 is not decided without a usable README table; SPEC111, 112, 131, 144 are not decided while a file they need was unread.
+8. Images in links count as links; code spans are not skipped; SPEC151 is raised without --scenarios and without probing the folder.
+9. A missing specs/ is SPEC101 at specs/README.md; .gitkeep is ignored only as a regular file; a link in the layout is SPEC901, any other stray entry SPEC102.
+10. Archived deltas.md is read only for the ids it uses (SPEC112).
+11. Findings of one rule on several lines of a whole file collapse by the (path, line, rule) rule.
+
+Open: AC3 (read-only, no link, bounds, writes nothing) is built and tested but left unchecked for the security review. The unknown-change usage error prints "Usage: alz <COMMAND>" from clap, a cosmetic point. Coverage rows for Hidden scenarios, Gates, Read limits and Rule catalogue stay planned because trace, archive, the contract check and the hooks share them.
+<!-- SECTION:NOTES:END -->
