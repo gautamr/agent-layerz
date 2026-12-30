@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T13:05:00Z'
+updated_date: '2026-12-30T13:29:00Z'
 labels:
   - area:rust
   - area:cli
@@ -61,4 +61,19 @@ Decisions where the spec was silent or ambiguous (all written into spec 9.6 "Fin
 11. Findings of one rule on several lines of a whole file collapse by the (path, line, rule) rule.
 
 Open: AC3 (read-only, no link, bounds, writes nothing) is built and tested but left unchecked for the security review. The unknown-change usage error prints "Usage: alz <COMMAND>" from clap, a cosmetic point. Coverage rows for Hidden scenarios, Gates, Read limits and Rule catalogue stay planned because trace, archive, the contract check and the hooks share them.
+
+Review fixes (two fresh-context reviews), one commit each on feat/spec-lint-task-185.2:
+- B1 scenario steps built in one pass; a step run ends at the next Scenario: line (spec 9.6 Scenarios).
+- B2 context rows, ids of the changes and ids of each living spec indexed once (BTreeMap/BTreeSet); the checks that ran per block now run once.
+- B3 link_targets is one left-to-right pass with forward-only cursors (1 MiB line test).
+- B4 clause splitter keeps the next place of each delimiter. S1 marker scan uses forward-only searches, a semicolon index and a content cursor.
+- Each of B1 to B4 and S1 has a crafted-input test with a time bound (8 to 20 s, runs take about a second). I did not run those tests against the old code to see them fail.
+- H1 --change keeps SPEC102 and SPEC901 to SPEC904 for every file a rule of the change may need (all but the files of another change other than its deltas.md); a run cannot pass having checked nothing; failing-scenario test; spec 9.6 restated.
+- M1 after SPEC904 the walk is marked incomplete and SPEC101, SPEC112, SPEC131, SPEC144, SPEC147 do not run; the test records every list and read and shows nothing after the stop is touched and only SPEC904 is reported.
+- M2 SpecSource::list and read take a SafeRelPath; the io reader opens its segments; a ".." path cannot be built.
+- M3 and L6 recorded in 9.6: list-position SPEC110, empty Covers SPEC160, link into .git is SPEC150, spec without Requirements heading.
+- L1 LintOptions holds one Option of Scope(change, Option gate). L3 hidden scenario folders are ContextName (changes, archive, scenarios refused). L4 is_hidden compares ASCII case-insensitively (SPEC151 for ../Scenarios/..). L5 numeric ordering test; read-once test counts reads. L6 removed Rule::ALL, ReqId::number, ArchiveName::change, Block::based_on, Problem::line and rule and the unused as_str methods (TASK-185.3 adds back what it needs).
+- L2 not done as asked: a failed stdout write exits 1, not 70, because decision-26, report.rs, closed_stdout.rs and 10.1 treat an unwritable output as an ordinary failure. It now prints "alz: cannot write its output" on stderr as the other commands do.
+- Skipped as agreed: splitting tests.rs, survey.rs, intake.rs; functional rewrites of delta_file.rs and markdown.rs.
+Checks: mise run rust:check exit 0 (2967 tests passed, 0 failed); mise run alz:check exit 0. rust:ci not run.
 <!-- SECTION:NOTES:END -->
