@@ -126,7 +126,10 @@ fn has_scheme(target: &str) -> bool {
 
 /// The targets of the inline links `[text](target)` of a line that are checked: those that start
 /// neither with a scheme nor with `#`. An image's target counts as a link's. The target is
-/// `<...>` or the text up to the first white space or `)`, and a `)` must follow.
+/// `<...>` or the text up to the first white space or `)`, and a `)` must follow. The targets
+/// are disjoint: a `](` that starts inside the target of the link before it (or before the `>` that
+/// ends it) is part of that target and is no link of its own, so the targets together are no longer
+/// than the line.
 ///
 /// One pass from left to right: the first `[`, the last `)` and the next stop after each match are
 /// kept, and a search for a stop starts where the last one ended, so the work is linear in the length
@@ -136,9 +139,13 @@ pub(super) fn link_targets(text: &str) -> Vec<&str> {
     let last_close = text.rfind(')');
     let mut angle = Forward::new(|c| c == '>');
     let mut stop = Forward::new(|c| c.is_whitespace() || c == ')');
+    let mut consumed = 0_usize;
     text.match_indices("](")
         .filter(|(at, _)| first_open.is_some_and(|open| open < *at))
         .filter_map(|(at, found)| {
+            if at < consumed {
+                return None;
+            }
             let from = at.saturating_add(found.len());
             let (target, rest_from) = if text.get(from..)?.starts_with('<') {
                 let start = from.saturating_add(1);
@@ -148,9 +155,11 @@ pub(super) fn link_targets(text: &str) -> Vec<&str> {
                 let end = stop.at_or_after(text, from).unwrap_or(text.len());
                 (text.get(from..end)?, end)
             };
-            last_close
-                .is_some_and(|close| close >= rest_from)
-                .then_some(target)
+            let closed = last_close.is_some_and(|close| close >= rest_from);
+            if closed {
+                consumed = rest_from;
+            }
+            closed.then_some(target)
         })
         .filter(|target| !target.starts_with('#') && !has_scheme(target))
         .collect()

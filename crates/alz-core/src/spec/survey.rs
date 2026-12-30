@@ -151,6 +151,19 @@ pub(super) fn survey(source: &mut impl SpecSource, scenarios: bool) -> Result<Su
     Ok(walk.out)
 }
 
+/// The longest link target that is looked at, in bytes: the `PATH_MAX` of Linux. A longer one names
+/// nothing, and is not resolved or looked up (SPEC150).
+const MAX_TARGET: usize = 4096;
+
+/// Where a link points; a target longer than [`MAX_TARGET`] points nowhere inside the repository.
+fn resolve_within_limit(folder: &str, target: &str) -> Target {
+    if target.len() > MAX_TARGET {
+        Target::Outside
+    } else {
+        resolve(folder, target)
+    }
+}
+
 /// A file named `.gitkeep`, which every folder of the store ignores.
 fn is_keep(entry: &ListedEntry) -> bool {
     entry.name == ".gitkeep" && entry.kind == EntryKind::File
@@ -328,7 +341,7 @@ impl<S: SpecSource> Survey<'_, S> {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         for line in unfenced(lines) {
             for target in link_targets(line.text) {
-                let broken = match resolve(folder, target) {
+                let broken = match resolve_within_limit(folder, target) {
                     Target::Root => false,
                     Target::Outside => true,
                     Target::Inside(inside) if is_hidden(&inside) && !inside_hidden => {

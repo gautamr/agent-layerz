@@ -1657,3 +1657,39 @@ fn spec150_a_link_into_dot_git_is_a_broken_link() {
         ["specs/changes/refunds/proposal.md:4 SPEC150"]
     );
 }
+
+fn long_link_line(opener: &str, closer: &str, repeats: usize) -> Memory {
+    let line = format!("[{}{closer}", opener.repeat(repeats));
+    clean().put(
+        "specs/payments/spec.md",
+        &format!("# Payments\n\n## Requirements\n\n### REQ-PAY-001 Card charge\nWhen the customer pays, the system shall charge the card.\n\nScenario: Charge a card (REQ-PAY-001)\n  Given a valid card\n  When the customer pays\n  Then the card is charged\n\n{line}\n"),
+    )
+}
+
+#[test]
+fn spec150_links_that_overlap_are_one_link_and_a_target_over_4096_bytes_names_nothing() {
+    // Each `](` used to start a target of its own, so the targets together were as long as the
+    // square of the line. They are disjoint now, and a long one is SPEC150 without a lookup.
+    for (opener, closer) in [("](a/", ")"), ("](<a/", ">)")] {
+        let store = long_link_line(opener, closer, 20_000);
+        let all = found_within(&store, 8);
+        assert_eq!(all, ["specs/payments/spec.md:13 SPEC150"], "{opener}");
+    }
+    // Short overlapping targets are read once: `a/](a/` is the target, and nothing is looked up
+    // inside it.
+    let store = long_link_line("](a/", ")", 3);
+    assert_eq!(found(&store), ["specs/payments/spec.md:13 SPEC150"]);
+}
+
+#[test]
+fn spec150_a_link_after_another_is_still_a_link_of_its_own() {
+    let store = clean().replace(
+        "specs/changes/refunds/proposal.md",
+        "## Why",
+        "See [a](../../README.md) and [b](missing.md).\n## Why",
+    );
+    assert_eq!(
+        found(&store),
+        ["specs/changes/refunds/proposal.md:4 SPEC150"]
+    );
+}
