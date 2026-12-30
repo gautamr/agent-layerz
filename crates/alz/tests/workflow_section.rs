@@ -214,31 +214,59 @@ mod tests {
     fn doctor_shows_the_effective_workflow_and_where_each_value_came_from() {
         let workspace = Workspace::of("42-workflow");
         let run = workspace.alz("repo", &["doctor"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
         let lines: Vec<&str> = run.stdout.lines().collect();
-        let expected = [
+        let first = lines
+            .iter()
+            .position(|line| *line == "workflow:")
+            .expect("a workflow block");
+        // The block lists the settings in the order of the gates, then the locks, then the overrides.
+        let expected: [&str; 35] = [
             "workflow:",
-            "  gates.spec.owner: true (layer personal, locked by layer personal)",
+            "  gates.sources.agents: none (default)",
+            "  gates.sources.checks: none (default)",
+            "  gates.sources.owner: false (default)",
             "  gates.spec.agents: domain-expert (layer personal)",
+            "  gates.spec.checks: none (default)",
+            "  gates.spec.owner: true (layer personal, locked by layer personal)",
             "  gates.contract.agents: api-architect (layer client)",
             "  gates.contract.checks: api-review (layer client)",
+            "  gates.contract.owner: false (default)",
+            "  gates.plan.agents: engineering-manager (layer personal)",
+            "  gates.plan.checks: none (default)",
+            "  gates.plan.owner: true (layer personal, locked by layer personal)",
             "  gates.plan.coverage.tasks: 100 (layer personal)",
+            "  gates.build.agents: backend-engineer, frontend-engineer (layer client)",
+            "  gates.build.checks: none (default)",
+            "  gates.build.owner: false (default)",
+            "  gates.verify.agents: qa-engineer (layer personal)",
+            "  gates.verify.checks: none (default)",
+            "  gates.verify.owner: false (default)",
+            "  gates.verify.coverage.tasks: 100 (default)",
+            "  gates.verify.coverage.tests: 100 (layer personal)",
+            "  gates.verify.coverage.operations: 100 (default)",
             "  gates.verify.coverage.journeys: 40 (layer repo)",
             "  gates.verify.coverage.scenarios: 100 (default)",
+            "  gates.release.agents: none (default)",
+            "  gates.release.checks: none (default)",
+            "  gates.release.owner: false (default)",
             "  hidden_scenarios.readers: qa-engineer (layer personal, locked by layer personal)",
             "  hidden_scenarios.main_session: false (default, locked by layer personal)",
             "  edits: block (layer client)",
             "  lock: gates.spec.owner (layer personal)",
+            "  lock: gates.plan.owner (layer personal)",
             "  lock: hidden_scenarios (layer personal)",
             "  override: gates.verify.coverage.journeys (layer repo)",
         ];
-        for line in expected {
-            assert!(lines.contains(&line), "{line}\n{}", run.stdout);
-        }
-        assert!(
-            !run.stdout.contains("no executable journeys"),
+        assert_eq!(
+            lines.get(first..first + expected.len()),
+            Some(&expected[..]),
             "{}",
             run.stdout
         );
+        let reason = "no executable journeys exist yet";
+        assert!(!run.stdout.contains(reason), "{}", run.stdout);
+        assert!(!run.stderr.contains(reason), "{}", run.stderr);
     }
 
     /// §5.1 "Field rules", §7.15 "The section": `alz lint --layer` refuses a bad field with the
