@@ -211,11 +211,32 @@ fn change(name: &str) -> KebabName {
 
 #[test]
 fn a_store_that_follows_the_spec_has_no_finding_and_every_file_is_read_once() {
-    let mut source = clean();
+    let mut source = Recording {
+        store: clean(),
+        listed: Vec::new(),
+        read: Vec::new(),
+    };
     let report = lint(&mut source, &LintOptions::default()).expect("readable");
     assert_eq!(report.findings(), &[]);
     // README, two specs, the screen, the source, deltas and proposal: not the hidden scenario.
     assert_eq!(report.files_read(), 7);
+    let mut reads = source.read.clone();
+    reads.sort();
+    let before = reads.len();
+    reads.dedup();
+    assert_eq!((before, reads.len()), (7, 7), "{:?}", source.read);
+    assert!(
+        !source
+            .read
+            .iter()
+            .any(|path| path.starts_with("specs/scenarios"))
+    );
+    assert!(
+        !source
+            .listed
+            .iter()
+            .any(|path| path.starts_with("specs/scenarios"))
+    );
     assert_eq!(with_scenarios(&clean()), Vec::<String>::new());
 }
 
@@ -1328,17 +1349,41 @@ fn change_limits_the_run_to_one_open_change_and_an_unknown_change_is_an_error() 
 }
 
 #[test]
-fn findings_are_sorted_by_path_then_line_then_rule_and_each_path_line_rule_appears_once() {
+fn findings_are_sorted_by_path_then_line_numerically_then_rule_and_each_path_line_rule_appears_once()
+ {
+    let orders = "# Orders capability spec\n\n## Requirements\n\n### REQ-ORD-001 A\nThe system should be fast.\n\nScenario: A (REQ-ORD-001)\n  Given a\n  When b\n  Then c\n\n### REQ-ORD-002 B\nThe system should be fast.\n";
     let store = clean()
-        .replace("specs/orders/spec.md", "When the customer pays, the system shall send a receipt.", "The system should be fast.")
+        .put("specs/orders/spec.md", orders)
         .put("specs/zeta.txt", "x")
         .put("specs/README.md", &README.replace("| payments | PAY | payments/spec.md | domain-expert |", "| payments | PAY | payments/spec.md | domain-expert |\n| orders | ZZZ | orders/spec.md | domain-expert |"));
-    let first = found(&store);
-    assert_eq!(first, found(&store));
-    let mut sorted = first.clone();
+    let mut source = store.clone();
+    let report = lint(&mut source, &LintOptions::default()).expect("readable");
+    let keys: Vec<(String, Option<u32>, &str)> = report
+        .findings()
+        .iter()
+        .map(|finding| {
+            (
+                finding.path().to_owned(),
+                finding.line().map(std::num::NonZeroU32::get),
+                finding.rule().as_str(),
+            )
+        })
+        .collect();
+    let mut sorted = keys.clone();
     sorted.sort();
-    assert_eq!(first, sorted);
-    assert!(first.windows(2).all(|pair| pair.first() != pair.get(1)));
+    sorted.dedup();
+    assert_eq!(
+        keys, sorted,
+        "by path bytes, then line as a number (none first), then rule, once each"
+    );
+    // Line 6 comes before line 13 and 14, though "13" and "14" sort before "6" as text.
+    let lines: Vec<u32> = keys
+        .iter()
+        .filter(|(path, _, _)| path == "specs/orders/spec.md")
+        .filter_map(|(_, line, _)| *line)
+        .collect();
+    assert_eq!(lines, [6, 6, 13, 14, 14]);
+    assert_eq!(found(&store), found(&store));
 }
 
 #[test]
