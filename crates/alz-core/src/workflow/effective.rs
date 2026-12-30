@@ -208,16 +208,15 @@ fn settle<T: Strength + Clone>(
     turn: &Turn<'_>,
 ) -> Verdict {
     let direction = cell.value.compare(&proposed);
-    let accept = |cell: &mut Cell<T>, keep_setter: bool, proposed: T| {
-        let keeps = keep_setter && cell.set_by.is_some();
+    let accept = |cell: &mut Cell<T>, proposed: T| {
         cell.value = proposed;
-        if !keeps {
-            cell.set_by = Some(turn.origin.clone());
-        }
+        cell.set_by = Some(turn.origin.clone());
     };
     match (direction, turn.lock_of(setting), cell.set_by.clone()) {
+        // The same value keeps the earlier value, its order included, and the earlier setter.
+        (Direction::Same, _, Some(_)) => Verdict::quiet(),
         (Direction::Same | Direction::Tighter, _, _) => {
-            accept(cell, direction == Direction::Same, proposed);
+            accept(cell, proposed);
             Verdict::quiet()
         }
         (Direction::Weaker, Some(lock), _) => Verdict {
@@ -236,11 +235,11 @@ fn settle<T: Strength + Clone>(
             overridden: None,
         },
         (Direction::Weaker, None, None) => {
-            accept(cell, false, proposed);
+            accept(cell, proposed);
             Verdict::quiet()
         }
         (Direction::Weaker, None, Some(earlier)) if turn.lists(setting) => {
-            accept(cell, false, proposed);
+            accept(cell, proposed);
             Verdict {
                 found: Diagnostics::new().with(Diagnostic::warning(
                     Code::Workflow,

@@ -471,6 +471,29 @@ fn a_later_layer_repeating_a_value_keeps_the_earlier_setter() {
 }
 
 #[test]
+fn a_later_layer_listing_the_same_agents_in_another_order_keeps_the_earlier_order_and_setter() {
+    let (state, found) = merged(&[
+        (
+            "client",
+            "gates:\n  build: { agents: [backend-engineer, frontend-engineer] }",
+        ),
+        (
+            "repo",
+            "gates:\n  build: { agents: [frontend-engineer, backend-engineer] }",
+        ),
+    ]);
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(
+        agents(&state, Gate::Build),
+        ["backend-engineer", "frontend-engineer"]
+    );
+    assert_eq!(
+        state.set_by(Setting::Agents(Gate::Build)),
+        Some(&origin("client"))
+    );
+}
+
+#[test]
 fn a_first_layer_that_weakens_a_default_and_lists_an_override_gets_the_stale_override_warning() {
     let (state, found) = merged(&[(
         "personal",
