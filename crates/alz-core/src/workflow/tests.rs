@@ -100,7 +100,7 @@ hidden_scenarios:
   readers: [qa-engineer]
   main_session: false
 edits: warn
-locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios.readers]
+locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios]
 overrides:
   - key: gates.verify.coverage.journeys
     reason: the client publishes no executable journeys yet";
@@ -586,6 +586,33 @@ fn a_locked_key_can_only_be_tightened_override_or_not() {
     ]);
     assert!(found.is_empty(), "{found:?}");
     assert_eq!(state.readers(), []);
+}
+
+#[test]
+fn locking_the_prefix_hidden_scenarios_makes_the_main_session_a_lock_error_for_a_later_layer() {
+    let (state, found) = merged(&[
+        (
+            "personal",
+            "hidden_scenarios: { readers: [qa-engineer] }\nlocked: [hidden_scenarios]",
+        ),
+        ("repo", "hidden_scenarios: { main_session: true }"),
+    ]);
+    assert_eq!(
+        found,
+        [
+            "error [workflow] repo:layer.yaml: layer 'repo' cannot change hidden_scenarios.main_session: layer 'personal' locked it, and a locked key can only be tightened"
+        ]
+    );
+    assert!(!state.main_session_reads());
+    let (_, only_readers) = merged(&[
+        ("personal", "locked: [hidden_scenarios.readers]"),
+        ("repo", "hidden_scenarios: { main_session: true }"),
+    ]);
+    assert_eq!(
+        only_readers,
+        Vec::<String>::new(),
+        "a lock of the readers alone leaves the main session open"
+    );
 }
 
 #[test]

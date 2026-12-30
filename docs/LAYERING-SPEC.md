@@ -3485,7 +3485,7 @@ workflow:
       - agent: architect-review
         when: always
     blocks: done
-  locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios.readers]
+  locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios]
   overrides:
     - key: gates.verify.coverage.journeys
       reason: the client publishes no executable journeys yet
@@ -3576,8 +3576,11 @@ error `workflow`, override or not, naming the locking layer. A lock cannot be li
 A lock on a key that no earlier layer set binds the key at its value so far, the default, so a
 later layer may tighten it and may not weaken it. The error is `layer '<layer>' cannot change <key
 path>: layer '<locker>' locked it, and a locked key can only be tightened`, at `<layer>:layer.yaml`. The personal layer locks the owner gates of `spec` and
-`plan` this way (decision-58), and a personal or client layer locks the readers of hidden scenarios,
-as it locks hooks (§7.5) and deny rules (§7.6).
+`plan` this way (decision-58), and a personal or client layer locks the prefix `hidden_scenarios`,
+which covers `readers` and `main_session`, as it locks hooks (§7.5) and deny rules (§7.6). Hidden
+scenarios are denied by default to every session and agent, the owner's main session included, so a
+lock of the readers alone would leave `main_session: true` open to a repository's own layer, which no
+earlier layer set or locked.
 
 **Two parts.** The effective workflow has two parts, which take effect separately. The *gates*
 (`gates`, `hidden_scenarios` and `edits`) take effect when some layer sets a key of one of them; the

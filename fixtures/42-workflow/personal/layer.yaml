@@ -12,4 +12,4 @@ workflow:
   hidden_scenarios:
     readers: [qa-engineer]
   edits: warn
-  locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios.readers]
+  locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios]

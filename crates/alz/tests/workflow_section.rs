@@ -98,6 +98,22 @@ mod tests {
         assert_eq!(workspace.tree("repo-locked"), before);
     }
 
+    /// §7.15 "Locks": the personal layer locks the prefix `hidden_scenarios`, so a repository layer that
+    /// sets `main_session: true` is the lock error and nothing is written.
+    #[test]
+    fn a_repository_layer_cannot_let_the_main_session_read_hidden_scenarios() {
+        let workspace = Workspace::of("42-workflow");
+        let before = workspace.tree("repo-main-session");
+        let run = workspace.alz("repo-main-session", &["build"]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(
+            run.stderr.lines().any(|line| line == "error [workflow] repo-main-session:layer.yaml: layer 'repo-main-session' cannot change hidden_scenarios.main_session: layer 'personal' locked it, and a locked key can only be tightened"),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(workspace.tree("repo-main-session"), before);
+    }
+
     /// §7.15 "Merging": an override is reported as a warning by `alz build` and `alz lint`, which does
     /// not fail either, and `alz lint` fails on the error.
     #[test]
@@ -209,10 +225,10 @@ mod tests {
             "  gates.verify.coverage.journeys: 40 (layer repo)",
             "  gates.verify.coverage.scenarios: 100 (default)",
             "  hidden_scenarios.readers: qa-engineer (layer personal, locked by layer personal)",
-            "  hidden_scenarios.main_session: false (default)",
+            "  hidden_scenarios.main_session: false (default, locked by layer personal)",
             "  edits: block (layer client)",
             "  lock: gates.spec.owner (layer personal)",
-            "  lock: hidden_scenarios.readers (layer personal)",
+            "  lock: hidden_scenarios (layer personal)",
             "  override: gates.verify.coverage.journeys (layer repo)",
         ];
         for line in expected {
