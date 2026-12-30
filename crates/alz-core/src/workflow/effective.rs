@@ -5,21 +5,19 @@
 
 use std::collections::BTreeMap;
 
-use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message, MessagePart, Where};
+mod settle;
+
+use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
 use crate::item::AgentName;
-use crate::layer::LayerName;
 use crate::merge::{OrderedSet, Origin};
-use crate::untrusted_text::Stripped;
-use crate::workflow::declaration::{
-    AgentEdit, GateDeclaration, OverrideEntry, WorkflowDeclaration,
-};
+use crate::workflow::declaration::{AgentEdit, GateDeclaration, WorkflowDeclaration};
+use settle::{Turn, Verdict, place, settle};
+
 use crate::workflow::edits::Edits;
 use crate::workflow::gate::{Gate, Measure};
 use crate::workflow::percent::Percent;
 use crate::workflow::setting::{LockedPath, Setting};
-use crate::workflow::strength::{
-    Direction, MainSessionReads, OwnerApproval, Readers, Staffing, Strength,
-};
+use crate::workflow::strength::{MainSessionReads, OwnerApproval, Readers, Staffing};
 
 /// A setting's value and the `layer.yaml` that set it, `None` while the value is the default.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,139 +140,6 @@ impl Default for EffectiveWorkflow {
     }
 }
 
-/// What one layer is doing to the workflow: who it is and what the layers before it locked.
-struct Turn<'a> {
-    origin: &'a Origin,
-    locks: &'a [Lock],
-    listed: &'a [OverrideEntry],
-}
-
-impl Turn<'_> {
-    fn layer(&self) -> &LayerName {
-        self.origin.layer()
-    }
-
-    fn lock_of(&self, setting: Setting) -> Option<&Lock> {
-        self.locks.iter().find(|lock| lock.path.covers(setting))
-    }
-
-    fn lists(&self, setting: Setting) -> bool {
-        self.listed.iter().any(|entry| entry.setting() == setting)
-    }
-}
-
-/// What deciding one setting found: the problems, and whether an override entry was used or a
-/// lock stopped the change.
-struct Verdict {
-    found: Diagnostics,
-    spent: Option<Setting>,
-    overridden: Option<Applied>,
-}
-
-impl Verdict {
-    fn quiet() -> Self {
-        Self {
-            found: Diagnostics::new(),
-            spent: None,
-            overridden: None,
-        }
-    }
-}
-
-fn place(layer: &LayerName) -> Where {
-    Where::layer_file(
-        Stripped::from_untrusted(layer.as_str()),
-        Stripped::from_untrusted("layer.yaml"),
-    )
-}
-
-fn path_part(setting: Setting) -> MessagePart {
-    MessagePart::from(Stripped::from_untrusted(&setting.path()))
-}
-
-fn layer_quoted(message: Message, layer: &LayerName) -> Message {
-    message
-        .then("layer '")
-        .then(MessagePart::printable(layer))
-        .then("'")
-}
-
-/// Settles `proposed` as the new value of the setting in `cell`, by the rules of §7.15 "Merging"
-/// and "Locks". A value that is refused leaves the cell as it was.
-fn settle<T: Strength + Clone>(
-    cell: &mut Cell<T>,
-    proposed: T,
-    setting: Setting,
-    turn: &Turn<'_>,
-) -> Verdict {
-    let direction = cell.value.compare(&proposed);
-    let accept = |cell: &mut Cell<T>, proposed: T| {
-        cell.value = proposed;
-        cell.set_by = Some(turn.origin.clone());
-    };
-    match (direction, turn.lock_of(setting), cell.set_by.clone()) {
-        // The same value keeps the earlier value, its order included, and the earlier setter.
-        (Direction::Same, _, Some(_)) => Verdict::quiet(),
-        (Direction::Same | Direction::Tighter, _, _) => {
-            accept(cell, proposed);
-            Verdict::quiet()
-        }
-        (Direction::Weaker, Some(lock), _) => Verdict {
-            found: Diagnostics::new().with(Diagnostic::error(
-                Code::Workflow,
-                Some(place(turn.layer())),
-                layer_quoted(Message::new(""), turn.layer())
-                    .then(" cannot change ")
-                    .then(path_part(setting))
-                    .then(": ")
-                    .then("layer '")
-                    .then(MessagePart::printable(lock.origin.layer()))
-                    .then("' locked it, and a locked key can only be tightened"),
-            )),
-            spent: Some(setting),
-            overridden: None,
-        },
-        (Direction::Weaker, None, None) => {
-            accept(cell, proposed);
-            Verdict::quiet()
-        }
-        (Direction::Weaker, None, Some(earlier)) if turn.lists(setting) => {
-            accept(cell, proposed);
-            Verdict {
-                found: Diagnostics::new().with(Diagnostic::warning(
-                    Code::Workflow,
-                    Some(place(turn.layer())),
-                    layer_quoted(Message::new("override: "), turn.layer())
-                        .then(" weakens ")
-                        .then(path_part(setting))
-                        .then(", which layer '")
-                        .then(MessagePart::printable(earlier.layer()))
-                        .then("' set"),
-                )),
-                spent: Some(setting),
-                overridden: Some(Applied {
-                    setting,
-                    origin: turn.origin.clone(),
-                }),
-            }
-        }
-        (Direction::Weaker, None, Some(earlier)) => Verdict {
-            found: Diagnostics::new().with(Diagnostic::error(
-                Code::Workflow,
-                Some(place(turn.layer())),
-                layer_quoted(Message::new(""), turn.layer())
-                    .then(" weakens ")
-                    .then(path_part(setting))
-                    .then(", which layer '")
-                    .then(MessagePart::printable(earlier.layer()))
-                    .then("' set; list it in workflow.overrides with a reason"),
-            )),
-            spent: None,
-            overridden: None,
-        },
-    }
-}
-
 /// The agents after the layer's edit.
 fn edited(base: &OrderedSet<AgentName>, edit: &AgentEdit) -> OrderedSet<AgentName> {
     edit.apply(base)
@@ -292,10 +157,11 @@ impl EffectiveWorkflow {
             listed: declaration.overrides(),
         };
         let mut state = self;
-        let verdicts: Vec<Verdict> = Setting::all()
-            .into_iter()
-            .filter_map(|setting| state.settle_setting(setting, declaration, &turn))
-            .collect();
+        let mut verdicts: Vec<Verdict> = Vec::new();
+        // A loop, not an iterator chain: settling one setting changes the state the next one reads.
+        for setting in Setting::all() {
+            verdicts.extend(state.settle_setting(setting, declaration, &turn));
+        }
         let spent: Vec<Setting> = verdicts
             .iter()
             .filter_map(|verdict| verdict.spent)
