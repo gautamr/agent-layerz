@@ -1739,3 +1739,23 @@ fn spec150_a_link_with_a_name_over_255_bytes_names_nothing_and_is_not_looked_up(
         source.looked
     );
 }
+
+#[test]
+fn spec151_a_link_that_folds_to_the_hidden_folder_on_a_unicode_folding_file_system_is_the_same_finding()
+ {
+    for spelled in [
+        "../../\u{17f}cenarios/orders/refund-limit.md",
+        "../../\u{e9}/x.md",
+    ] {
+        let store = clean().replace(
+            "specs/changes/refunds/proposal.md",
+            "## Why",
+            &format!("See [the scenario]({spelled}).\n## Why"),
+        );
+        assert_eq!(
+            found(&store),
+            ["specs/changes/refunds/proposal.md:4 SPEC151"],
+            "{spelled}"
+        );
+    }
+}

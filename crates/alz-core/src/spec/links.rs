@@ -44,17 +44,36 @@ pub(super) fn resolve(from: &str, target: &str) -> Target {
     }
 }
 
-/// Whether the path lies in `specs/scenarios/`, comparing ASCII letters without regard to case as
-/// §4.3 does, so `specs/Scenarios/x.md` is the folder on a file system that ignores case, and a
-/// link to it does not show whether a hidden scenario of that name exists.
+/// The ASCII letter a character folds to on a file system that folds Unicode case (APFS, NTFS), or
+/// the character itself: U+017F (long s), U+212A (Kelvin sign), U+0131 and U+0130 (dotless and
+/// dotted i).
+const fn folded(c: char) -> char {
+    match c {
+        '\u{17f}' => 's',
+        '\u{212a}' => 'k',
+        '\u{131}' | '\u{130}' => 'i',
+        other => other,
+    }
+}
+
+/// Whether the path lies in `specs/scenarios/`, or may do so on a file system that ignores case.
+/// §4.3 compares ASCII letters without regard to case, so `specs/Scenarios/x.md` is the folder; a
+/// file system that folds Unicode too reads `ſpecs` as `specs`. The first segment is the folder
+/// `specs` when its folded form is, and the second may be `scenarios` when its ASCII letters are
+/// without regard to case or when it holds a non-ASCII character, because the folding of every such
+/// name is not worked out here. A link to such a path is SPEC151, so a link cannot show whether a
+/// hidden scenario of that name exists.
 pub(super) fn is_hidden(path: &SafeRelPath) -> bool {
     let mut segments = path.segments();
-    segments
+    segments.next().is_some_and(|first| {
+        first
+            .chars()
+            .map(folded)
+            .collect::<String>()
+            .eq_ignore_ascii_case("specs")
+    }) && segments
         .next()
-        .is_some_and(|first| first.eq_ignore_ascii_case("specs"))
-        && segments
-            .next()
-            .is_some_and(|second| second.eq_ignore_ascii_case("scenarios"))
+        .is_some_and(|second| !second.is_ascii() || second.eq_ignore_ascii_case("scenarios"))
 }
 
 #[cfg(test)]
@@ -72,6 +91,9 @@ mod tests {
             "specs/scenarios",
             "specs/Scenarios/x.md",
             "SPECS/SCENARIOS/a/b.md",
+            "\u{17f}pecs/\u{17f}cenarios/x.md",
+            "specs/\u{17f}cenarios/x.md",
+            "specs/\u{e9}/x.md",
         ] {
             assert!(
                 is_hidden(&SafeRelPath::try_from(hidden).expect("safe")),
@@ -83,6 +105,8 @@ mod tests {
             "specs/scenarios-x/a.md",
             "specs/orders/scenarios/a.md",
             "docs/scenarios",
+            "specs/orders/x.md",
+            "\u{e9}/scenarios/x.md",
         ] {
             assert!(
                 !is_hidden(&SafeRelPath::try_from(open).expect("safe")),

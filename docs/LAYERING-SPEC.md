@@ -4689,7 +4689,11 @@ root (SPEC150). A target longer than 4096 bytes, or with a segment longer than 2
 SPEC150 without a lookup. The targets of a line are disjoint: a `](` that starts
 inside the target of the link before it, or before the `>` that ends a `<...>` target, is part of
 that target and starts no link of its own. No file outside `specs/scenarios/` links into it
-(SPEC151). Reference links, autolinks and HTML are not checked.
+(SPEC151); the folder is told as §4.3 tells names, and also when its first segment folds to `specs`
+on a file system that folds Unicode case (U+017F as `s`, U+212A as `k`, U+0131 and U+0130 as `i`)
+and its second is `scenarios` without regard to ASCII case or holds any non-ASCII character, so a
+link cannot show whether a hidden scenario of that name exists. Reference links, autolinks and HTML
+are not checked.
 
 **Gates.** `--change <change-id>` limits lint and trace to one open change. `--gate <gate>`, which
 needs `--change`, adds the rules of that gate of §7.15 and of each gate before it:
