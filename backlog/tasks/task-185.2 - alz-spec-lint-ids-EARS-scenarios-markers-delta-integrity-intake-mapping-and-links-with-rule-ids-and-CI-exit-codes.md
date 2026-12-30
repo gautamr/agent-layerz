@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T13:43:00Z'
+updated_date: '2026-12-30T13:49:00Z'
 labels:
   - area:rust
   - area:cli
@@ -29,7 +29,7 @@ A spec gate is only as strict as its check: an agent can declare a spec ready wh
 <!-- AC:BEGIN -->
 - [x] #1 alz spec lint reads specs, intake files and changes, prints each finding as path:line with its rule id, and exits 0 with no finding, 1 on a finding, 2 on a usage error
 - [x] #2 It reports duplicate or reused ids (removed ids included), a requirement not in EARS form, a requirement without a scenario, a NEEDS CLARIFICATION marker, a MODIFIED or REMOVED delta naming an id that does not exist, an intake item without a source reference or mapped to neither a requirement id nor an open question, and a link that does not resolve inside the repository
-- [ ] #3 It reads only through the repository-root capability, never follows a link, bounds file sizes, and writes nothing; a security review finds no blocker
+- [x] #3 It reads only through the repository-root capability, never follows a link, bounds file sizes, and writes nothing; a security review finds no blocker
 - [x] #4 Tests written from the spec with generic fixtures cover every rule, and the spec section and CHANGELOG change in the same pull request
 <!-- AC:END -->
 
@@ -82,4 +82,12 @@ Security re-review fixes, one commit each:
 - S3 a link segment over 255 bytes is SPEC150 without a lookup in the walk, and the reader's look answers absent instead of failing with ENAMETOOLONG; tests in alz-core (no lookup recorded, run goes on) and alz-io.
 - N3 is_hidden compares the first segment after the Unicode folds U+017F, U+212A, U+0131 and U+0130 and treats a second segment with a non-ASCII character as the hidden folder; recorded in 9.6 Links and tested.
 Checks: mise run rust:check exit 0 (2972 tests passed, 0 failed); mise run alz:check exit 0. rust:ci not run.
+
+Last fixes before the end:
+- S4 SPEC150 and SPEC120 are made at most once for a line as links and markers are read (no cap on findings for a run; that stays the owner's decision).
+- S5 unit test on link_targets: overlapping openers make one target, for the ) and the > forms; the timed overlapping-target test runs at 200000 repeats.
+Follow-ups, not fixed now:
+- N4 look re-walks from the root for each probe, so a very deep folder chain makes each long link cost one openat per segment; cache parent handles later.
+- N5 when the Windows reader is built, is_hidden must also treat 8.3 short names such as SCENAR~1, and a trailing dot or space, as the hidden folder.
+Checks: mise run rust:check exit 0 (2974 tests passed, 0 failed); mise run alz:check exit 0. rust:ci not run. The security review passed, so AC3 is checked.
 <!-- SECTION:NOTES:END -->
