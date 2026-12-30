@@ -4781,7 +4781,7 @@ handle opened without following a link. A link (a symbolic link, or on Windows a
 is SPEC901 and is not followed; a larger file is SPEC902 and is not read; a file that is not valid
 UTF-8 is SPEC903. The store is listed up to 10000 entries in all, counted as the folders are listed in the order of
 their paths; a folder whose listing does not fit in what is left is not read at all, SPEC904
-names `specs/`, and nothing after it is read, so the same store gives the same findings. A file that is not read leaves the rules that need it undecided, and its
+names `specs/`, and nothing after it is read, so the same store gives the same findings. What the stop kept from being read is undecided, not absent: SPEC101, SPEC112, SPEC131, SPEC144 and SPEC147 do not run on a store that was not walked to its end. A file that is not read leaves the rules that need it undecided, and its
 own finding fails the run. Lines have no limit of their own.
 
 **Findings.** Each finding is a diagnostic of §10.1 with the code `spec`, which is in the table of
