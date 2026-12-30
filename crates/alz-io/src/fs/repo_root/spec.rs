@@ -1,0 +1,170 @@
+//! Reading the spec store (spec §9.6 "Untrusted content", "Read limits"). Nothing is written.
+//!
+//! Every folder and file is opened relative to the handle of the folder above it with
+//! `O_NOFOLLOW` and `O_NONBLOCK`, so a link is reported and never followed and a pipe or a device
+//! cannot hold the open; what was opened is checked with `fstat` on that handle. A file is read
+//! up to 1 MiB; a path is looked at with `lstat` and never opened.
+
+use std::io;
+
+use alz_core::path::SafeRelPath;
+use alz_core::render::write_plan::Observed;
+use alz_core::spec::{
+    Contents, EntryKind as SpecKind, ListedEntry, Listing, Presence, SourceFailure, SpecSource,
+};
+
+use crate::fs::read_below::{read_at_most, require_regular};
+use crate::fs::read_error::ReadError;
+use crate::fs::repo_root::probe::{Below, folder_at};
+use crate::sys::{
+    EntryKind, FaultKind, Handle, Wait, child_status, into_file, list_folder, open_child_file,
+    os_str_bytes,
+};
+
+/// The most bytes of a file of the store that are read (spec §9.6 "Read limits").
+const FILE_LIMIT: usize = 1_048_576;
+
+/// The longest name of a file or folder, in bytes (`NAME_MAX` of Linux and macOS).
+const NAME_LIMIT: usize = 255;
+
+/// The spec store of a repository, read through its root capability.
+#[derive(Debug)]
+pub struct SpecReader<'a> {
+    root: &'a Handle,
+}
+
+impl<'a> SpecReader<'a> {
+    pub(super) const fn new(root: &'a Handle) -> Self {
+        Self { root }
+    }
+}
+
+fn failure(path: &str, source: &io::Error) -> SourceFailure {
+    SourceFailure {
+        path: path.to_owned(),
+        kind: source.kind(),
+    }
+}
+
+fn kind_of(kind: EntryKind) -> SpecKind {
+    match kind {
+        EntryKind::Folder => SpecKind::Folder,
+        EntryKind::RegularFile => SpecKind::File,
+        EntryKind::Link => SpecKind::Link,
+        EntryKind::Other => SpecKind::Other,
+    }
+}
+
+/// What stopped a walk down to a folder.
+fn stopped(observed: &Observed) -> SpecKind {
+    match observed {
+        Observed::Link => SpecKind::Link,
+        Observed::Absent | Observed::NotRegular | Observed::Regular { .. } | Observed::TooLarge => {
+            SpecKind::File
+        }
+    }
+}
+
+impl SpecSource for SpecReader<'_> {
+    fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
+        let io_failure = |source: io::Error| failure(folder.as_str(), &source);
+        let handle = match folder_at(self.root, folder.segments()).map_err(io_failure)? {
+            Below::Folder(handle) => handle,
+            Below::Stop(Observed::Absent) => return Ok(Listing::Missing),
+            Below::Stop(other) => return Ok(Listing::NotAFolder(stopped(&other))),
+        };
+        let mut entries = Vec::new();
+        for entry in list_folder(&handle).map_err(|fault| io_failure(fault.into()))? {
+            let entry = entry.map_err(|fault| io_failure(fault.into()))?;
+            if matches!(os_str_bytes(entry.name()).as_ref(), b"." | b"..") {
+                continue;
+            }
+            if entries.len() >= limit {
+                return Ok(Listing::TooMany);
+            }
+            let kind = match entry.kind() {
+                Some(kind) => kind,
+                None => match child_status(&handle, entry.name()) {
+                    Ok(status) => status.kind(),
+                    // Gone since the directory gave its name: not an entry any more.
+                    Err(fault) if fault.kind() == FaultKind::Missing => continue,
+                    Err(fault) => return Err(io_failure(fault.into())),
+                },
+            };
+            entries.push(ListedEntry {
+                name: entry.name().to_string_lossy().into_owned(),
+                kind: kind_of(kind),
+            });
+        }
+        Ok(Listing::Entries(entries))
+    }
+
+    fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        let io_failure = |source: io::Error| failure(file.as_str(), &source);
+        let segments: Vec<&str> = file.segments().collect();
+        let Some((name, parents)) = segments.split_last() else {
+            return Ok(Contents::Missing);
+        };
+        let directory = match folder_at(self.root, parents.iter().copied()).map_err(io_failure)? {
+            Below::Folder(handle) => handle,
+            Below::Stop(Observed::Absent) => return Ok(Contents::Missing),
+            Below::Stop(Observed::Link) => return Ok(Contents::Link),
+            Below::Stop(Observed::NotRegular | Observed::Regular { .. } | Observed::TooLarge) => {
+                return Ok(Contents::NotRegular);
+            }
+        };
+        let handle: Handle = match open_child_file(&directory, name, Wait::Never) {
+            Ok(handle) => handle,
+            Err(fault) => {
+                return match fault.kind() {
+                    FaultKind::Missing => Ok(Contents::Missing),
+                    FaultKind::Link => Ok(Contents::Link),
+                    FaultKind::NotAFolder | FaultKind::NoSuchDevice | FaultKind::IsAFolder => {
+                        Ok(Contents::NotRegular)
+                    }
+                    FaultKind::Exists
+                    | FaultKind::NotEmpty
+                    | FaultKind::Unsupported
+                    | FaultKind::Other => Err(io_failure(fault.into())),
+                };
+            }
+        };
+        match require_regular(&handle) {
+            Ok(_) => {}
+            Err(ReadError::NotRegular) => return Ok(Contents::NotRegular),
+            Err(ReadError::Missing) => return Ok(Contents::Missing),
+            Err(ReadError::TooLarge) => return Ok(Contents::TooLarge),
+            Err(ReadError::Io(source)) => return Err(io_failure(source)),
+        }
+        match read_at_most(into_file(handle), FILE_LIMIT) {
+            Ok(bytes) => Ok(String::from_utf8(bytes).map_or(Contents::NotUtf8, Contents::Text)),
+            Err(ReadError::TooLarge) => Ok(Contents::TooLarge),
+            Err(ReadError::Missing | ReadError::NotRegular) => Ok(Contents::NotRegular),
+            Err(ReadError::Io(source)) => Err(io_failure(source)),
+        }
+    }
+
+    fn look(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
+        let io_failure = |source: io::Error| failure(path.as_str(), &source);
+        let segments: Vec<&str> = path.segments().collect();
+        let Some((name, parents)) = segments.split_last() else {
+            return Ok(Presence::Absent);
+        };
+        // A name longer than the file system allows names nothing; asking would only fail with
+        // an error that ends the run.
+        if segments.iter().any(|segment| segment.len() > NAME_LIMIT) {
+            return Ok(Presence::Absent);
+        }
+        match folder_at(self.root, parents.iter().copied()).map_err(io_failure)? {
+            Below::Stop(_) => Ok(Presence::Absent),
+            Below::Folder(directory) => match child_status(&directory, name) {
+                Ok(status) => Ok(match status.kind() {
+                    EntryKind::RegularFile | EntryKind::Folder => Presence::Present,
+                    EntryKind::Link | EntryKind::Other => Presence::Absent,
+                }),
+                Err(fault) if fault.kind() == FaultKind::Missing => Ok(Presence::Absent),
+                Err(fault) => Err(io_failure(fault.into())),
+            },
+        }
+    }
+}

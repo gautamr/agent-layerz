@@ -16,6 +16,7 @@ pub mod memory;
 mod memory_migrate;
 mod pipeline;
 mod repo_files;
+pub mod spec;
 
 use alz_io::{EnvSnapshot, WorkingDirectory};
 

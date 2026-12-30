@@ -528,6 +528,12 @@ mod tests {
                 )],
             ),
             running(
+                "spec",
+                "error",
+                &["spec", "lint"],
+                &[("repo/specs/README.md", "# Specs\n")],
+            ),
+            running(
                 "adopt",
                 "error",
                 &["build", "--adopt"],

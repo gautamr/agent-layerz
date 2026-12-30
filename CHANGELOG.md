@@ -8,6 +8,7 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ### Added
 
+- `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` checks the spec store of a repository (`specs/`: the contexts and their requirement ids, EARS sentences and scenarios, deltas, screen and source intake, links and hidden scenarios) and prints each finding as `<path>:<line>` with its rule id (SPEC1xx and SPEC9xx), the summary on standard output and exit 1 on any error. It reads only the repository, never follows a link, reads at most 1 MiB of a file and 10000 entries, and writes nothing. The error `spec` is new (spec §9.6, TASK-185.2, decision-57).
 - The repository's `layer.yaml` accepts a `docs` section, which `alz lint` validates; the checks it turns on come with `alz check docs`, so nothing is checked yet and a layer's `layer.yaml` still refuses `docs` (decision-55, TASK-180.2).
 - Each release now also carries Debian/Ubuntu packages (`alz_<version>_amd64.deb`,
   `alz_<version>_arm64.deb`) and Fedora/RHEL packages (`alz-<version>-1.x86_64.rpm`,

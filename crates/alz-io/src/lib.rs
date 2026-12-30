@@ -44,7 +44,7 @@ pub use env::{EnvSnapshot, WorkingDirectory};
 pub use fs::{
     AdoptionBasis, Applied, CacheDir, CacheError, CacheTrust, CacheView, Changed, Dir,
     GitConfigSeal, IndexError, Published, ReadError, ReadFile, ReadOnlyDir, RepoError, RepoRoot,
-    RepositoryPaths, TempEntry, WalkError,
+    RepositoryPaths, SpecReader, TempEntry, WalkError,
 };
 pub use git::{
     Deadlines, GitFailure, GitRunner, GitRunnerError, KeyWrite, Launcher, PlaceChecks, ReadScope,

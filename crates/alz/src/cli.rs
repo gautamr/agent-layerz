@@ -8,6 +8,7 @@ use alz_core::account::AccountFamily;
 use alz_core::explain::ItemType;
 use alz_core::layer::Visibility;
 use alz_core::memory::migrate::PlanDigest;
+use alz_core::spec::{Gate, KebabName};
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
@@ -43,6 +44,77 @@ pub enum Command {
     Account(AccountArgs),
     /// Work with the project memory store.
     Memory(MemoryArgs),
+    /// Check and work with the spec store.
+    Spec(SpecArgs),
+}
+
+/// The arguments of `alz spec` (§10).
+#[derive(Debug, Args)]
+pub struct SpecArgs {
+    /// What to do with the spec store.
+    #[command(subcommand)]
+    pub command: SpecCommand,
+}
+
+/// The subcommands of `alz spec` that this binary implements (§10).
+#[derive(Debug, Subcommand)]
+pub enum SpecCommand {
+    /// Check the spec store of this repository and print each finding as `path:line` with its
+    /// rule id; reads only the repository and writes nothing.
+    Lint(SpecLintArgs),
+}
+
+/// The gates of the workflow (§7.15), as `--gate` takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum GateArg {
+    /// Sources ready.
+    Sources,
+    /// Spec ready.
+    Spec,
+    /// Contract ready.
+    Contract,
+    /// Plan ready.
+    Plan,
+    /// Build.
+    Build,
+    /// Verified.
+    Verify,
+    /// Released.
+    Release,
+}
+
+impl From<GateArg> for Gate {
+    fn from(argument: GateArg) -> Self {
+        match argument {
+            GateArg::Sources => Self::Sources,
+            GateArg::Spec => Self::Spec,
+            GateArg::Contract => Self::Contract,
+            GateArg::Plan => Self::Plan,
+            GateArg::Build => Self::Build,
+            GateArg::Verify => Self::Verify,
+            GateArg::Release => Self::Release,
+        }
+    }
+}
+
+/// The arguments of `alz spec lint` (§10).
+#[derive(Debug, Args)]
+pub struct SpecLintArgs {
+    /// Limit the run to one open change of `specs/changes/`.
+    #[arg(long, value_name = "id", value_parser = parse_change)]
+    pub change: Option<KebabName>,
+    /// Add the rules of this gate and of each gate before it; needs `--change`.
+    #[arg(long, value_enum, value_name = "gate", requires = "change")]
+    pub gate: Option<GateArg>,
+    /// Also list and read the hidden scenarios of `specs/scenarios/`.
+    #[arg(long)]
+    pub scenarios: bool,
+}
+
+/// `<id>`: a kebab-case change id.
+fn parse_change(text: &str) -> Result<KebabName, String> {
+    KebabName::try_from(text)
+        .map_err(|_invalid| "a change id is lower-case letters and digits joined by '-'".to_owned())
 }
 
 /// The arguments of `alz memory` (§10).
