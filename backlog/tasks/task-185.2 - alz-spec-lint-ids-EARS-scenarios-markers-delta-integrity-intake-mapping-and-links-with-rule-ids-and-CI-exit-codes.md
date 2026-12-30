@@ -3,11 +3,11 @@ id: TASK-185.2
 title: >-
   alz spec lint: ids, EARS, scenarios, markers, delta integrity, intake mapping
   and links, with rule ids and CI exit codes
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-25T17:01:00Z'
+updated_date: '2026-12-30T12:26:00Z'
 labels:
   - area:rust
   - area:cli
