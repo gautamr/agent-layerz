@@ -1,6 +1,7 @@
 //! `specs/README.md` (spec §9.6 "The contexts"): the one table that names the contexts, their
 //! prefixes, their specs and their owner roles.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use crate::diagnostic::{Message, MessagePart};
@@ -21,13 +22,50 @@ pub(super) struct ContextRow {
     pub line: NonZeroU32,
 }
 
+/// The rows that passed, with an index by context and by prefix, so a lookup does not scan the
+/// table.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Rows {
+    rows: Vec<ContextRow>,
+    by_context: BTreeMap<ContextName, usize>,
+    by_prefix: BTreeMap<Prefix, usize>,
+}
+
+impl Rows {
+    /// The rows in the order of the table.
+    pub fn iter(&self) -> impl Iterator<Item = &ContextRow> + '_ {
+        self.rows.iter()
+    }
+
+    /// Whether a row names `context`.
+    pub fn has_context(&self, context: &ContextName) -> bool {
+        self.by_context.contains_key(context)
+    }
+
+    fn has_prefix(&self, prefix: &Prefix) -> bool {
+        self.by_prefix.contains_key(prefix)
+    }
+
+    fn with(mut self, row: ContextRow) -> Self {
+        let at = self.rows.len();
+        self.by_context.insert(row.context.clone(), at);
+        self.by_prefix.insert(row.prefix.clone(), at);
+        self.rows.push(row);
+        self
+    }
+
+    fn row(&self, at: Option<&usize>) -> Option<&ContextRow> {
+        at.and_then(|at| self.rows.get(*at))
+    }
+}
+
 /// What the README says about the contexts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Contexts {
     /// There is no usable table, so every rule that needs the contexts is undecided.
     Unknown,
     /// The rows that passed.
-    Known(Vec<ContextRow>),
+    Known(Rows),
 }
 
 impl Contexts {
@@ -36,8 +74,7 @@ impl Contexts {
         match self {
             Self::Unknown => None,
             Self::Known(rows) => rows
-                .iter()
-                .find(|row| row.context == *context)
+                .row(rows.by_context.get(context))
                 .map(|row| &row.prefix),
         }
     }
@@ -46,10 +83,7 @@ impl Contexts {
     pub fn context_of(&self, prefix: &Prefix) -> Option<&ContextName> {
         match self {
             Self::Unknown => None,
-            Self::Known(rows) => rows
-                .iter()
-                .find(|row| row.prefix == *prefix)
-                .map(|row| &row.context),
+            Self::Known(rows) => rows.row(rows.by_prefix.get(prefix)).map(|row| &row.context),
         }
     }
 }
@@ -59,7 +93,7 @@ fn row_problem(line: NonZeroU32, message: Message) -> Problem {
 }
 
 /// Why a row is not one: the first rule it breaks.
-fn check_row(cells: &[&str], line: NonZeroU32, seen: &[ContextRow]) -> Result<ContextRow, Problem> {
+fn check_row(cells: &[&str], line: NonZeroU32, seen: &Rows) -> Result<ContextRow, Problem> {
     let [context, prefix, spec, role] = cells else {
         return Err(row_problem(line, Message::new("a row needs four cells")));
     };
@@ -76,7 +110,7 @@ fn check_row(cells: &[&str], line: NonZeroU32, seen: &[ContextRow]) -> Result<Co
     }
     RoleName::try_from(*role)
         .map_err(|_invalid| row_problem(line, Message::new("the Owner role cell is not a role")))?;
-    if seen.iter().any(|row| row.context == context) {
+    if seen.has_context(&context) {
         return Err(row_problem(
             line,
             Message::new("the context ")
@@ -84,7 +118,7 @@ fn check_row(cells: &[&str], line: NonZeroU32, seen: &[ContextRow]) -> Result<Co
                 .then(" is in two rows"),
         ));
     }
-    if seen.iter().any(|row| row.prefix == prefix) {
+    if seen.has_prefix(&prefix) {
         return Err(row_problem(
             line,
             Message::new("the prefix ")
@@ -114,13 +148,13 @@ pub(super) fn read(lines: &[Line<'_>]) -> (Contexts, Vec<Problem>) {
         ),
         Some(table) => {
             let (rows, problems) = table.rows.iter().fold(
-                (Vec::new(), Vec::new()),
-                |(mut rows, mut problems), (line, cells)| {
-                    match check_row(cells, *line, &rows) {
-                        Ok(row) => rows.push(row),
-                        Err(problem) => problems.push(problem),
+                (Rows::default(), Vec::new()),
+                |(rows, mut problems), (line, cells)| match check_row(cells, *line, &rows) {
+                    Ok(row) => (rows.with(row), problems),
+                    Err(problem) => {
+                        problems.push(problem);
+                        (rows, problems)
                     }
-                    (rows, problems)
                 },
             );
             (Contexts::Known(rows), problems)

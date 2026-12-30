@@ -89,7 +89,7 @@ fn contexts_and_folders(store: &Store) -> Vec<Finding> {
     let without_row = store
         .contexts
         .keys()
-        .filter(|context| !rows.iter().any(|row| row.context == **context))
+        .filter(|context| !rows.has_context(context))
         .map(|context| {
             Finding::new(
                 &format!("specs/{context}/"),
@@ -147,21 +147,45 @@ fn living_ids(store: &Store) -> (Definitions, Vec<Finding>) {
 /// The deltas of the open changes: SPEC112, SPEC113 and SPEC131.
 fn delta_ids(store: &Store, defined: &Definitions) -> Vec<Finding> {
     let contexts = known(store);
-    let blocks = |change: &KebabName| -> Vec<(Section, Block)> {
+    let blocks = |change: &KebabName| -> &[(Section, Block)] {
         match store.changes.get(change).map(|dir| &dir.deltas) {
-            Some(Loaded::Read(deltas)) => deltas.blocks.clone(),
-            Some(Loaded::Absent | Loaded::Unread) | None => Vec::new(),
+            Some(Loaded::Read(deltas)) => &deltas.blocks,
+            Some(Loaded::Absent | Loaded::Unread) | None => &[],
         }
     };
-    let can_decide_use = specs_complete(store) && deltas_complete(store);
+    let specs_decided = specs_complete(store);
+    let can_decide_use = specs_decided && deltas_complete(store);
+    // The changes that hold each id, and the ids of each living spec, built once.
+    let held_by: BTreeMap<&ReqId, BTreeSet<&KebabName>> = store
+        .changes
+        .keys()
+        .flat_map(|change| {
+            blocks(change)
+                .iter()
+                .map(move |(_, held)| (&held.id, change))
+        })
+        .fold(BTreeMap::new(), |mut held, (id, change)| {
+            held.entry(id).or_default().insert(change);
+            held
+        });
+    let living_by_context: BTreeMap<&ContextName, BTreeSet<&ReqId>> = store
+        .contexts
+        .iter()
+        .filter_map(|(context, dir)| match &dir.spec {
+            Loaded::Read((_, blocks)) => Some((context, blocks.iter().map(|b| &b.id).collect())),
+            Loaded::Absent | Loaded::Unread => None,
+        })
+        .collect();
     store
         .changes
         .iter()
         .flat_map(|(change, dir)| {
             let path = dir.folder.clone() + "deltas.md";
+            let held_by = &held_by;
+            let living_by_context = &living_by_context;
             blocks(change)
-                .into_iter()
-                .flat_map(|(section, block)| {
+                .iter()
+                .flat_map(move |(section, block)| {
                     let mut found = Vec::new();
                     let at =
                         |rule, message| Finding::new(&path, Problem::at(block.line, rule, message));
@@ -178,9 +202,8 @@ fn delta_ids(store: &Store, defined: &Definitions) -> Vec<Finding> {
                         Section::Added => {
                             let used_elsewhere = defined.contains_key(&block.id)
                                 || store.archived.contains(&block.id)
-                                || store.changes.iter().any(|(other, _)| {
-                                    other != change
-                                        && blocks(other).iter().any(|(_, held)| held.id == block.id)
+                                || held_by.get(&block.id).is_some_and(|changes| {
+                                    changes.iter().any(|other| *other != change)
                                 });
                             if can_decide_use && used_elsewhere {
                                 found.push(at(
@@ -192,8 +215,10 @@ fn delta_ids(store: &Store, defined: &Definitions) -> Vec<Finding> {
                         }
                         Section::Modified | Section::Removed => {
                             if let Some(context) = context
-                                && specs_complete(store)
-                                && !living_has(store, context, &block.id)
+                                && specs_decided
+                                && !living_by_context
+                                    .get(context)
+                                    .is_some_and(|ids| ids.contains(&block.id))
                             {
                                 found.push(at(
                                     Rule::DeltaTarget,
@@ -210,13 +235,6 @@ fn delta_ids(store: &Store, defined: &Definitions) -> Vec<Finding> {
                 .collect::<Vec<_>>()
         })
         .collect()
-}
-
-fn living_has(store: &Store, context: &ContextName, id: &ReqId) -> bool {
-    match store.contexts.get(context).map(|dir| &dir.spec) {
-        Some(Loaded::Read((_, blocks))) => blocks.iter().any(|block| block.id == *id),
-        Some(Loaded::Absent | Loaded::Unread) | None => false,
-    }
 }
 
 /// The ids that a living spec, or the ADDED or MODIFIED section of an open change, defines.

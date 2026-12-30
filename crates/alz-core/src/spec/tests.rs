@@ -1316,3 +1316,83 @@ fn many_scenario_lines_without_a_blank_line_are_read_in_linear_time_and_each_is_
         all.len()
     );
 }
+
+fn deltas_of(blocks: impl Iterator<Item = String>, section: &str) -> String {
+    blocks.fold(
+        format!("# change deltas\n\n## {section}\n\n"),
+        |text, block| text + &block,
+    )
+}
+
+fn added_block(number: u32) -> String {
+    format!(
+        "### REQ-ORD-{number} Item {number}\nWhen a refund is approved, the system shall refund the order total.\n\nScenario: Item {number} (REQ-ORD-{number})\n  Given a paid order\n  When the refund is approved\n  Then the total is refunded\n\n"
+    )
+}
+
+#[test]
+fn many_open_changes_that_add_ids_are_compared_in_time_that_does_not_grow_with_their_square() {
+    let store = (0..3_000_u32).fold(clean(), |store, change| {
+        let first = 1_001_u32.saturating_add(change.saturating_mul(3));
+        store.put(
+            &format!("specs/changes/c{change}/deltas.md"),
+            &deltas_of((first..first.saturating_add(3)).map(added_block), "ADDED"),
+        )
+    });
+    let all = found_within(&store, 8);
+    assert!(
+        !all.iter().any(|finding| finding.ends_with("SPEC112")),
+        "{}",
+        all.len()
+    );
+}
+
+#[test]
+fn many_modified_blocks_are_looked_up_in_the_living_spec_in_time_that_does_not_grow_with_their_square()
+ {
+    let living = (1_001_u32..13_001).map(added_block).collect::<String>();
+    let modified = (1_001_u32..13_001).map(|n| {
+        format!("### REQ-ORD-{n} Item {n}\nBased on: {}\n\nWhen a refund is approved, the system shall refund the order total.\n\nWas: x\n\nScenario: Item {n} (REQ-ORD-{n})\n  Given a paid order\n  When the refund is approved\n  Then the total is refunded\n\n", "a".repeat(40))
+    });
+    let store = clean()
+        .put(
+            "specs/orders/spec.md",
+            &format!("# Orders\n\n## Requirements\n\n{living}"),
+        )
+        .put(
+            "specs/changes/refunds/deltas.md",
+            &deltas_of(modified, "MODIFIED"),
+        );
+    let all = found_within(&store, 8);
+    assert!(
+        !all.iter().any(|finding| finding.ends_with("SPEC131")),
+        "{}",
+        all.len()
+    );
+}
+
+#[test]
+fn a_readme_with_many_rows_is_read_in_time_that_does_not_grow_with_its_square() {
+    let letters = |mut n: u32| -> String {
+        (0..4)
+            .map(|_| {
+                let c = char::from(b'A' + u8::try_from(n % 26).unwrap_or(0));
+                n /= 26;
+                c
+            })
+            .collect()
+    };
+    let rows: String = (0..20_000_u32)
+        .map(|n| format!("| c{n} | {} | c{n}/spec.md | domain-expert |\n", letters(n)))
+        .collect();
+    let readme = format!(
+        "# Specs\n\n| Context | Prefix | Spec | Owner role |\n| --- | --- | --- | --- |\n{rows}"
+    );
+    let store = clean().put("specs/README.md", &readme);
+    let all = found_within(&store, 8);
+    assert!(
+        all.iter().any(|finding| finding.ends_with("SPEC101")),
+        "{}",
+        all.len()
+    );
+}
