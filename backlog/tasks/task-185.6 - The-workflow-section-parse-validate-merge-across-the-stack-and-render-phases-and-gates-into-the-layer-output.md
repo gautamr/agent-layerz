@@ -3,10 +3,11 @@ id: TASK-185.6
 title: >-
   The workflow section: parse, validate, merge across the stack and render
   phases and gates into the layer output
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
+updated_date: '2026-12-30T13:53:00Z'
 labels:
   - area:rust
   - area:spec
