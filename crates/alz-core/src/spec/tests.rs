@@ -1436,3 +1436,15 @@ fn a_sentence_with_a_million_clause_delimiters_and_a_line_of_marker_openers_are_
         found_within(&store, 8);
     }
 }
+
+#[test]
+fn spec102_a_hidden_scenario_folder_is_named_for_a_context_so_the_reserved_names_are_refused() {
+    for reserved in ["changes", "archive", "scenarios"] {
+        let store = clean().put(&format!("specs/scenarios/{reserved}/x.md"), HIDDEN);
+        assert_eq!(
+            with_scenarios(&store),
+            [format!("specs/scenarios/{reserved}/ SPEC102")],
+            "{reserved}"
+        );
+    }
+}

@@ -718,7 +718,7 @@ impl<S: SpecSource> Survey<'_, S> {
                 continue;
             }
             let entry_path = format!("{path}/{}", entry.name);
-            if KebabName::try_from(entry.name.as_str()).is_err() {
+            if ContextName::try_from(entry.name.as_str()).is_err() {
                 self.stray(&entry_path, entry.kind);
                 continue;
             }
