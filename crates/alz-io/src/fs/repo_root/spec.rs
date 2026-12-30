@@ -63,9 +63,9 @@ fn stopped(observed: &Observed) -> SpecKind {
 }
 
 impl SpecSource for SpecReader<'_> {
-    fn list(&mut self, folder: &str, limit: usize) -> Result<Listing, SourceFailure> {
-        let io_failure = |source: io::Error| failure(folder, &source);
-        let handle = match folder_at(self.root, folder.split('/')).map_err(io_failure)? {
+    fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
+        let io_failure = |source: io::Error| failure(folder.as_str(), &source);
+        let handle = match folder_at(self.root, folder.segments()).map_err(io_failure)? {
             Below::Folder(handle) => handle,
             Below::Stop(Observed::Absent) => return Ok(Listing::Missing),
             Below::Stop(other) => return Ok(Listing::NotAFolder(stopped(&other))),
@@ -96,9 +96,9 @@ impl SpecSource for SpecReader<'_> {
         Ok(Listing::Entries(entries))
     }
 
-    fn read(&mut self, file: &str) -> Result<Contents, SourceFailure> {
-        let io_failure = |source: io::Error| failure(file, &source);
-        let segments: Vec<&str> = file.split('/').collect();
+    fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        let io_failure = |source: io::Error| failure(file.as_str(), &source);
+        let segments: Vec<&str> = file.segments().collect();
         let Some((name, parents)) = segments.split_last() else {
             return Ok(Contents::Missing);
         };

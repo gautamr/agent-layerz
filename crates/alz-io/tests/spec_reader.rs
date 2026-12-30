@@ -78,7 +78,7 @@ mod tests {
             .expect("linked");
         let mut reader = world.repository.spec_reader();
         assert_eq!(
-            entries(reader.list("specs", 100).expect("listed")),
+            entries(reader.list(&safe("specs"), 100).expect("listed")),
             vec![
                 ("a.md".to_owned(), EntryKind::File),
                 ("out".to_owned(), EntryKind::Link),
@@ -99,11 +99,11 @@ mod tests {
         }
         let mut reader = world.repository.spec_reader();
         assert!(matches!(
-            reader.list("specs", 3).expect("listed"),
+            reader.list(&safe("specs"), 3).expect("listed"),
             Listing::Entries(found) if found.len() == 3
         ));
         assert!(matches!(
-            reader.list("specs", 2).expect("listed"),
+            reader.list(&safe("specs"), 2).expect("listed"),
             Listing::TooMany
         ));
     }
@@ -125,19 +125,19 @@ mod tests {
             .expect("linked");
         let mut reader = world.repository.spec_reader();
         assert!(matches!(
-            reader.list("specs/missing", 10).expect("listed"),
+            reader.list(&safe("specs/missing"), 10).expect("listed"),
             Listing::Missing
         ));
         assert!(matches!(
-            reader.list("specs/a.md", 10).expect("listed"),
+            reader.list(&safe("specs/a.md"), 10).expect("listed"),
             Listing::NotAFolder(EntryKind::File)
         ));
         assert!(matches!(
-            reader.list("specs/out", 10).expect("listed"),
+            reader.list(&safe("specs/out"), 10).expect("listed"),
             Listing::NotAFolder(EntryKind::Link)
         ));
         assert!(matches!(
-            reader.list("specs/out/deeper", 10).expect("listed"),
+            reader.list(&safe("specs/out/deeper"), 10).expect("listed"),
             Listing::NotAFolder(EntryKind::Link)
         ));
     }
@@ -165,27 +165,29 @@ mod tests {
             .expect("written");
         let mut reader = world.repository.spec_reader();
         assert_eq!(
-            reader.read("specs/ok.md").expect("read"),
+            reader.read(&safe("specs/ok.md")).expect("read"),
             Contents::Text("# Title\n".to_owned())
         );
         assert!(matches!(
-            reader.read("specs/limit.md").expect("read"),
+            reader.read(&safe("specs/limit.md")).expect("read"),
             Contents::Text(text) if text.len() == 1_048_576
         ));
         assert_eq!(
-            reader.read("specs/big.md").expect("read"),
+            reader.read(&safe("specs/big.md")).expect("read"),
             Contents::TooLarge
         );
         assert_eq!(
-            reader.read("specs/binary.md").expect("read"),
+            reader.read(&safe("specs/binary.md")).expect("read"),
             Contents::NotUtf8
         );
         assert_eq!(
-            reader.read("specs/gone.md").expect("read"),
+            reader.read(&safe("specs/gone.md")).expect("read"),
             Contents::Missing
         );
         assert_eq!(
-            reader.read("specs/missing-folder/a.md").expect("read"),
+            reader
+                .read(&safe("specs/missing-folder/a.md"))
+                .expect("read"),
             Contents::Missing
         );
     }
@@ -209,9 +211,12 @@ mod tests {
             .make_link("repo/specs/dir", "../../outside")
             .expect("linked");
         let mut reader = world.repository.spec_reader();
-        assert_eq!(reader.read("specs/file.md").expect("read"), Contents::Link);
         assert_eq!(
-            reader.read("specs/dir/secret.md").expect("read"),
+            reader.read(&safe("specs/file.md")).expect("read"),
+            Contents::Link
+        );
+        assert_eq!(
+            reader.read(&safe("specs/dir/secret.md")).expect("read"),
             Contents::Link
         );
     }
@@ -226,11 +231,11 @@ mod tests {
         world.scratch.make_fifo("repo/specs/pipe.md").expect("made");
         let mut reader = world.repository.spec_reader();
         assert_eq!(
-            reader.read("specs/sub").expect("read"),
+            reader.read(&safe("specs/sub")).expect("read"),
             Contents::NotRegular
         );
         assert_eq!(
-            reader.read("specs/pipe.md").expect("read"),
+            reader.read(&safe("specs/pipe.md")).expect("read"),
             Contents::NotRegular
         );
     }
@@ -266,6 +271,23 @@ mod tests {
         }
     }
 
+    /// A path that could leave the repository cannot be built, so the reader cannot be asked for
+    /// one: the port takes a safe relative path, which has no `..`, `.`, empty or `.git` segment.
+    #[test]
+    fn a_path_with_a_dot_dot_segment_cannot_be_asked_for_so_the_reader_cannot_leave_the_root() {
+        for text in [
+            "..",
+            "specs/../../outside",
+            "../outside/x.md",
+            "specs/./a.md",
+            "specs//a.md",
+            "/etc/passwd",
+            ".git/config",
+        ] {
+            assert!(SafeRelPath::try_from(text).is_err(), "{text}");
+        }
+    }
+
     /// The reader writes nothing: the scratch tree is the same after every call.
     #[test]
     fn reading_leaves_the_tree_as_it_was() {
@@ -276,8 +298,8 @@ mod tests {
             .expect("written");
         let before = alz_test_support::read_tree(world.scratch.path()).expect("read");
         let mut reader = world.repository.spec_reader();
-        reader.list("specs", 10).expect("listed");
-        reader.read("specs/a.md").expect("read");
+        reader.list(&safe("specs"), 10).expect("listed");
+        reader.read(&safe("specs/a.md")).expect("read");
         reader.look(&safe("specs/a.md")).expect("looked");
         assert_eq!(
             alz_test_support::read_tree(world.scratch.path()).expect("read"),

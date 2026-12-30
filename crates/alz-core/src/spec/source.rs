@@ -80,22 +80,24 @@ pub struct SourceFailure {
     pub kind: ErrorKind,
 }
 
-/// Reads the store. A path is a `/`-separated path from the repository root whose segments are
-/// names that passed a grammar of §9.6 or are fixed texts of it.
+/// Reads the store. A path is a [`SafeRelPath`] from the repository root: a `/`-separated path with
+/// no empty, `.`, `..` or `.git` segment, so a reader that opens it segment by segment cannot leave
+/// the repository. The segments the walk asks for are names that passed a grammar of §9.6 or are
+/// fixed texts of it.
 pub trait SpecSource {
     /// Lists the folder at `folder`; `TooMany` when it holds more than `limit` entries.
     ///
     /// # Errors
     ///
     /// [`SourceFailure`] when the operating system fails.
-    fn list(&mut self, folder: &str, limit: usize) -> Result<Listing, SourceFailure>;
+    fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure>;
 
     /// Reads the file at `file`, at most 1048576 bytes.
     ///
     /// # Errors
     ///
     /// [`SourceFailure`] when the operating system fails.
-    fn read(&mut self, file: &str) -> Result<Contents, SourceFailure>;
+    fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure>;
 
     /// Whether `path` names a regular file or a folder, reached without a link.
     ///

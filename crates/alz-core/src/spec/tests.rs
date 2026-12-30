@@ -65,7 +65,8 @@ impl Memory {
 }
 
 impl SpecSource for Memory {
-    fn list(&mut self, folder: &str, limit: usize) -> Result<Listing, SourceFailure> {
+    fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
+        let folder = folder.as_str();
         if let Some(node) = self.nodes.get(folder) {
             return Ok(Listing::NotAFolder(match node {
                 Node::Link => EntryKind::Link,
@@ -103,8 +104,8 @@ impl SpecSource for Memory {
         ))
     }
 
-    fn read(&mut self, file: &str) -> Result<Contents, SourceFailure> {
-        Ok(match self.nodes.get(file) {
+    fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        Ok(match self.nodes.get(file.as_str()) {
             Some(Node::File(text)) => Contents::Text(text.clone()),
             Some(Node::Link) => Contents::Link,
             Some(Node::TooLarge) => Contents::TooLarge,
@@ -128,13 +129,13 @@ impl SpecSource for Memory {
 struct Failing;
 
 impl SpecSource for Failing {
-    fn list(&mut self, _: &str, _: usize) -> Result<Listing, SourceFailure> {
+    fn list(&mut self, _: &SafeRelPath, _: usize) -> Result<Listing, SourceFailure> {
         Err(SourceFailure {
             path: "specs".to_owned(),
             kind: ErrorKind::PermissionDenied,
         })
     }
-    fn read(&mut self, _: &str) -> Result<Contents, SourceFailure> {
+    fn read(&mut self, _: &SafeRelPath) -> Result<Contents, SourceFailure> {
         Ok(Contents::Missing)
     }
     fn look(&mut self, _: &SafeRelPath) -> Result<Presence, SourceFailure> {

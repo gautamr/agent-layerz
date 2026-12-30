@@ -28,7 +28,9 @@ use crate::spec::names::{ContextName, KebabName, ReqId};
 use crate::spec::readme::{self, Contexts};
 use crate::spec::rule::Rule;
 use crate::spec::scenario_file;
-use crate::spec::source::{Contents, EntryKind, ListedEntry, Listing, Presence, SpecSource};
+use crate::spec::source::{
+    Contents, EntryKind, ListedEntry, Listing, Presence, SourceFailure, SpecSource,
+};
 use crate::spec::spec_file::read_spec;
 
 /// The most entries of the store that are listed (spec §9.6 "Read limits").
@@ -200,7 +202,10 @@ impl<S: SpecSource> Survey<'_, S> {
         if self.halted {
             return Ok(Vec::new());
         }
-        match self.source.list(folder, self.remaining)? {
+        let Ok(folder) = SafeRelPath::try_from(folder) else {
+            return Ok(Vec::new());
+        };
+        match self.source.list(&folder, self.remaining)? {
             Listing::Entries(mut found) => {
                 found.sort_by(|a, b| a.name.cmp(&b.name));
                 self.remaining = self.remaining.saturating_sub(found.len());
@@ -244,7 +249,10 @@ impl<S: SpecSource> Survey<'_, S> {
                 if self.halted {
                     return Ok(None);
                 }
-                match self.source.read(path)? {
+                let Ok(file) = SafeRelPath::try_from(path) else {
+                    return Ok(None);
+                };
+                match self.source.read(&file)? {
                     Contents::Text(text) => {
                         self.out.files_read = self.out.files_read.saturating_add(1);
                         Ok(Some(text))
@@ -372,7 +380,13 @@ impl<S: SpecSource> Survey<'_, S> {
     }
 
     fn root(&mut self) -> Result<(), LintError> {
-        let listing = self.source.list("specs", self.remaining)?;
+        let specs = SafeRelPath::try_from("specs").map_err(|_invalid| {
+            LintError::Unreadable(SourceFailure {
+                path: "specs".to_owned(),
+                kind: std::io::ErrorKind::InvalidInput,
+            })
+        })?;
+        let listing = self.source.list(&specs, self.remaining)?;
         let found = match listing {
             Listing::Missing => {
                 self.readme_missing();
