@@ -1080,6 +1080,28 @@ fn spec151_a_link_into_the_hidden_scenarios_from_outside_them_is_a_finding_witho
     );
 }
 
+#[test]
+fn spec151_a_link_that_spells_the_hidden_folder_in_other_case_is_the_same_finding_not_a_missing_file()
+ {
+    // On a file system that ignores case ../../Scenarios/ is the folder; the run must not show
+    // by SPEC150 versus nothing whether a scenario of that name exists.
+    for spelled in [
+        "../../Scenarios/orders/refund-limit.md",
+        "../../Scenarios/orders/none.md",
+    ] {
+        let store = clean().replace(
+            "specs/changes/refunds/proposal.md",
+            "## Why",
+            &format!("See [the scenario]({spelled}).\n## Why"),
+        );
+        assert_eq!(
+            found(&store),
+            ["specs/changes/refunds/proposal.md:4 SPEC151"],
+            "{spelled}"
+        );
+    }
+}
+
 // ---- SPEC160 and the hidden folder ----
 
 #[test]

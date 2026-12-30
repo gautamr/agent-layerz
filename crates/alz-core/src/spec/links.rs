@@ -44,18 +44,51 @@ pub(super) fn resolve(from: &str, target: &str) -> Target {
     }
 }
 
-/// Whether the path lies in `specs/scenarios/`.
+/// Whether the path lies in `specs/scenarios/`, comparing ASCII letters without regard to case as
+/// §4.3 does, so `specs/Scenarios/x.md` is the folder on a file system that ignores case, and a
+/// link to it does not show whether a hidden scenario of that name exists.
 pub(super) fn is_hidden(path: &SafeRelPath) -> bool {
-    path.as_str() == "specs/scenarios" || path.as_str().starts_with("specs/scenarios/")
+    let mut segments = path.segments();
+    segments
+        .next()
+        .is_some_and(|first| first.eq_ignore_ascii_case("specs"))
+        && segments
+            .next()
+            .is_some_and(|second| second.eq_ignore_ascii_case("scenarios"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Target, resolve};
+    use super::{Target, is_hidden, resolve};
     use crate::path::SafeRelPath;
 
     fn inside(text: &str) -> Target {
         Target::Inside(SafeRelPath::try_from(text).expect("a safe path"))
+    }
+
+    #[test]
+    fn the_hidden_scenarios_are_told_by_ascii_case_insensitive_names() {
+        for hidden in [
+            "specs/scenarios",
+            "specs/Scenarios/x.md",
+            "SPECS/SCENARIOS/a/b.md",
+        ] {
+            assert!(
+                is_hidden(&SafeRelPath::try_from(hidden).expect("safe")),
+                "{hidden}"
+            );
+        }
+        for open in [
+            "specs",
+            "specs/scenarios-x/a.md",
+            "specs/orders/scenarios/a.md",
+            "docs/scenarios",
+        ] {
+            assert!(
+                !is_hidden(&SafeRelPath::try_from(open).expect("safe")),
+                "{open}"
+            );
+        }
     }
 
     #[test]
