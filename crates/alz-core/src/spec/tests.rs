@@ -1287,3 +1287,32 @@ fn a_finding_prints_only_ids_paths_and_lines_never_the_text_of_a_file() {
         );
     }
 }
+
+/// Runs `found` and fails when it takes longer than `seconds`: a crafted file must not make the
+/// run slow (spec §9.6 "Untrusted content").
+fn found_within(store: &Memory, seconds: u64) -> Vec<String> {
+    let start = std::time::Instant::now();
+    let all = found(store);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(seconds),
+        "the run took {:?}",
+        start.elapsed()
+    );
+    all
+}
+
+#[test]
+fn many_scenario_lines_without_a_blank_line_are_read_in_linear_time_and_each_is_checked() {
+    let many = "Scenario: x\n".repeat(100_000);
+    let store = clean().replace(
+        "specs/orders/spec.md",
+        "Scenario: Pay an order           (REQ-ORD-001)",
+        &many,
+    );
+    let all = found_within(&store, 20);
+    assert!(
+        all.iter().any(|finding| finding.ends_with("SPEC117")),
+        "{}",
+        all.len()
+    );
+}

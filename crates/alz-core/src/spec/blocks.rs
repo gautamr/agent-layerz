@@ -173,18 +173,32 @@ fn sentence(body: &[Line<'_>]) -> Option<(NonZeroU32, String)> {
     ))
 }
 
-/// The scenarios of a block: each `Scenario:` line with the lines after it up to a blank line.
+/// The scenarios of a block: each `Scenario:` line with the lines after it up to a blank line or
+/// the next `Scenario:` line. Each line belongs to at most one scenario, so the work is linear in
+/// the length of the block.
 fn scenarios<'a, 'l>(body: &'l [Line<'a>]) -> Vec<(&'l Line<'a>, Vec<&'l Line<'a>>)> {
-    body.iter()
+    let starts: Vec<usize> = body
+        .iter()
         .enumerate()
         .filter(|(_, line)| line.text.starts_with("Scenario:"))
-        .map(|(at, line)| {
+        .map(|(at, _)| at)
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .filter_map(|(nth, at)| {
+            let first = body.get(*at)?;
+            let end = starts
+                .get(nth.saturating_add(1))
+                .copied()
+                .unwrap_or(body.len());
             let steps = body
+                .get(at.saturating_add(1)..end)
+                .unwrap_or_default()
                 .iter()
-                .skip(at.saturating_add(1))
                 .take_while(|step| !step.is_blank())
                 .collect();
-            (line, steps)
+            Some((first, steps))
         })
         .collect()
 }

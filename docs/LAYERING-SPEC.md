@@ -4606,7 +4606,8 @@ the system and not the user, whether the response asks for one behaviour, and wh
 concrete are for the spec-review agent; alz does not judge meaning.
 
 **Scenarios.** A scenario starts at a line of a requirement block that starts with `Scenario:`, and
-its steps are the lines after it up to the first blank line or the end of the block. It is well
+its steps are the lines after it up to the first blank line, the next line that starts with
+`Scenario:` or the end of the block, so a line belongs to one scenario at most. It is well
 formed (SPEC117) when its name, the text after `Scenario:` without a trailing tag, is not empty;
 each step starts, after white space, with `Given `, `When `, `Then ` or `And `; it has at least one
 Given, exactly one When and at least one Then, in that order, with each `And` continuing the Given
