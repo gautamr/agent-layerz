@@ -1675,7 +1675,7 @@ fn spec150_links_that_overlap_are_one_link_and_a_target_over_4096_bytes_names_no
     // Each `](` used to start a target of its own, so the targets together were as long as the
     // square of the line. They are disjoint now, and a long one is SPEC150 without a lookup.
     for (opener, closer) in [("](a/", ")"), ("](<a/", ">)")] {
-        let store = long_link_line(opener, closer, 20_000);
+        let store = long_link_line(opener, closer, 200_000);
         let all = found_within(&store, 8);
         assert_eq!(all, ["specs/payments/spec.md:13 SPEC150"], "{opener}");
     }

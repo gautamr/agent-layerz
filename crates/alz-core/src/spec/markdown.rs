@@ -230,6 +230,19 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_openers_make_one_target_and_not_one_for_each_opener() {
+        assert_eq!(link_targets("[](a/](a/)"), ["a/](a/"]);
+        assert_eq!(link_targets("[](<a/](<a/>)"), ["a/](<a/"]);
+        // After the first target ends, the next opener is a link of its own.
+        assert_eq!(link_targets("[](a/) [](b/)"), ["a/", "b/"]);
+        assert_eq!(link_targets("[](<a/>)[](<b/>)"), ["a/", "b/"]);
+        // Target lengths add up to no more than the line.
+        let line = format!("[{}{}", "](a/".repeat(5_000), ")");
+        let total: usize = link_targets(&line).iter().map(|target| target.len()).sum();
+        assert!(total <= line.len(), "{total}");
+    }
+
+    #[test]
     fn only_a_relative_target_is_a_link_to_check() {
         let found = link_targets(
             "[a](x.md) [b](https://x.test/y) [c](#top) ![d](<img one.png>) [e](mailto:a@b.test) [f](../g.md#h \"t\") [g](broken",
