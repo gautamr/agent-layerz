@@ -7,6 +7,7 @@ status: To Do
 assignee:
   - '@release-engineer'
 created_date: '2026-12-25T15:17:00Z'
+updated_date: '2026-12-30T14:30:00Z'
 labels:
   - area:release
 dependencies:
@@ -35,3 +36,9 @@ The client hub pilot moves from layer content to tool checks once a release carr
 - [ ] #2 The release notes say what each spec rule blocks, by rule id
 - [ ] #3 The release version is recorded in this task and reported to the personal-layer board
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Release gate from the TASK-185.6 review: the personal layer must ship locked: [hidden_scenarios, gates.spec.owner, gates.plan.owner] before alz is released with the workflow section. Without those locks a repository layer can weaken the owner gates or set hidden_scenarios.main_session silently when no earlier layer set the key.
+<!-- SECTION:NOTES:END -->

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T14:16:00Z'
+updated_date: '2026-12-30T14:30:00Z'
 labels:
   - area:rust
   - area:spec
@@ -55,4 +55,6 @@ Spec ambiguities decided (all recorded in LAYERING-SPEC 7.15):
 7. Merge errors and warnings use the code workflow; schema errors use layer, as 5.1 says. The workflow row was added to the 10.1 merge table.
 
 Left open: hooks (TASK-185.7/185.9), gate records, review schema and merge (TASK-56.1 to 56.4); a fuzz target for the section was not added (it is read by the existing layer.yaml parser).
+
+Review follow-ups done: the AGENTS.md header names each layer.yaml once; the spec says a repository sets only workflow.review once TASK-56.2 lifts the refusal; the personal layer locks the prefix hidden_scenarios (readers and main_session, a lock error is tested); tests pin the repeated-value setter, the stale first-layer override, the reorder-keeps-earlier case and the doctor order, exit code and silence about reasons; doctor names go through the same stripping as diagnostics; settle moved to effective/settle.rs. Release gate recorded in TASK-185.12.
 <!-- SECTION:NOTES:END -->
