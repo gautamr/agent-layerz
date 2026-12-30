@@ -3582,9 +3582,11 @@ as it locks hooks (§7.5) and deny rules (§7.6).
 **Two parts.** The effective workflow has two parts, which take effect separately. The *gates*
 (`gates`, `hidden_scenarios` and `edits`) take effect when some layer sets a key of one of them; the
 *review* takes effect when some layer sets a key of `review`. A part that no layer sets adds nothing
-to the output, and the spec commands then use the defaults above. So a repository without a spec
-store, such as a tool's own repository, sets only `workflow.review`, and a stack without `workflow`
-builds the same bytes as before.
+to the output, and the spec commands then use the defaults above. A stack without `workflow`
+builds the same bytes as before. A repository without a spec store, such as a tool's own
+repository, will set only `workflow.review`; that becomes possible when TASK-56.2 builds the
+`review` schema and lifts the refusal described under "The section", and until then such a
+repository sets no `workflow`.
 
 **Rendering.** (Built, TASK-185.6.) For each part that takes effect, the build appends a generated
 Workflow section to `AGENTS.md`, after the Project memory section (§7.14) and before the generated
