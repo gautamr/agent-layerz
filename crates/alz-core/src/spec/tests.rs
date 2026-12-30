@@ -1396,3 +1396,19 @@ fn a_readme_with_many_rows_is_read_in_time_that_does_not_grow_with_its_square() 
         all.len()
     );
 }
+
+#[test]
+fn a_line_of_a_million_link_openers_is_read_in_linear_time() {
+    // Each of these made the old reader search the rest of the line again: no `>`, no `)`, no
+    // white space after the openers.
+    let angle = "[a](<".repeat(200_000);
+    let plain = format!("[a]{}", "(".repeat(500_000));
+    let openers = "[](".repeat(300_000);
+    for line in [angle, plain, openers] {
+        let store = clean().put(
+            "specs/orders/spec.md",
+            &format!("# Orders\n\n## Requirements\n\n### REQ-ORD-001 Order total\nWhen the customer pays, the system shall send a receipt.\n\n{line}\n"),
+        );
+        found_within(&store, 8);
+    }
+}

@@ -127,23 +127,67 @@ fn has_scheme(target: &str) -> bool {
 /// The targets of the inline links `[text](target)` of a line that are checked: those that start
 /// neither with a scheme nor with `#`. An image's target counts as a link's. The target is
 /// `<...>` or the text up to the first white space or `)`, and a `)` must follow.
+///
+/// One pass from left to right: the first `[`, the last `)` and the next stop after each match are
+/// kept, and a search for a stop starts where the last one ended, so the work is linear in the length
+/// of the line.
 pub(super) fn link_targets(text: &str) -> Vec<&str> {
+    let first_open = text.find('[');
+    let last_close = text.rfind(')');
+    let mut angle = Forward::new(|c| c == '>');
+    let mut stop = Forward::new(|c| c.is_whitespace() || c == ')');
     text.match_indices("](")
-        .filter(|(at, _)| text.get(..*at).is_some_and(|before| before.contains('[')))
+        .filter(|(at, _)| first_open.is_some_and(|open| open < *at))
         .filter_map(|(at, found)| {
-            let after = text.get(at.saturating_add(found.len())..)?;
-            let (target, rest) = if let Some(inner) = after.strip_prefix('<') {
-                inner.split_once('>')?
+            let from = at.saturating_add(found.len());
+            let (target, rest_from) = if text.get(from..)?.starts_with('<') {
+                let start = from.saturating_add(1);
+                let end = angle.at_or_after(text, start)?;
+                (text.get(start..end)?, end.saturating_add(1))
             } else {
-                let end = after
-                    .find(|c: char| c.is_whitespace() || c == ')')
-                    .unwrap_or(after.len());
-                after.split_at_checked(end)?
+                let end = stop.at_or_after(text, from).unwrap_or(text.len());
+                (text.get(from..end)?, end)
             };
-            rest.contains(')').then_some(target)
+            last_close
+                .is_some_and(|close| close >= rest_from)
+                .then_some(target)
         })
         .filter(|target| !target.starts_with('#') && !has_scheme(target))
         .collect()
+}
+
+/// A search for the next character that satisfies a test, from positions that only grow: a result
+/// still ahead of the position is reused, so no part of the text is searched twice.
+struct Forward<F> {
+    found: Option<usize>,
+    exhausted: bool,
+    test: F,
+}
+
+impl<F: Fn(char) -> bool> Forward<F> {
+    const fn new(test: F) -> Self {
+        Self {
+            found: None,
+            exhausted: false,
+            test,
+        }
+    }
+
+    fn at_or_after(&mut self, text: &str, from: usize) -> Option<usize> {
+        if let Some(found) = self.found.filter(|found| *found >= from) {
+            return Some(found);
+        }
+        if self.exhausted {
+            return None;
+        }
+        let found = text
+            .get(from..)
+            .and_then(|rest| rest.find(|c| (self.test)(c)))
+            .map(|at| from.saturating_add(at));
+        self.exhausted = found.is_none();
+        self.found = found;
+        found
+    }
 }
 
 #[cfg(test)]
