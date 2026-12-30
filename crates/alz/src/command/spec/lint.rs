@@ -93,6 +93,12 @@ fn print(report: &Report, stdout: &mut impl Write, stderr: &mut impl Write) -> u
         .and_then(|()| stdout.flush());
     match summarised {
         Ok(()) => printed,
-        Err(_unwritable) => printed.max(1),
+        Err(failure) => {
+            // An unwritable output is a condition of the environment: exit 1, not 70, which
+            // decision-26 keeps for a bug in alz. If standard error is the broken stream there is
+            // nowhere left to say so, and the exit code still does.
+            writeln!(stderr, "alz: cannot write its output: {failure}").unwrap_or_default();
+            printed.max(1)
+        }
     }
 }
