@@ -1759,3 +1759,34 @@ fn spec151_a_link_that_folds_to_the_hidden_folder_on_a_unicode_folding_file_syst
         );
     }
 }
+
+#[test]
+fn one_finding_of_each_rule_is_made_for_a_line_however_many_links_and_markers_it_holds() {
+    let broken = "[](a)".repeat(2_000);
+    let markers = "[NEEDS CLARIFICATION: x]".repeat(2_000);
+    let store = clean().replace(
+        "specs/changes/refunds/proposal.md",
+        "## Why",
+        &format!("{broken} {markers}\n## Why"),
+    );
+    let mut source = store;
+    let report = lint(&mut source, &LintOptions::default()).expect("readable");
+    let keys: Vec<(&str, Option<u32>, &str)> = report
+        .findings()
+        .iter()
+        .map(|finding| {
+            (
+                finding.path(),
+                finding.line().map(std::num::NonZeroU32::get),
+                finding.rule().as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("specs/changes/refunds/proposal.md", Some(4), "SPEC120"),
+            ("specs/changes/refunds/proposal.md", Some(4), "SPEC150"),
+        ]
+    );
+}

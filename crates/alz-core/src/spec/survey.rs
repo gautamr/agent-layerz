@@ -316,7 +316,9 @@ impl<S: SpecSource> Survey<'_, S> {
     /// The markers of a file: each one that is not well formed is SPEC120, and the open ones are
     /// kept for the summary and for the gates.
     fn markers(&mut self, path: &str, lines: &[Line<'_>]) {
-        let found = scan_markers(lines);
+        let mut found = scan_markers(lines);
+        // The lines are in order, so one finding for each line is what is left after this.
+        found.malformed.dedup();
         found.malformed.iter().for_each(|line| {
             self.push(
                 path,
@@ -345,11 +347,19 @@ impl<S: SpecSource> Survey<'_, S> {
     ) -> Result<(), LintError> {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         for line in unfenced(lines) {
+            // At most one finding of each rule for a line, as the findings are produced, so the
+            // memory used does not grow with the number of links on a line.
+            let mut hidden_shown = false;
+            let mut broken_shown = false;
             for target in link_targets(line.text) {
                 let broken = match resolve_within_limit(folder, target) {
                     Target::Root => false,
                     Target::Outside => true,
                     Target::Inside(inside) if is_hidden(&inside) && !inside_hidden => {
+                        if hidden_shown {
+                            continue;
+                        }
+                        hidden_shown = true;
                         self.push(
                             path,
                             Problem::at(
@@ -365,9 +375,12 @@ impl<S: SpecSource> Survey<'_, S> {
                     {
                         true
                     }
-                    Target::Inside(inside) => self.look(inside)? == Presence::Absent,
+                    Target::Inside(inside) => {
+                        !broken_shown && self.look(inside)? == Presence::Absent
+                    }
                 };
-                if broken {
+                if broken && !broken_shown {
+                    broken_shown = true;
                     self.push(
                         path,
                         Problem::at(
