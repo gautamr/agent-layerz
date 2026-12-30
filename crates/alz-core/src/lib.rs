@@ -31,6 +31,7 @@ pub mod render;
 pub mod scaffold;
 pub mod schema;
 pub mod secret;
+pub mod spec;
 pub mod stack;
 pub mod target;
 mod untrusted_text;
