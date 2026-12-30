@@ -4805,7 +4805,11 @@ followed by one line `  <path>: <k> open clarification markers` for each file wi
 several lines gives one finding, because a finding is one (path, line, rule) at most. A `specs/`
 that is missing is SPEC101 at `specs/README.md`. `--change <id>` keeps the findings in
 `specs/changes/<id>/`, in `specs/README.md` and at `specs/`, and those of the gate rules, and counts
-only that folder's open markers; an `<id>` that is not a kebab-case name, one that names no open
+only that folder's open markers. It also keeps SPEC102 and SPEC901 to SPEC904 wherever they are,
+except in the files of another open change other than its `deltas.md`, because a rule of the change
+needs the living specs, the other changes' `deltas.md` and the archive, and is undecided without
+them: a file that is not read fails the run through its own finding (§9.6 "Read limits"), so a
+change run never passes having checked nothing; an `<id>` that is not a kebab-case name, one that names no open
 change, a `--gate` without `--change` and a gate that is not one of `sources`, `spec`, `contract`,
 `plan`, `build`, `verify` and `release` are usage errors (exit 2, nothing on standard output). A store
 that the operating system refuses to list or read (permission denied, say) ends the run with the

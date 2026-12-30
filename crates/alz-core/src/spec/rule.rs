@@ -77,6 +77,16 @@ pub enum Rule {
 }
 
 impl Rule {
+    /// Whether the rule is about a file or entry that could not be read or is not part of the
+    /// layout, so a rule that needs it cannot be decided (SPEC102 and SPEC901 to SPEC904).
+    #[must_use]
+    pub const fn is_unread_or_stray(self) -> bool {
+        matches!(
+            self,
+            Self::StoreLayout | Self::Link | Self::TooLarge | Self::NotUtf8 | Self::TooManyEntries
+        )
+    }
+
     /// The id as printed in a finding, such as `SPEC114`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

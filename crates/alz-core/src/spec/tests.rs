@@ -1508,3 +1508,47 @@ fn spec102_a_hidden_scenario_folder_is_named_for_a_context_so_the_reserved_names
         );
     }
 }
+
+fn in_change_x_gate_spec(store: &Memory) -> Vec<String> {
+    run(
+        store,
+        &LintOptions {
+            scope: Some(Scope {
+                change: change("refunds"),
+                gate: Some(Gate::Spec),
+            }),
+            ..LintOptions::default()
+        },
+    )
+}
+
+#[test]
+fn a_change_run_fails_on_a_file_a_rule_of_the_change_needs_and_cannot_read() {
+    // The living spec the change's rules compare with is a link, too large, or not UTF-8: the
+    // rules that need it are undecided, so its own finding must fail the run.
+    for (node, rule) in [
+        (Node::Link, "SPEC901"),
+        (Node::TooLarge, "SPEC902"),
+        (Node::NotUtf8, "SPEC903"),
+    ] {
+        let store = clean().node("specs/orders/spec.md", node);
+        assert_eq!(
+            in_change_x_gate_spec(&store),
+            [format!("specs/orders/spec.md {rule}")],
+            "{rule}"
+        );
+    }
+    // A stray entry in a context folder is kept too. Of another open change only its deltas.md is
+    // needed (SPEC112 compares the ids of every open change), so its proposal is not.
+    let store = clean()
+        .put("specs/orders/notes.md", "x")
+        .node("specs/changes/other/deltas.md", Node::Link)
+        .node("specs/changes/other/proposal.md", Node::Link);
+    assert_eq!(
+        in_change_x_gate_spec(&store),
+        [
+            "specs/changes/other/deltas.md SPEC901",
+            "specs/orders/notes.md SPEC102"
+        ]
+    );
+}
