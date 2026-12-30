@@ -4447,9 +4447,12 @@ history. It guards against drift by people and agents who follow the rules, and 
 boundary: whoever can change the docs can change `docs` in `layer.yaml`, and the review of the
 change sees both.
 
-### 9.6 Spec rules (planned)
+### 9.6 Spec rules (lint built; trace, archive and contract planned)
 
-Planned (TASK-185.2 to TASK-185.5; decision-57, decision-58); nothing here is built. A product's
+`alz spec lint` is built (TASK-185.2; decision-57, decision-58): the layout, the grammars, the
+lint rules SPEC1xx, the read limits SPEC9xx and the findings below. `alz spec trace`,
+`alz spec archive`, the contract check and the workflow section (§7.15) are planned (TASK-185.3 to
+TASK-185.7); where a paragraph describes them, nothing of it is built. A product's
 behaviour is written down as requirements in a *spec store*: one living capability spec per bounded context,
 changed only through *change folders* whose ADDED, MODIFIED and REMOVED deltas merge into it when
 the change is archived. The personal layer's gr-spec skill and its companions (spec-from-sources,
@@ -4775,12 +4778,13 @@ producing repository's pull request are decided by TASK-185.5 and written here.
 trace or the contract check reads, is read only when it is a regular file of at most 1048576 bytes, through a
 handle opened without following a link. A link (a symbolic link, or on Windows any reparse point)
 is SPEC901 and is not followed; a larger file is SPEC902 and is not read; a file that is not valid
-UTF-8 is SPEC903. The store is listed up to 10000 entries; past that the rest is not read, and
-SPEC904 names `specs/`. A file that is not read leaves the rules that need it undecided, and its
+UTF-8 is SPEC903. The store is listed up to 10000 entries in all, counted as the folders are listed in the order of
+their paths; a folder whose listing does not fit in what is left is not read at all, SPEC904
+names `specs/`, and nothing after it is read, so the same store gives the same findings. A file that is not read leaves the rules that need it undecided, and its
 own finding fails the run. Lines have no limit of their own.
 
-**Findings.** Each finding is a diagnostic of §10.1 with the code `spec`, which joins the table of
-§10.1 when TASK-185.2 builds it: `<level> [spec] <path>:<line>: <rule> <message>` for a line, and
+**Findings.** Each finding is a diagnostic of §10.1 with the code `spec`, which is in the table of
+§10.1: `<level> [spec] <path>:<line>: <rule> <message>` for a line, and
 `<level> [spec] <path>: <rule> <message>` for a whole file or a folder, whose path ends in `/`.
 `<path>` is the path from the repository root with `/` between segments on every platform, stripped
 (class 1). A rule is an error unless the catalogue calls it a warning. Findings are sorted by path
@@ -4790,6 +4794,27 @@ numbers, paths (a report's recorded paths among them, stripped), and ids and nam
 grammars above; the messages are part of the
 contract only where this section quotes them. Each command exits 0 when it found no error, warnings
 included, 1 on any error, 2 for a usage error, and 70 on an internal failure (§10.1).
+
+Built for `alz spec lint` (TASK-185.2): the findings go to standard error, and the summary
+`spec lint: <n> files read, <e> findings, <m> open clarification markers` (`finding` and `marker` when
+the number is 1; `<n>` counts the files of the store that were read) goes to standard output,
+followed by one line `  <path>: <k> open clarification markers` for each file with an open marker
+(§9.6 "The clarification marker"). The summary says nothing about hidden scenarios, so without
+`--scenarios` it shows no scenario name. A rule that finds the same problem in a whole file on
+several lines gives one finding, because a finding is one (path, line, rule) at most. A `specs/`
+that is missing is SPEC101 at `specs/README.md`. `--change <id>` keeps the findings in
+`specs/changes/<id>/`, in `specs/README.md` and at `specs/`, and those of the gate rules, and counts
+only that folder's open markers; an `<id>` that is not a kebab-case name, one that names no open
+change, a `--gate` without `--change` and a gate that is not one of `sources`, `spec`, `contract`,
+`plan`, `build`, `verify` and `release` are usage errors (exit 2, nothing on standard output). A store
+that the operating system refuses to list or read (permission denied, say) ends the run with the
+error `spec` at the path, `cannot be read: <cause>`, no rule id and exit 1. `.gitkeep` is ignored when
+it is a regular file; a link anywhere in the layout is SPEC901 and any other entry outside it is
+SPEC102. A broken `## ADDED`, `## MODIFIED` or `## REMOVED` block in an archived change is read only
+for the ids it uses (SPEC112). SPEC111, SPEC112, SPEC131 and SPEC144 are not decided while a file
+they need was not read. SPEC113 is not decided while `specs/README.md` has no usable context
+table. The images of a link count as links (SPEC150), code spans are not skipped, and SPEC151 is
+raised whether or not `--scenarios` is given, without looking at the folder.
 
 **Rule catalogue.** A rule keeps its id while it exists, a retired id is never given to another
 rule, and a new rule gets a new id. SPEC1xx are the lint rules (TASK-185.2), SPEC2xx the trace
@@ -4894,7 +4919,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 |---|---|
 | `alz update [<layer>]` | *Planned (TASK-99).* Re-resolve refs to the newest matching versions and rebuild. |
 | `alz publish` | *Planned (TASK-100).* Lint, then tag `v<version>` on a layer repo (no push without `--push`). |
-| `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | *Planned (TASK-185.2; decision-57).* Check the spec store of this repository (§9.6) and print each finding as `<path>:<line>` with its rule id. `--change` checks one open change, `--gate` adds the rules of that gate (§7.15), and `--scenarios` also reads the hidden scenarios. Reads only the repository, writes nothing, never fetches and starts no process. Exits 0 when it found no error (warnings included), 1 on any error, 2 for a usage error. |
+| `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | *Built (TASK-185.2; decision-57).* Check the spec store of this repository (§9.6) and print each finding as `<path>:<line>` with its rule id. `--change` checks one open change, `--gate` adds the rules of that gate (§7.15), and `--scenarios` also reads the hidden scenarios. Reads only the repository, writes nothing, never fetches and starts no process. Exits 0 when it found no error (warnings included), 1 on any error, 2 for a usage error. |
 | `alz spec trace [--change <id> [--gate plan\|verify]] [--report <path>]… [--scenarios]` | *Planned (TASK-185.4).* Reads only the repository it runs in. In a repository without a spec store, print its trace report as JSON: the ids its tests, contract and journeys name. In the repository that holds the store, combine the store, the board, its own sources and each `--report` file inside it into how the change's requirements are covered by tasks, tests, contract operations, journeys and, with `--scenarios`, hidden scenarios, as JSON and Markdown (§9.6 "Trace"); with `--gate`, fail when a measure is below the gate's threshold (§7.15). Exits as `alz spec lint` does. |
 | `alz spec archive <id> [--dry-run]` | *Planned (TASK-185.3).* Merge the change's deltas into the living specs and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Exits as `alz spec lint` does. |
 
@@ -5032,6 +5057,7 @@ How values print in these messages:
 | `claude-agent` | error | an agent with an empty tools list, whose model is not a Claude model value, or with a native whole number beyond 64 bits, which alz cannot write (§8.1) |
 | `memory-migrate` | warning | with `memory.id` set, an account folder whose `projects/<key>/memory/` for this repository holds `*.md` names that the project store lacks; in `alz build` and `alz doctor`, never `alz check` (§7.14 "Detecting unmigrated memory") |
 | `memory-migrate` | error | `alz memory migrate` refuses (no person at a terminal, no `memory.id`, a cache miss, a key or store it cannot use, a plan that changed) or stops after a write failed (§7.14 "Moving existing memory") |
+| `spec` | error | a finding of `alz spec lint` (§9.6 "Findings"), each at `<path>` or `<path>:<line>` with its rule id; or, with no rule id, the spec store that the operating system cannot read |
 | `memory-use` | error | `alz memory use` refuses: no repository here, a `layer.yaml` that cannot be used, or no `memory.id`, so there is no project store (§7.14 "Memory mode") |
 | `claude-memory` | warning | a layer that sets `block_reads_outside` while the manifest sets `memory`: Claude then neither loads nor saves memory in the project store (§7.14) |
 | `tool-scope` | warning | an agent tool with a scope, which Claude cannot keep (§8.1) |
