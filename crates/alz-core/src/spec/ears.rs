@@ -51,21 +51,38 @@ fn only_shall(text: &str) -> Option<usize> {
 
 /// The clauses before the main clause: the first one by its leading keyword, the others where
 /// `, while `, `, when ` and `, if ` begin.
+///
+/// The next place of each delimiter is kept, and a delimiter is searched for again only when the
+/// text has gone past its last place, so every part of the text is searched once for each delimiter.
 fn clauses(preceding: &str) -> Option<Vec<(Keyword, &str)>> {
-    let (first, mut rest) = leading_keyword(preceding)?;
+    let (first, rest) = leading_keyword(preceding)?;
+    let mut cursor = preceding.len().saturating_sub(rest.len());
     let mut keyword = first;
     let mut found = Vec::new();
+    // For each delimiter: where it was found at or after the cursor, and whether none is left.
+    let mut places: [(Option<usize>, bool); 3] = [(None, false); 3];
     loop {
         let next = DELIMITERS
             .iter()
-            .filter_map(|(delimiter, next)| rest.find(delimiter).map(|at| (at, *delimiter, *next)))
-            .min_by_key(|(at, _, _)| *at);
+            .zip(places.iter_mut())
+            .filter_map(|((delimiter, next), (at, exhausted))| {
+                if at.is_none_or(|place| place < cursor) && !*exhausted {
+                    *at = preceding
+                        .get(cursor..)
+                        .and_then(|text| text.find(delimiter))
+                        .map(|place| place.saturating_add(cursor));
+                    *exhausted = at.is_none();
+                }
+                at.filter(|place| *place >= cursor)
+                    .map(|place| (place, *delimiter, *next))
+            })
+            .min_by_key(|(place, _, _)| *place);
         if let Some((at, delimiter, next_keyword)) = next {
-            found.push((keyword, rest.get(..at)?));
-            rest = rest.get(at.saturating_add(delimiter.len())..)?;
+            found.push((keyword, preceding.get(cursor..at)?));
+            cursor = at.saturating_add(delimiter.len());
             keyword = next_keyword;
         } else {
-            found.push((keyword, rest));
+            found.push((keyword, preceding.get(cursor..)?));
             return Some(found);
         }
     }
