@@ -8,6 +8,7 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ### Added
 
+- A layer's `layer.yaml` accepts a `workflow` section: the seven gates of a change with their agents, checks, owner approval and coverage thresholds, who may read hidden scenarios, and what a code edit under an unapproved change does. `alz lint` validates it and reports the merge across the stack (a looser value needs an entry in `overrides`, a `locked` key can only be tightened); `alz build` writes a Workflow section into `AGENTS.md` and `alz doctor` shows the effective workflow and the layer of each value. A stack that sets it changes the generated `AGENTS.md`, so it needs this release; the `review` key and the hooks come later (decision-58, TASK-185.6).
 - The repository's `layer.yaml` accepts a `docs` section, which `alz lint` validates; the checks it turns on come with `alz check docs`, so nothing is checked yet and a layer's `layer.yaml` still refuses `docs` (decision-55, TASK-180.2).
 - Each release now also carries Debian/Ubuntu packages (`alz_<version>_amd64.deb`,
   `alz_<version>_arm64.deb`) and Fedora/RHEL packages (`alz-<version>-1.x86_64.rpm`,

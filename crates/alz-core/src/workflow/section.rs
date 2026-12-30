@@ -52,9 +52,7 @@ fn edits_line(edits: Edits) -> &'static str {
         Edits::Off => {
             "- Code edits under a task whose change has not passed the spec gate: not checked."
         }
-        Edits::Warn => {
-            "- Code edits under a task whose change has not passed the spec gate: warn."
-        }
+        Edits::Warn => "- Code edits under a task whose change has not passed the spec gate: warn.",
         Edits::Block => {
             "- Code edits under a task whose change has not passed the spec gate: refused."
         }

@@ -183,11 +183,7 @@ fn lint_stack(
                         .map_or_else(Diagnostics::new, |stack| workflow::of_stack(stack).1);
                     Outcome {
                         summary: Some(joined(report.names())),
-                        diagnostics: report
-                            .diagnostics()
-                            .clone()
-                            .merge(guarded)
-                            .merge(workflow),
+                        diagnostics: report.diagnostics().clone().merge(guarded).merge(workflow),
                     }
                 }
             }

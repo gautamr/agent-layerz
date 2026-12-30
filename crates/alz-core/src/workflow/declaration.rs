@@ -232,8 +232,8 @@ fn coverage(gate: Gate, section: &Section<'_>) -> Checked<BTreeMap<Measure, Perc
     section.node("coverage").map_or_else(
         || Ok(BTreeMap::new()),
         |node| {
-            let coverage = Section::new(node, section.field_path("coverage"))
-                .map_err(SchemaErrors::from)?;
+            let coverage =
+                Section::new(node, section.field_path("coverage")).map_err(SchemaErrors::from)?;
             let known: Vec<&str> = gate.measures().iter().map(|measure| measure.id()).collect();
             zip(
                 unknown_fields(&coverage, &known),
@@ -250,7 +250,9 @@ fn coverage(gate: Gate, section: &Section<'_>) -> Checked<BTreeMap<Measure, Perc
                                             SchemaError::refused(
                                                 coverage.field_path(measure.id()),
                                                 refusal.into(),
-                                                coverage.node(measure.id()).map_or(coverage.at(), Node::at),
+                                                coverage
+                                                    .node(measure.id())
+                                                    .map_or(coverage.at(), Node::at),
                                             )
                                             .into()
                                         })
@@ -292,7 +294,8 @@ fn gates(section: &Section<'_>) -> Checked<Option<BTreeMap<Gate, GateDeclaration
     section
         .node("gates")
         .map(|node| {
-            let gates = Section::new(node, section.field_path("gates")).map_err(SchemaErrors::from)?;
+            let gates =
+                Section::new(node, section.field_path("gates")).map_err(SchemaErrors::from)?;
             let ids: Vec<&str> = Gate::ALL.iter().map(|gate| gate.id()).collect();
             zip(
                 unknown_fields(&gates, &ids),
@@ -359,12 +362,8 @@ fn locked(section: &Section<'_>) -> Checked<Vec<LockedPath>> {
     )
 }
 
-/// The reason of an override entry: checked and dropped.
+/// The reason of an override entry: checked and dropped, since alz never prints it.
 fn reason(entry: &Section<'_>) -> Checked<()> {
-    require_reason(entry).map(|()| ())
-}
-
-fn require_reason(entry: &Section<'_>) -> Checked<()> {
     let at = entry.node("reason").map_or(entry.at(), Node::at);
     entry
         .text("reason")
@@ -391,7 +390,11 @@ fn require_reason(entry: &Section<'_>) -> Checked<()> {
 
 /// One entry of `overrides`: the setting and its index. The key's position is kept for the report
 /// of a key that an earlier entry names.
-fn override_entry(index: usize, path: KeyPath, node: &Node) -> Checked<(OverrideEntry, KeyPath, crate::diagnostic::Position)> {
+fn override_entry(
+    index: usize,
+    path: KeyPath,
+    node: &Node,
+) -> Checked<(OverrideEntry, KeyPath, crate::diagnostic::Position)> {
     let entry = Section::new(node, path).map_err(SchemaErrors::from)?;
     zip3(
         unknown_fields(&entry, &["key", "reason"]),
@@ -420,19 +423,22 @@ fn overrides(section: &Section<'_>) -> Checked<Vec<OverrideEntry>> {
                 .into_iter()
                 .enumerate()
                 .map(|(index, (path, node))| override_entry(index, path, node)))?;
-            let repeated = entries.iter().enumerate().filter_map(|(place, (entry, path, at))| {
-                entries
-                    .iter()
-                    .take(place)
-                    .any(|(earlier, _, _)| earlier.setting == entry.setting)
-                    .then(|| {
-                        SchemaError::refused(
-                            path.clone(),
-                            WorkflowRefusal::OverrideRepeated.into(),
-                            *at,
-                        )
-                    })
-            });
+            let repeated = entries
+                .iter()
+                .enumerate()
+                .filter(|(place, (entry, _, _))| {
+                    entries
+                        .iter()
+                        .take(*place)
+                        .any(|(earlier, _, _)| earlier.setting == entry.setting)
+                })
+                .map(|(_, (_, path, at))| {
+                    SchemaError::refused(
+                        path.clone(),
+                        WorkflowRefusal::OverrideRepeated.into(),
+                        *at,
+                    )
+                });
             SchemaErrors::from_vec(repeated.collect()).map_or_else(
                 || Ok(entries.iter().map(|(entry, _, _)| *entry).collect()),
                 Err,

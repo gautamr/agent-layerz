@@ -1,0 +1,9 @@
+name: client
+kind: client
+visibility: private
+version: 0.1.0
+workflow:
+  gates:
+    contract: { agents: [api-architect], checks: [api-review] }
+    build: { agents: [backend-engineer, frontend-engineer] }
+  edits: block

@@ -10,7 +10,9 @@ use crate::item::AgentName;
 use crate::layer::LayerName;
 use crate::merge::{OrderedSet, Origin};
 use crate::untrusted_text::Stripped;
-use crate::workflow::declaration::{AgentEdit, OverrideEntry, WorkflowDeclaration};
+use crate::workflow::declaration::{
+    AgentEdit, GateDeclaration, OverrideEntry, WorkflowDeclaration,
+};
 use crate::workflow::edits::Edits;
 use crate::workflow::gate::{Gate, Measure};
 use crate::workflow::percent::Percent;
@@ -214,12 +216,8 @@ fn settle<T: Strength + Clone>(
         }
     };
     match (direction, turn.lock_of(setting), cell.set_by.clone()) {
-        (Direction::Same, _, _) => {
-            accept(cell, true, proposed);
-            Verdict::quiet()
-        }
-        (Direction::Tighter, _, _) => {
-            accept(cell, false, proposed);
+        (Direction::Same | Direction::Tighter, _, _) => {
+            accept(cell, direction == Direction::Same, proposed);
             Verdict::quiet()
         }
         (Direction::Weaker, Some(lock), _) => Verdict {
@@ -287,11 +285,7 @@ impl EffectiveWorkflow {
     /// The state after one more, more specific, layer: its keys settled in the order of
     /// [`Setting::all`], then its stale override entries, then its locks, which bind later layers.
     #[must_use]
-    pub fn absorb(
-        self,
-        origin: &Origin,
-        declaration: &WorkflowDeclaration,
-    ) -> (Self, Diagnostics) {
+    pub fn absorb(self, origin: &Origin, declaration: &WorkflowDeclaration) -> (Self, Diagnostics) {
         let locks = self.locks.clone();
         let turn = Turn {
             origin,
@@ -303,8 +297,11 @@ impl EffectiveWorkflow {
             .into_iter()
             .filter_map(|setting| state.settle_setting(setting, declaration, &turn))
             .collect();
-        let spent: Vec<Setting> = verdicts.iter().filter_map(|verdict| verdict.spent).collect();
-        let stale = declaration
+        let spent: Vec<Setting> = verdicts
+            .iter()
+            .filter_map(|verdict| verdict.spent)
+            .collect();
+        let unused = declaration
             .overrides()
             .iter()
             .filter(|entry| !spent.contains(&entry.setting()))
@@ -322,16 +319,18 @@ impl EffectiveWorkflow {
             .fold(Diagnostics::new(), |found, verdict| {
                 found.merge(verdict.found.clone())
             })
-            .merge(stale.collect());
+            .merge(unused.collect());
         state.overrides.extend(
             verdicts
                 .into_iter()
                 .filter_map(|verdict| verdict.overridden),
         );
-        state.locks.extend(declaration.locked().iter().map(|path| Lock {
-            path: path.clone(),
-            origin: origin.clone(),
-        }));
+        state
+            .locks
+            .extend(declaration.locked().iter().map(|path| Lock {
+                path: path.clone(),
+                origin: origin.clone(),
+            }));
         if declaration.sets_gates_part() {
             state.contributors.push(origin.clone());
         }
@@ -364,7 +363,7 @@ impl EffectiveWorkflow {
                 }),
             Setting::Owner(gate) => declaration
                 .gate(gate)
-                .and_then(|written| written.owner())
+                .and_then(GateDeclaration::owner)
                 .zip(self.gates.get_mut(&gate))
                 .map(|(owner, cells)| {
                     settle(&mut cells.owner, OwnerApproval(owner), setting, turn)
@@ -383,7 +382,12 @@ impl EffectiveWorkflow {
                 settle(&mut self.readers, next, setting, turn)
             }),
             Setting::MainSession => declaration.hidden().main_session().map(|reads| {
-                settle(&mut self.main_session, MainSessionReads(reads), setting, turn)
+                settle(
+                    &mut self.main_session,
+                    MainSessionReads(reads),
+                    setting,
+                    turn,
+                )
             }),
             Setting::Edits => declaration
                 .edits()

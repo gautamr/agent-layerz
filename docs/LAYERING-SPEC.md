@@ -607,8 +607,8 @@ each-person` needs the minor release that adds it (its release note names the ve
 - `version` and `description` are optional text.
 - `provides_slots`, `requires_slots` and `forbid_patterns` are optional lists of text.
 - `commit_identity` follows §7.12 and `account` follows §7.13.
-- `workflow` (planned, TASK-185.6) follows §7.15; a layer that declares it needs the minor release
-  that adds it.
+- `workflow` follows §7.15 (TASK-185.6); a layer that declares it needs the minor release that adds
+  it.
 - An optional field whose value is null, written as nothing, `~` or `null`, counts as absent. A
   required field that is null is reported as missing. `account` is the exception: `account: null`
   and a null name inside it are refused (§7.13).
@@ -3435,10 +3435,11 @@ Migration is the contract's first verb: planning is the core's pure function abo
 receives the notes alz read and the plan, and stores them its own way. The account-folder read
 stays in alz, so §9.1's exception never extends to a provider.
 
-### 7.15 Workflow (planned)
+### 7.15 Workflow (partly planned)
 
-Planned (TASK-185.6, TASK-185.7 and TASK-185.9; the `review` key with TASK-56; decision-57,
-decision-58); nothing here is built. The workflow section says how work moves from its sources to release: the
+The section, its merge and its rendering are built (TASK-185.6; decision-57, decision-58). The
+hooks (TASK-185.7 and TASK-185.9), the gate records (TASK-185.7) and the `review` key (TASK-56)
+are planned, and this section marks each of them. The workflow section says how work moves from its sources to release: the
 gates of a change in their order, the agents of each phase, which gates the owner approves, the
 coverage the plan and verify gates need, which agents may read hidden scenarios, what a code edit
 without an approved change does, and when reviews run. The personal layer's gr-spec skill describes
@@ -3478,7 +3479,7 @@ workflow:
     readers: [qa-engineer]           # the only agents that may read specs/scenarios/
     main_session: false              # true lets the main session read them too
   edits: warn                        # off | warn | block: a code edit under an unapproved change
-  review:                            # when reviews run; the schema is TASK-56.1's ("Review")
+  review:                            # planned (TASK-56.1): alz refuses it until its schema is built
     unit: parent
     reviewers:
       - agent: architect-review
@@ -3509,16 +3510,23 @@ its value (§5.1 "Field rules"):
   `agents`, and `main_session`, `true` or `false`: whether the main session, which runs as no
   agent, may read hidden scenarios too.
 - `edits` is `off`, `warn` or `block` ("Hooks", below).
-- `review` follows "Review", below.
-- `locked` is a list of 0 to 64 key paths. `overrides` is a list of 0 to 64 mappings with only
+- `review` follows "Review", below. Until TASK-56.2 builds its schema, a `review` that is not null
+  is the error `workflow.review is not read by this version of alz: the schema of the review key is
+  not built yet`, and a key path of `review` in `locked` or `overrides` is refused like any other
+  path that names no setting.
+- `locked` is a list of 0 to 64 key paths, each of which names a setting or the start of one. `overrides` is a list of 0 to 64 mappings with only
   `key`, a key path, and `reason`: required text, not empty once white space is trimmed, of at most
   500 characters and without control or format characters, which alz never prints. A key path
   appears in one layer's `overrides` at most once.
 - A *key path* names one setting: `gates.<gate>.agents`, `gates.<gate>.checks`,
   `gates.<gate>.owner`, `gates.<gate>.coverage.<measure>` for a measure the gate takes,
-  `hidden_scenarios.readers`, `hidden_scenarios.main_session`, `edits`, or a key of `review` that TASK-56.1 names (such as
-  `review.unit` and `review.reviewers.<agent>`). In `locked` a path may also stop early, such as
-  `gates.spec`, and then stands for every key path below it.
+  `hidden_scenarios.readers`, `hidden_scenarios.main_session`, `edits`, or (planned, TASK-56.2) a key
+  of `review` that TASK-56.1 names (such as `review.unit` and `review.reviewers.<agent>`). In `locked`
+  a path may also stop early, such as `gates.spec` or `hidden_scenarios`, and then stands for every
+  key path below it. A key path is read as at most 128 bytes split at `.`, and compared with the
+  fixed list of settings.
+- An agent list is counted as written: a YAML list by its items, an edit written as text by the
+  items of all its segments, each one counted even when it repeats another.
 
 Only layers set `workflow`. The repository's stack manifest (§5.2) does not take it: a repository
 sets it in its own layer's `.layer/layer.yaml`, the most specific one. Any layer may set it, public
@@ -3550,13 +3558,24 @@ the key path in its own `overrides`, with its reason. Without the entry the chan
 build writes nothing. `alz lint` and `alz build` report each override as the warning `workflow`,
 naming the layer and the key path, so a review of the stack sees every weakened gate. An entry that
 weakens nothing an earlier layer set is the warning `workflow`,
-`overrides[<n>] changes nothing an earlier layer set; remove it`. Defaults bind only where no layer
+`overrides[<n>] changes nothing an earlier layer set; remove it`: that is an entry whose key the layer
+does not change, changes only to a stricter or the same value, or sets first (a layer that sets a key
+no earlier layer set weakens no default, and needs no entry). An entry is used up when it lets a
+weakening through, and also when a lock stops the change, so the lock's error is the only one.
+The error is `layer '<layer>' weakens <key path>, which layer '<before>' set; list it in
+workflow.overrides with a reason`, the override warning is `override: layer '<layer>' weakens <key
+path>, which layer '<before>' set`, and each is at `<layer>:layer.yaml` without a line. A value that
+is refused leaves the key as it was. A layer that sets a key to the value it has leaves the layer
+that set it as the one that did, or is itself that layer when the key was still at its default. Defaults bind only where no layer
 sets a key: a layer that wants a gate fixed for every layer below it sets the key and locks it.
 
 **Locks.** A key path in a layer's `locked` is locked for every later layer, whether or not that
 layer sets the key. A later layer may still tighten a locked key; any other change to it is the
 error `workflow`, override or not, naming the locking layer. A lock cannot be lifted, because the
-`locked` lists of all layers add up. The personal layer locks the owner gates of `spec` and
+`locked` lists of all layers add up. A lock binds only later layers, never the layer that writes it.
+A lock on a key that no earlier layer set binds the key at its value so far, the default, so a
+later layer may tighten it and may not weaken it. The error is `layer '<layer>' cannot change <key
+path>: layer '<locker>' locked it, and a locked key can only be tightened`, at `<layer>:layer.yaml`. The personal layer locks the owner gates of `spec` and
 `plan` this way (decision-58), and a personal or client layer locks the readers of hidden scenarios,
 as it locks hooks (§7.5) and deny rules (§7.6).
 
@@ -3567,18 +3586,52 @@ to the output, and the spec commands then use the defaults above. So a repositor
 store, such as a tool's own repository, sets only `workflow.review`, and a stack without `workflow`
 builds the same bytes as before.
 
-**Rendering.** (TASK-185.6.) For each part that takes effect, the build appends a generated
-Workflow section to `AGENTS.md`, before the generated Commits section (§7.12) when there is one: the
-gates in order, each with its agents, its checks, whether the owner approves it and its thresholds;
-the readers of hidden scenarios; what a code edit under an unapproved change does; and the review.
-It is derived from layer content only, counts towards the instruction budgets, and cannot be
-replaced or removed by a layer. TASK-185.6 fixes its exact text with a golden fixture. `alz doctor`
-shows the effective workflow: each key's value with the layer that set it, and each lock and
-override with its layer. A stack that sets `workflow` changes the generated `AGENTS.md` and, with
-the hooks below, the generated settings, so the release that builds it is a minor release whose
-release note says so; the lock's format does not change.
+**Rendering.** (Built, TASK-185.6.) For each part that takes effect, the build appends a generated
+Workflow section to `AGENTS.md`, after the Project memory section (§7.14) and before the generated
+Commits section (§7.12) when there is one: the gates in order, each with its agents, its checks,
+whether the owner approves it and its thresholds; the readers of hidden scenarios; what a code edit
+under an unapproved change does; and (planned, TASK-56.4) the review. `AGENTS.md` is the file that
+the change commands of the personal layer read; nothing else is written for the gates part until
+the hooks below. It is derived from layer content only, counts towards the instruction budgets, and
+cannot be replaced or removed by a layer. The header names the `layer.yaml` of each layer that set a
+key of the gates part. The gates part reads, with `<names>` the agents as `` `a`, `b` `` or `none`:
 
-**Hooks.** (TASK-185.7, TASK-185.9.) When the gates take effect, the build adds three hooks for
+```markdown
+## Workflow
+
+A change passes these gates in order. A gate passes only when each agent of its checks reports no blocker and, where it needs the owner, the owner has approved it.
+
+1. Sources ready (`sources`): agents <names>; checks <names>; owner approval not needed
+2. Spec ready (`spec`): agents <names>; checks <names>; owner approval required
+…
+4. Plan ready (`plan`): agents <names>; checks <names>; owner approval required; coverage: tasks 100%
+…
+6. Verified (`verify`): agents <names>; checks <names>; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 100%, scenarios 100%
+7. Released (`release`): agents <names>; checks <names>; owner approval not needed
+
+- Hidden scenarios (`specs/scenarios/`): agents that may read them: <names>; the main session may not read them.
+- Code edits under a task whose change has not passed the spec gate: warn.
+```
+
+All seven gates are listed, the thresholds only for the gates that take them (in the order of the
+table of measures: `tasks`, `tests`, `operations`, `journeys`, `scenarios`). The main-session clause
+reads `the main session may read them too` when `main_session` is `true`, and the last line ends
+`: not checked.` for `off`, `: warn.` and `: refused.` for `block`. The golden tree of
+`fixtures/42-workflow` holds the exact bytes.
+
+`alz doctor` shows the effective workflow when the gates part takes effect: a line `workflow:`, then
+for each setting, in the order of the gates, `  <key path>: <value> (<source>)`, where the value is
+the agents joined by `, ` (or `none`), `true`, `false`, a whole number or the `edits` word, and the
+source is `layer <name>`, or `default`, with `, locked by layer <name>` when a lock covers the key;
+then `  lock: <path> (layer <name>)` for each lock and `  override: <key path> (layer <name>)` for each
+override that let a weakening through. It never prints a reason. `alz lint` of a repository
+reports the merge diagnostics above for the resolved stack; `alz lint --layer` checks one layer's
+schema only, as it leaves out the other links to more general layers (§10). A stack that sets
+`workflow` changes the generated `AGENTS.md` and, with the hooks below, the generated settings, so
+the release that builds it is a minor release whose release note says so; the lock's format does
+not change.
+
+**Hooks.** (Planned, TASK-185.7, TASK-185.9.) When the gates take effect, the build adds three hooks for
 each target that can run them:
 - at session start, a brief that names the active change of the claimed task and its number of
   open clarification markers;
@@ -3594,7 +3647,7 @@ names the agent that runs (TASK-39); TASK-185.7 records them first, and no hook 
 it has not recorded. Which files are code, and how a hook finds the claimed task and its change,
 are TASK-185.7's.
 
-**Gate records.** The gr-spec skill records each gate of a change as one line in the notes of the
+**Gate records.** (Planned, TASK-185.7.) The gr-spec skill records each gate of a change as one line in the notes of the
 change's parent task: `Gate <n> <name>: passed <yyyy-mm-dd>; evidence <…>; owner <comment link or n/a>`,
 or for a gate that does not apply `Gate <n> <name>: not applicable; <reason>`. alz reads such a line
 (TASK-185.7) by its start `Gate `, its number from 1 to 7 and, after the first `: `, the words
@@ -3602,7 +3655,7 @@ or for a gate that does not apply `Gate <n> <name>: not applicable; <reason>`. a
 passed only when its record's `owner` is not `n/a`, and a gate recorded as not applicable counts as
 passed. alz never writes a record.
 
-**Review.** The review policy of TASK-56 is the `review` key of this section, not a section of its
+**Review.** (Planned, TASK-56.1 to TASK-56.4; the key is refused until then.) The review policy of TASK-56 is the `review` key of this section, not a section of its
 own (decision-57): one policy says when reviews run, for every unit of work, inside a change or
 outside one. TASK-56.1 specifies its schema (the unit, the reviewers with their `when` conditions,
 and what a review blocks), its default, its rendering and its lint, within these rules:
@@ -4967,6 +5020,7 @@ the file as `<where>`.
 | `slot-command` | error | an agent that preloads a command (§7.3, §7.4) |
 | `hooks` | error | a hook's schema, an id used twice in one layer or already used (or disabled) by a more general layer, a disable entry with other fields (§7.5) |
 | `hook-locked` | error | disabling a locked hook (§7.5) |
+| `workflow` | error, or warning | a looser value of a key an earlier layer set without an override, and a change to a locked key (errors); each override and each entry of `overrides` that changes nothing an earlier layer set (warnings), at `<layer>:layer.yaml` without a line (§7.15 "Merging", "Locks") |
 | `permissions` | error | the schema of `permissions.yaml` (§7.6) |
 | `permission-floor` | error | removing a deny rule of a more general layer, a `default_mode` looser than a floor, or setting a floor field back to `false` (§7.6) |
 | `permission-shadowed` | warning | a rule in both `allow` and `deny`, without `<where>` (§7.6) |

@@ -1,0 +1,6 @@
+name: repo-unlisted
+kind: repo
+visibility: private
+workflow:
+  gates:
+    verify: { coverage: { tests: 80 } }

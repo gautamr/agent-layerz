@@ -372,7 +372,12 @@ impl Report {
             .chain(facts.client_root.iter().flat_map(client_root_lines))
             .chain(facts.workspace.iter().filter_map(workspace_line))
             .chain(facts.memory.iter().flat_map(memory_lines))
-            .chain(facts.workflow.iter().flat_map(EffectiveWorkflow::report_lines))
+            .chain(
+                facts
+                    .workflow
+                    .iter()
+                    .flat_map(EffectiveWorkflow::report_lines),
+            )
             .chain(facts.ancestors.iter().flat_map(ancestor_lines))
             .chain(std::iter::once(format!(
                 "build: {}, {}",

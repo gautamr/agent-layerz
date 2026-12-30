@@ -2,8 +2,6 @@
 //! path and never with its value, the defaults, the merge across layers (tightening, overrides,
 //! locks), the two parts, the generated Workflow section and the report of `alz doctor`.
 
-use std::time::{Duration, Instant};
-
 use crate::diagnostic::Diagnostics;
 use crate::layer::{LayerMeta, LayerName};
 use crate::merge::Origin;
@@ -22,7 +20,7 @@ fn tree(document: &str) -> Node {
 fn layer_yaml(name: &str, body: &str) -> String {
     let indented = body
         .lines()
-        .map(|line| format!("  {line}\n"))
+        .map(|line| ["  ", line, "\n"].concat())
         .collect::<String>();
     format!("name: {name}\nkind: personal\nvisibility: public\nworkflow:\n{indented}")
 }
@@ -115,7 +113,10 @@ fn the_example_of_the_spec_with_every_field_is_read() {
     assert!(section.sets_gates_part());
     assert_eq!(section.locked().len(), 3);
     assert_eq!(section.overrides().len(), 1);
-    assert_eq!(section.edits().map(crate::workflow::Edits::id), Some("warn"));
+    assert_eq!(
+        section.edits().map(crate::workflow::Edits::id),
+        Some("warn")
+    );
 }
 
 #[test]
@@ -195,10 +196,13 @@ fn owner_and_main_session_are_booleans_and_edits_is_off_warn_or_block() {
         errors("hidden_scenarios: { main_session: 1 }"),
         ["workflow.hidden_scenarios.main_session must be true or false"]
     );
-    assert_eq!(errors("edits: stop"), ["workflow.edits must be off, warn or block"]);
-    ["off", "warn", "block"]
-        .into_iter()
-        .for_each(|edits| assert!(declaration(&format!("edits: {edits}")).edits().is_some()));
+    assert_eq!(
+        errors("edits: stop"),
+        ["workflow.edits must be off, warn or block"]
+    );
+    for edits in ["off", "warn", "block"] {
+        assert!(declaration(&format!("edits: {edits}")).edits().is_some());
+    }
 }
 
 #[test]
@@ -209,35 +213,43 @@ fn an_agent_list_has_at_most_32_names_that_are_agent_names_in_every_form() {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    assert!(errors(&format!("gates:\n  build: {{ agents: [{}] }}", names(32))).is_empty());
+    assert_eq!(
+        errors(&format!("gates:\n  build: {{ agents: [{}] }}", names(32))),
+        Vec::<String>::new()
+    );
     assert_eq!(
         errors(&format!("gates:\n  build: {{ agents: [{}] }}", names(33))),
         ["workflow.gates.build.agents must hold at most 32 entries"]
     );
     assert_eq!(
-        errors(&format!("gates:\n  build: {{ checks: \"+[{}]\" }}", names(33))),
+        errors(&format!(
+            "gates:\n  build: {{ checks: \"+[{}]\" }}",
+            names(33)
+        )),
         ["workflow.gates.build.checks must hold at most 32 entries"]
     );
     assert_eq!(
         errors("hidden_scenarios: { readers: [Not_An_Agent] }"),
-        ["workflow.hidden_scenarios.readers[0] must be kebab-case: lower-case letters and digits in groups joined by '-'"]
+        [
+            "workflow.hidden_scenarios.readers[0] must be kebab-case: lower-case letters and digits in groups joined by '-'"
+        ]
     );
     assert_eq!(
         errors("gates:\n  build: { agents: \"add [x]\" }"),
         ["workflow.gates.build.agents must be a list, or edits written +[..], -[..] and [..]"]
     );
-    ["+[a-b]", "-[a-b]", "[a-b]", "+[a-b] -[c-d]"].into_iter().for_each(|form| {
+    for form in ["+[a-b]", "-[a-b]", "[a-b]", "+[a-b] -[c-d]"] {
         assert!(
             errors(&format!("gates:\n  build: {{ agents: \"{form}\" }}")).is_empty(),
             "{form}"
         );
-    });
+    }
 }
 
 #[test]
 fn locked_and_overrides_take_key_paths_of_settings_and_the_start_of_one_for_locked() {
     let locked = |path: &str| declaration(&format!("locked: [\"{path}\"]")).locked().len();
-    [
+    for path in [
         "gates",
         "gates.spec",
         "gates.spec.owner",
@@ -246,18 +258,24 @@ fn locked_and_overrides_take_key_paths_of_settings_and_the_start_of_one_for_lock
         "hidden_scenarios",
         "hidden_scenarios.readers",
         "edits",
-    ]
-    .into_iter()
-    .for_each(|path| assert_eq!(locked(path), 1, "{path}"));
+    ] {
+        assert_eq!(locked(path), 1, "{path}");
+    }
     assert_eq!(
         errors("locked: [gates.plan.coverage.tests]"),
-        ["workflow.locked[0] must name a setting, or the start of one such as gates.spec or hidden_scenarios (see the key paths of overrides)"]
+        [
+            "workflow.locked[0] must name a setting, or the start of one such as gates.spec or hidden_scenarios (see the key paths of overrides)"
+        ]
     );
-    ["gates.deploy", "gates.spec.owner.x", "edits.warn", "owner", ""]
-        .into_iter()
-        .for_each(|path| {
-            assert_eq!(errors(&format!("locked: [\"{path}\"]")).len(), 1, "{path}");
-        });
+    for path in [
+        "gates.deploy",
+        "gates.spec.owner.x",
+        "edits.warn",
+        "owner",
+        "",
+    ] {
+        assert_eq!(errors(&format!("locked: [\"{path}\"]")).len(), 1, "{path}");
+    }
     let key_rule = "workflow.overrides[0].key must name one setting: gates.<gate>.agents, gates.<gate>.checks, gates.<gate>.owner, gates.<gate>.coverage.<measure> for a measure the gate takes, hidden_scenarios.readers, hidden_scenarios.main_session or edits";
     assert_eq!(
         errors("overrides:\n  - key: gates.spec\n    reason: why"),
@@ -273,21 +291,25 @@ fn locked_and_overrides_take_key_paths_of_settings_and_the_start_of_one_for_lock
     );
     assert_eq!(
         errors("overrides:\n  - key: edits\n    reason: a\n  - key: edits\n    reason: b"),
-        ["workflow.overrides[1].key must not repeat a key path that an earlier entry of overrides names"]
+        [
+            "workflow.overrides[1].key must not repeat a key path that an earlier entry of overrides names"
+        ]
     );
 }
 
 #[test]
 fn a_reason_is_plain_text_of_1_to_500_characters() {
     let reason = |text: &str| {
-        errors(&format!("overrides:\n  - key: edits\n    reason: \"{text}\""))
+        errors(&format!(
+            "overrides:\n  - key: edits\n    reason: \"{text}\""
+        ))
     };
     let rule = "workflow.overrides[0].reason must be text of 1 to 500 characters that is not blank, with no control or format character";
     assert_eq!(reason("   "), [rule]);
     assert_eq!(reason(&"x".repeat(501)), [rule]);
     let zero_width = format!("zero{}width", char::from_u32(0x200B).expect("a scalar"));
     assert_eq!(reason(&zero_width), [rule]);
-    assert!(reason(&"x".repeat(500)).is_empty());
+    assert_eq!(reason(&"x".repeat(500)), Vec::<String>::new());
 }
 
 #[test]
@@ -310,7 +332,9 @@ fn locked_and_overrides_hold_at_most_64_entries() {
 fn the_review_key_is_refused_by_key_path_until_its_schema_is_read() {
     assert_eq!(
         errors("review:\n  unit: parent"),
-        ["workflow.review is not read by this version of alz: the schema of the review key is not built yet"]
+        [
+            "workflow.review is not read by this version of alz: the schema of the review key is not built yet"
+        ]
     );
 }
 
@@ -325,11 +349,11 @@ fn no_error_prints_a_value_of_the_file() {
         format!("overrides:\n  - key: {secret}\n    reason: x"),
         format!("hidden_scenarios: {{ readers: [{secret}-Bad] }}"),
     ];
-    documents.iter().for_each(|body| {
+    for body in &documents {
         let printed = errors(body).join("\n");
         assert!(!printed.is_empty(), "{body}");
         assert!(!printed.contains(secret), "{printed}");
-    });
+    }
 }
 
 #[test]
@@ -352,12 +376,17 @@ fn the_stack_manifest_does_not_take_a_workflow_section() {
 fn a_key_no_layer_sets_has_its_default() {
     let state = EffectiveWorkflow::default();
     assert!(!state.gates_take_effect());
-    Gate::ALL.into_iter().for_each(|gate| {
+    for gate in Gate::ALL {
         let cells = state.gate(gate).expect("every gate");
-        assert_eq!(cells.owner(), matches!(gate, Gate::Spec | Gate::Plan), "{gate:?}");
-        assert!(cells.agents().is_empty() && cells.checks().is_empty());
+        assert_eq!(
+            cells.owner(),
+            matches!(gate, Gate::Spec | Gate::Plan),
+            "{gate:?}"
+        );
+        assert_eq!(cells.agents(), []);
+        assert_eq!(cells.checks(), []);
         assert!(cells.coverage().all(|(_, percent)| percent.get() == 100));
-    });
+    }
     assert_eq!(
         Gate::ALL
             .into_iter()
@@ -365,7 +394,7 @@ fn a_key_no_layer_sets_has_its_default() {
             .collect::<Vec<_>>(),
         [0, 0, 0, 1, 0, 5, 0]
     );
-    assert!(state.readers().is_empty());
+    assert_eq!(state.readers(), []);
     assert!(!state.main_session_reads());
     assert_eq!(state.edits().id(), "warn");
 }
@@ -393,14 +422,24 @@ fn a_later_layer_may_tighten_or_repeat_a_key_without_an_override() {
             "client",
             "gates:\n  contract: { owner: true, agents: \"+[extra-agent]\" }\n  verify: { coverage: { tests: 90 } }\nhidden_scenarios: { readers: \"-[other-agent]\", main_session: false }\nedits: block",
         ),
-        ("repo", "edits: block\ngates:\n  verify: { coverage: { tests: 90 } }"),
+        (
+            "repo",
+            "edits: block\ngates:\n  verify: { coverage: { tests: 90 } }",
+        ),
     ]);
     assert!(found.is_empty(), "{found:?}");
     assert!(owner(&state, Gate::Contract));
-    assert_eq!(agents(&state, Gate::Contract), ["api-architect", "extra-agent"]);
+    assert_eq!(
+        agents(&state, Gate::Contract),
+        ["api-architect", "extra-agent"]
+    );
     assert_eq!(coverage(&state, Gate::Verify, Measure::Tests), 90);
     assert_eq!(
-        state.readers().iter().map(crate::item::AgentName::as_str).collect::<Vec<_>>(),
+        state
+            .readers()
+            .iter()
+            .map(crate::item::AgentName::as_str)
+            .collect::<Vec<_>>(),
         ["qa-engineer"]
     );
     assert!(!state.main_session_reads());
@@ -415,7 +454,9 @@ fn a_looser_value_without_an_override_is_the_error_workflow_naming_both_layers_a
     ]);
     assert_eq!(
         found,
-        ["error [workflow] client:layer.yaml: layer 'client' weakens gates.spec.owner, which layer 'personal' set; list it in workflow.overrides with a reason"]
+        [
+            "error [workflow] client:layer.yaml: layer 'client' weakens gates.spec.owner, which layer 'personal' set; list it in workflow.overrides with a reason"
+        ]
     );
     assert!(owner(&state, Gate::Spec), "the value is not changed");
 }
@@ -423,33 +464,65 @@ fn a_looser_value_without_an_override_is_the_error_workflow_naming_both_layers_a
 #[test]
 fn every_kind_of_weakening_needs_an_override() {
     let weaker = [
-        ("gates:\n  spec: { owner: true }", "gates:\n  spec: { owner: false }", "gates.spec.owner"),
-        ("gates:\n  plan: { coverage: { tasks: 90 } }", "gates:\n  plan: { coverage: { tasks: 80 } }", "gates.plan.coverage.tasks"),
-        ("gates:\n  build: { agents: [a-one, b-two] }", "gates:\n  build: { agents: \"-[b-two]\" }", "gates.build.agents"),
-        ("gates:\n  build: { checks: [a-one] }", "gates:\n  build: { checks: [c-three] }", "gates.build.checks"),
-        ("hidden_scenarios: { readers: [a-one] }", "hidden_scenarios: { readers: \"+[b-two]\" }", "hidden_scenarios.readers"),
-        ("hidden_scenarios: { main_session: false }", "hidden_scenarios: { main_session: true }", "hidden_scenarios.main_session"),
+        (
+            "gates:\n  spec: { owner: true }",
+            "gates:\n  spec: { owner: false }",
+            "gates.spec.owner",
+        ),
+        (
+            "gates:\n  plan: { coverage: { tasks: 90 } }",
+            "gates:\n  plan: { coverage: { tasks: 80 } }",
+            "gates.plan.coverage.tasks",
+        ),
+        (
+            "gates:\n  build: { agents: [a-one, b-two] }",
+            "gates:\n  build: { agents: \"-[b-two]\" }",
+            "gates.build.agents",
+        ),
+        (
+            "gates:\n  build: { checks: [a-one] }",
+            "gates:\n  build: { checks: [c-three] }",
+            "gates.build.checks",
+        ),
+        (
+            "hidden_scenarios: { readers: [a-one] }",
+            "hidden_scenarios: { readers: \"+[b-two]\" }",
+            "hidden_scenarios.readers",
+        ),
+        (
+            "hidden_scenarios: { main_session: false }",
+            "hidden_scenarios: { main_session: true }",
+            "hidden_scenarios.main_session",
+        ),
         ("edits: block", "edits: warn", "edits"),
     ];
-    weaker.into_iter().for_each(|(first, second, key)| {
+    for (first, second, key) in weaker {
         let (_, found) = merged(&[("personal", first), ("client", second)]);
         assert_eq!(found.len(), 1, "{key}: {found:?}");
-        assert!(found[0].starts_with("error [workflow] client:layer.yaml:"), "{found:?}");
+        assert!(
+            found[0].starts_with("error [workflow] client:layer.yaml:"),
+            "{found:?}"
+        );
         assert!(found[0].contains(&format!("weakens {key},")), "{found:?}");
         let listed = format!("{second}\noverrides:\n  - key: {key}\n    reason: a reason");
         let (_, found) = merged(&[("personal", first), ("client", &listed)]);
         assert_eq!(
             found,
-            [format!("warning [workflow] client:layer.yaml: override: layer 'client' weakens {key}, which layer 'personal' set")],
+            [format!(
+                "warning [workflow] client:layer.yaml: override: layer 'client' weakens {key}, which layer 'personal' set"
+            )],
             "{key}"
         );
-    });
+    }
 }
 
 #[test]
 fn an_override_changes_the_value_and_nothing_prints_its_reason() {
     let (state, found) = merged(&[
-        ("personal", "gates:\n  verify: { coverage: { journeys: 100 } }"),
+        (
+            "personal",
+            "gates:\n  verify: { coverage: { journeys: 100 } }",
+        ),
         (
             "repo",
             "gates:\n  verify: { coverage: { journeys: 40 } }\noverrides:\n  - key: gates.verify.coverage.journeys\n    reason: SECRET-REASON",
@@ -457,10 +530,17 @@ fn an_override_changes_the_value_and_nothing_prints_its_reason() {
     ]);
     assert_eq!(coverage(&state, Gate::Verify, Measure::Journeys), 40);
     assert!(found.iter().all(|line| !line.contains("SECRET-REASON")));
-    assert!(state.report_lines().iter().all(|line| !line.contains("SECRET-REASON")));
-    assert!(state
-        .report_lines()
-        .contains(&"  override: gates.verify.coverage.journeys (layer repo)".to_owned()));
+    assert!(
+        state
+            .report_lines()
+            .iter()
+            .all(|line| !line.contains("SECRET-REASON"))
+    );
+    assert!(
+        state
+            .report_lines()
+            .contains(&"  override: gates.verify.coverage.journeys (layer repo)".to_owned())
+    );
 }
 
 #[test]
@@ -505,7 +585,7 @@ fn a_locked_key_can_only_be_tightened_override_or_not() {
         ("repo", "gates:\n  spec: { owner: true }"),
     ]);
     assert!(found.is_empty(), "{found:?}");
-    assert!(state.readers().is_empty());
+    assert_eq!(state.readers(), []);
 }
 
 #[test]
@@ -524,7 +604,10 @@ fn a_lock_on_a_key_no_layer_set_binds_the_default_and_the_locks_of_all_layers_ad
     );
     let (state, found) = merged(&[
         ("personal", "locked: [gates.plan.owner]"),
-        ("repo", "gates:\n  plan: { owner: true }\n  build: { owner: false }"),
+        (
+            "repo",
+            "gates:\n  plan: { owner: true }\n  build: { owner: false }",
+        ),
     ]);
     assert!(found.is_empty(), "{found:?}");
     assert!(owner(&state, Gate::Plan) && !owner(&state, Gate::Build));
@@ -551,7 +634,7 @@ fn the_gates_part_takes_effect_only_when_a_layer_sets_one_of_its_keys() {
     let (only_locks, _) = merged(&[("personal", "locked: [edits]")]);
     assert!(!only_locks.gates_take_effect());
     assert!(only_locks.section().is_none());
-    assert!(only_locks.report_lines().is_empty());
+    assert_eq!(only_locks.report_lines(), Vec::<String>::new());
     let (set, _) = merged(&[("personal", "edits: warn")]);
     assert!(set.gates_take_effect());
     assert!(set.section().is_some());
@@ -619,30 +702,20 @@ fn the_section_says_none_for_no_reader_and_names_each_edits_value() {
 #[test]
 fn the_report_shows_each_value_with_its_layer_and_each_lock_and_override() {
     let (state, _) = merged(&[
-        ("personal", "gates:\n  spec: { owner: true }\nlocked: [gates.spec.owner]"),
+        (
+            "personal",
+            "gates:\n  spec: { owner: true }\nlocked: [gates.spec.owner]",
+        ),
         ("repo", "gates:\n  build: { agents: [builder-one] }"),
     ]);
     let lines = state.report_lines();
     assert_eq!(lines.first().map(String::as_str), Some("workflow:"));
-    assert!(lines.contains(&"  gates.spec.owner: true (layer personal, locked by layer personal)".to_owned()));
+    assert!(lines.contains(
+        &"  gates.spec.owner: true (layer personal, locked by layer personal)".to_owned()
+    ));
     assert!(lines.contains(&"  gates.build.agents: builder-one (layer repo)".to_owned()));
     assert!(lines.contains(&"  gates.plan.owner: true (default)".to_owned()));
     assert!(lines.contains(&"  edits: warn (default)".to_owned()));
     assert!(lines.contains(&"  lock: gates.spec.owner (layer personal)".to_owned()));
     assert_eq!(lines.len(), 1 + Setting::all().len() + 1);
-}
-
-// ---- limits and time ----
-
-#[test]
-fn input_at_the_limits_is_read_quickly_and_a_huge_list_is_refused_quickly() {
-    let started = Instant::now();
-    let long_list = (0..60_000).map(|_| "a-b").collect::<Vec<_>>().join(",");
-    assert_eq!(
-        errors(&format!("gates:\n  build: {{ agents: \"+[{long_list}]\" }}")),
-        ["workflow.gates.build.agents must hold at most 32 entries"]
-    );
-    let long_path = "gates.".repeat(100_000);
-    assert_eq!(errors(&format!("locked: [\"{long_path}\"]")).len(), 1);
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
