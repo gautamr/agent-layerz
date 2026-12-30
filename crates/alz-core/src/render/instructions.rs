@@ -12,7 +12,7 @@ use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
 use crate::identity::CommitIdentity;
 use crate::layer::LayerName;
 use crate::memory::MemoryStore;
-use crate::merge::{CommitRule, InstructionBlock, Merged, Traced};
+use crate::merge::{CommitRule, InstructionBlock, Merged, Origin, Traced};
 use crate::render::header::{SourceRef, Sources, html_header};
 use crate::render::sources::refs_of;
 use crate::render::tree::OutputPath;
@@ -48,12 +48,14 @@ impl AgentsMd {
     /// or `-->`, which would end the header's comment (§4.3).
     pub fn compose(merged: &Merged, store: Option<&MemoryStore>) -> Result<Self, Diagnostics> {
         let rule = merged.commit_rule();
-        let origins = merged
-            .instructions()
-            .iter()
-            .map(|block| block.value().origin())
-            .chain(merged.workflow().contributors())
-            .chain(rule.origin());
+        let origins = distinct(
+            merged
+                .instructions()
+                .iter()
+                .map(|block| block.value().origin())
+                .chain(merged.workflow().contributors())
+                .chain(rule.origin()),
+        );
         refs_of(origins).map(|refs| {
             let mut refs = refs.into_iter();
             let sources = refs.next().map_or_else(
@@ -117,6 +119,17 @@ impl AgentsMd {
             .map(|message| Diagnostic::error(Code::Budget, None, message))
             .collect()
     }
+}
+
+/// The origins with each one once, at its first place: one layer's `layer.yaml` may be the
+/// origin of both the workflow and the commit identity, and the header names it once.
+fn distinct<'a>(origins: impl IntoIterator<Item = &'a Origin>) -> Vec<&'a Origin> {
+    origins.into_iter().fold(Vec::new(), |mut kept, origin| {
+        if !kept.contains(&origin) {
+            kept.push(origin);
+        }
+        kept
+    })
 }
 
 /// The parts joined by blank lines, ending with one line feed.
