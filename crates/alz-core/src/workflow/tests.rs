@@ -447,6 +447,45 @@ fn a_later_layer_may_tighten_or_repeat_a_key_without_an_override() {
 }
 
 #[test]
+fn a_later_layer_repeating_a_value_keeps_the_earlier_setter() {
+    let (state, found) = merged(&[
+        (
+            "client",
+            "gates:\n  verify: { coverage: { tests: 90 }, agents: [qa-engineer] }\nhidden_scenarios: { main_session: false }\nedits: block",
+        ),
+        (
+            "repo",
+            "gates:\n  verify: { coverage: { tests: 90 }, agents: [qa-engineer] }\nhidden_scenarios: { main_session: false }\nedits: block",
+        ),
+    ]);
+    assert!(found.is_empty(), "{found:?}");
+    let client = origin("client");
+    for setting in [
+        Setting::Coverage(Gate::Verify, Measure::Tests),
+        Setting::Agents(Gate::Verify),
+        Setting::MainSession,
+        Setting::Edits,
+    ] {
+        assert_eq!(state.set_by(setting), Some(&client), "{}", setting.path());
+    }
+}
+
+#[test]
+fn a_first_layer_that_weakens_a_default_and_lists_an_override_gets_the_stale_override_warning() {
+    let (state, found) = merged(&[(
+        "personal",
+        "gates:\n  spec: { owner: false }\noverrides:\n  - key: gates.spec.owner\n    reason: nothing earlier set it",
+    )]);
+    assert_eq!(
+        found,
+        [
+            "warning [workflow] personal:layer.yaml: overrides[0] changes nothing an earlier layer set; remove it"
+        ]
+    );
+    assert!(!owner(&state, Gate::Spec));
+}
+
+#[test]
 fn a_looser_value_without_an_override_is_the_error_workflow_naming_both_layers_and_the_key() {
     let (state, found) = merged(&[
         ("personal", "gates:\n  spec: { owner: true }"),
