@@ -8,7 +8,7 @@
 
 use std::io::Write;
 
-use alz_core::spec::{LintError, LintOptions, Report, lint};
+use alz_core::spec::{LintError, LintOptions, Report, Scope, lint};
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
 use clap::CommandFactory;
 use clap::error::ErrorKind;
@@ -30,8 +30,10 @@ pub fn run(
         Err(diagnostic) => return emit_diagnostics(&Diagnostics::new().with(diagnostic), stderr),
     };
     let options = LintOptions {
-        change: args.change.clone(),
-        gate: args.gate.map(Into::into),
+        scope: args.change.clone().map(|change| Scope {
+            change,
+            gate: args.gate.map(Into::into),
+        }),
         scenarios: args.scenarios,
     };
     match lint(&mut repository.spec_reader(), &options) {

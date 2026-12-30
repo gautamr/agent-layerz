@@ -32,7 +32,7 @@ mod survey;
 mod tests;
 
 pub use finding::{Finding, Problem};
-pub use lint::{Gate, LintError, LintOptions, Report, lint};
+pub use lint::{Gate, LintError, LintOptions, Report, Scope, lint};
 pub use names::{
     ArchiveName, BoardId, CommitId, ContextName, KebabName, NameError, Prefix, RegisterId, ReqId,
     RoleName, SourceId,

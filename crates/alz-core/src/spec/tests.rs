@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
 use crate::path::SafeRelPath;
+use crate::spec::Scope;
 use crate::spec::{
     Contents, EntryKind, Gate, KebabName, LintError, LintOptions, ListedEntry, Listing, Presence,
     SourceFailure, SpecSource, lint,
@@ -610,8 +611,10 @@ fn spec121_an_open_marker_in_the_change_folder_is_a_finding_only_at_the_spec_gat
         "[NEEDS CLARIFICATION: how much?; Q-2]\nScenario: Approve a refund",
     );
     let at = |gate| LintOptions {
-        change: Some(change("refunds")),
-        gate,
+        scope: Some(Scope {
+            change: change("refunds"),
+            gate,
+        }),
         scenarios: false,
     };
     assert_eq!(run(&store, &at(None)), Vec::<String>::new());
@@ -969,8 +972,10 @@ fn spec146_needs_requirement_left_in_a_touched_context_is_a_finding_at_the_spec_
         "| Pay | opens payment | needs requirement |",
     );
     let gated = |gate| LintOptions {
-        change: Some(change("refunds")),
-        gate,
+        scope: Some(Scope {
+            change: change("refunds"),
+            gate,
+        }),
         scenarios: false,
     };
     assert_eq!(run(&store, &gated(None)), Vec::<String>::new());
@@ -1274,7 +1279,10 @@ fn change_limits_the_run_to_one_open_change_and_an_unknown_change_is_an_error() 
     let scoped = run(
         &store,
         &LintOptions {
-            change: Some(change("refunds")),
+            scope: Some(Scope {
+                change: change("refunds"),
+                gate: None,
+            }),
             ..LintOptions::default()
         },
     );
@@ -1283,7 +1291,10 @@ fn change_limits_the_run_to_one_open_change_and_an_unknown_change_is_an_error() 
     let error = lint(
         &mut source,
         &LintOptions {
-            change: Some(change("missing")),
+            scope: Some(Scope {
+                change: change("missing"),
+                gate: None,
+            }),
             ..LintOptions::default()
         },
     )

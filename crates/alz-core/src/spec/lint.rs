@@ -28,13 +28,21 @@ pub enum Gate {
     Release,
 }
 
+/// The part of the store a run is limited to: one open change, and the rules of a gate for it. A
+/// gate exists only with a change, so the two are one value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scope {
+    /// The open change.
+    pub change: KebabName,
+    /// Adds the rules of this gate and of each gate before it.
+    pub gate: Option<Gate>,
+}
+
 /// What a run of lint is asked to check.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LintOptions {
-    /// Limits the run to one open change.
-    pub change: Option<KebabName>,
-    /// Adds the rules of this gate and of each gate before it; used only with a change.
-    pub gate: Option<Gate>,
+    /// Limits the run to one open change; without it the whole store is checked.
+    pub scope: Option<Scope>,
     /// Also lists and reads the hidden scenarios.
     pub scenarios: bool,
 }
@@ -103,26 +111,30 @@ fn in_scope(finding: &Finding, change: &KebabName) -> bool {
 pub fn lint(source: &mut impl SpecSource, options: &LintOptions) -> Result<Report, LintError> {
     let surveyed = survey(source, options.scenarios)?;
     let store = &surveyed.store;
-    if let Some(change) = &options.change
-        && !store.changes.contains_key(change)
+    if let Some(scope) = &options.scope
+        && !store.changes.contains_key(&scope.change)
     {
-        return Err(LintError::NoSuchChange(change.clone()));
+        return Err(LintError::NoSuchChange(scope.change.clone()));
     }
     let gate = options
-        .change
+        .scope
         .as_ref()
-        .zip(options.gate)
-        .map_or_else(Vec::new, |(change, gate)| gate_rules(store, change, gate));
+        .and_then(|scope| {
+            scope
+                .gate
+                .map(|gate| gate_rules(store, &scope.change, gate))
+        })
+        .unwrap_or_default();
     let all = surveyed
         .findings
         .iter()
         .cloned()
         .chain(compare(store))
         .collect::<Vec<_>>();
-    let scoped = match &options.change {
-        Some(change) => all
+    let scoped = match &options.scope {
+        Some(scope) => all
             .into_iter()
-            .filter(|finding| in_scope(finding, change))
+            .filter(|finding| in_scope(finding, &scope.change))
             .collect(),
         None => all,
     };
@@ -131,9 +143,9 @@ pub fn lint(source: &mut impl SpecSource, options: &LintOptions) -> Result<Repor
         .iter()
         .filter(|(path, _)| {
             options
-                .change
+                .scope
                 .as_ref()
-                .is_none_or(|change| path.starts_with(&format!("specs/changes/{change}/")))
+                .is_none_or(|scope| path.starts_with(&format!("specs/changes/{}/", scope.change)))
         })
         .map(|(path, lines)| (path.clone(), lines.len()))
         .collect();
