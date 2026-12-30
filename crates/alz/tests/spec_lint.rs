@@ -1,0 +1,340 @@
+//! `alz spec lint` at the command line (spec §9.6 "Spec rules", §10, §10.1), against
+//! `fixtures/spec-lint/clean`, a store with no finding. The fixture is copied into a scratch folder
+//! for each run, each run has its own `HOME`, and the real `~/.claude*` is never touched.
+
+// The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
+// as for every other one.
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    #[cfg(unix)]
+    use alz_test_support::running_as_root;
+    use alz_test_support::{ScratchDir, copy_tree, read_tree};
+    use assert_cmd::{Command, cargo::cargo_bin_cmd};
+
+    struct Run {
+        code: i32,
+        stdout: String,
+        stderr: String,
+    }
+
+    struct World {
+        scratch: ScratchDir,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let scratch = ScratchDir::new().expect("a scratch directory");
+            let fixture =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/spec-lint/clean");
+            copy_tree(&fixture, &scratch.join("repo")).expect("the fixture is copied");
+            for folder in ["home", "config", "state", "cache"] {
+                scratch.make_dir(folder).expect("made");
+            }
+            Self { scratch }
+        }
+
+        fn put(&self, path: &str, text: &str) -> &Self {
+            let path = format!("repo/{path}");
+            if let Some(parent) = Path::new(&path).parent() {
+                self.scratch.make_dirs(parent).expect("made");
+            }
+            self.scratch.write(path, text).expect("written");
+            self
+        }
+
+        fn edit(&self, path: &str, from: &str, to: &str) -> &Self {
+            let text = self
+                .scratch
+                .read_text(format!("repo/{path}"))
+                .expect("the file is there");
+            assert!(text.contains(from), "{path} holds {from:?}");
+            self.put(path, &text.replace(from, to))
+        }
+
+        fn lint(&self, arguments: &[&str]) -> Run {
+            let mut alz: Command = cargo_bin_cmd!("alz");
+            let output = alz
+                .current_dir(self.scratch.join("repo"))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", self.scratch.join("home"))
+                .env("XDG_CONFIG_HOME", self.scratch.join("config"))
+                .env("XDG_STATE_HOME", self.scratch.join("state"))
+                .env("XDG_CACHE_HOME", self.scratch.join("cache"))
+                .timeout(Duration::from_secs(60))
+                .args(["spec", "lint"])
+                .args(arguments)
+                .output()
+                .expect("alz runs and ends in time");
+            Run {
+                code: output.status.code().expect("an exit code"),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            }
+        }
+    }
+
+    const CLEAN: &str = "spec lint: 7 files read, 0 findings, 1 open clarification marker\n  specs/orders/screens/order-detail.md: 1 open clarification marker\n";
+
+    /// Spec §9.6 "Findings", §10.1: a store with no finding exits 0, prints no diagnostic and
+    /// says how much it read and how many open clarification markers it saw.
+    #[test]
+    fn a_store_with_no_finding_exits_zero_with_the_summary_on_standard_output() {
+        let run = World::new().lint(&[]);
+        assert_eq!(
+            (run.code, run.stdout.as_str(), run.stderr.as_str()),
+            (0, CLEAN, "")
+        );
+    }
+
+    /// Spec §9.6 "Findings": each finding is `error [spec] <path>:<line>: <RULE> <message>` on
+    /// standard error, in the order of path, line and rule, and any finding exits 1.
+    #[test]
+    fn each_finding_is_a_line_with_its_path_line_and_rule_on_standard_error_and_exits_one() {
+        let world = World::new();
+        world
+            .edit(
+                "specs/payments/spec.md",
+                "### REQ-PAY-001 Card charge\nWhen the customer pays, the system shall charge the card.",
+                "### REQ-PAY-001 Card charge\nThe system shall be fast.",
+            )
+            .edit("specs/orders/spec.md", "shall send a receipt", "shall be fast");
+        let run = world.lint(&[]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        let lines: Vec<&str> = run.stderr.lines().collect();
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with("error [spec] specs/") && line.contains(": SPEC")),
+            "{}",
+            run.stderr
+        );
+        let mut sorted = lines.clone();
+        sorted.sort_unstable();
+        assert_eq!(lines, sorted, "the order of the report");
+        assert!(
+            run.stderr
+                .contains("error [spec] specs/payments/spec.md:6: SPEC115"),
+            "{}",
+            run.stderr
+        );
+        assert!(
+            run.stdout.starts_with(&format!(
+                "spec lint: 7 files read, {} findings, ",
+                lines.len()
+            )),
+            "{}",
+            run.stdout
+        );
+    }
+
+    /// Spec §9.6 "Findings": the same store gives the same bytes on both streams every time.
+    #[test]
+    fn two_runs_over_the_same_store_print_the_same_bytes() {
+        let world = World::new();
+        world.edit(
+            "specs/orders/spec.md",
+            "shall send a receipt",
+            "shall be fast",
+        );
+        let first = world.lint(&["--scenarios"]);
+        let second = world.lint(&["--scenarios"]);
+        assert_eq!(first.code, 1);
+        assert_eq!(
+            (first.code, first.stdout, first.stderr),
+            (second.code, second.stdout, second.stderr)
+        );
+    }
+
+    /// Spec §9.6 "Read limits", "Hidden scenarios": without `--scenarios` no file of
+    /// `specs/scenarios/` is listed or read, so nothing about one is printed; with the option the
+    /// files are read and the findings about them are printed.
+    #[test]
+    fn hidden_scenarios_are_read_only_with_the_scenarios_option() {
+        let world = World::new();
+        world.put(
+            "specs/scenarios/orders/refund-limit.md",
+            "# refund-limit\nRuns against: staging\n",
+        );
+        let without = world.lint(&[]);
+        assert_eq!((without.code, without.stdout.as_str()), (0, CLEAN));
+        assert!(!without.stderr.contains("scenarios"), "{}", without.stderr);
+        let with = world.lint(&["--scenarios"]);
+        assert_eq!(with.code, 1);
+        assert!(
+            with.stderr
+                .contains("error [spec] specs/scenarios/orders/refund-limit.md:"),
+            "{}",
+            with.stderr
+        );
+        assert!(with.stderr.contains("SPEC160"), "{}", with.stderr);
+    }
+
+    /// Spec §9.6 "Findings" and §10: `--change` limits the findings to one open change.
+    #[test]
+    fn change_limits_the_run_to_one_open_change() {
+        let world = World::new();
+        world
+            .edit(
+                "specs/orders/spec.md",
+                "shall send a receipt",
+                "shall be fast",
+            )
+            .edit(
+                "specs/changes/refunds/deltas.md",
+                "shall refund the order total",
+                "shall be fast",
+            );
+        let all = world.lint(&[]);
+        let one = world.lint(&["--change", "refunds"]);
+        assert_eq!((all.code, one.code), (1, 1));
+        assert!(
+            all.stderr.contains("specs/orders/spec.md"),
+            "{}",
+            all.stderr
+        );
+        assert!(
+            !one.stderr.contains("specs/orders/spec.md"),
+            "{}",
+            one.stderr
+        );
+        assert!(
+            one.stderr.contains("specs/changes/refunds/deltas.md"),
+            "{}",
+            one.stderr
+        );
+    }
+
+    /// Spec §10 and §10.1: a usage error exits 2 and prints on standard error only: a `--gate`
+    /// without `--change`, a gate that is none, a change id that is no kebab name, a change that
+    /// is not open, and an unknown option.
+    #[test]
+    fn a_usage_error_exits_two_with_nothing_on_standard_output() {
+        let world = World::new();
+        for arguments in [
+            &["--gate", "spec"][..],
+            &["--change", "refunds", "--gate", "nonsense"],
+            &["--change", "Not_Kebab"],
+            &["--change", "no-such-change"],
+            &["--bogus"],
+        ] {
+            let run = world.lint(arguments);
+            assert_eq!(
+                (run.code, run.stdout.as_str()),
+                (2, ""),
+                "{arguments:?}: {}",
+                run.stderr
+            );
+            assert!(
+                run.stderr.starts_with("error"),
+                "{arguments:?}: {}",
+                run.stderr
+            );
+        }
+    }
+
+    /// Spec §9.6 "Untrusted content": a link in the store is reported (SPEC901) and never
+    /// followed, so what it points to is not read, and nothing outside the store is touched.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_store_is_a_finding_and_is_never_followed() {
+        let world = World::new();
+        world.scratch.make_dirs("outside").expect("made");
+        world
+            .scratch
+            .write("outside/spec.md", "# Outside\n\n## Requirements\n")
+            .expect("written");
+        world
+            .scratch
+            .remove_tree("repo/specs/payments")
+            .expect("removed");
+        world
+            .scratch
+            .make_link("repo/specs/payments", "../../outside")
+            .expect("linked");
+        let run = world.lint(&[]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(run.stderr.contains("SPEC901"), "{}", run.stderr);
+        assert!(!run.stderr.contains("outside"), "{}", run.stderr);
+    }
+
+    /// Spec §9.6 "Untrusted content": the command writes nothing, whatever it finds.
+    #[test]
+    fn the_command_writes_nothing() {
+        let world = World::new();
+        world.edit(
+            "specs/orders/spec.md",
+            "shall send a receipt",
+            "shall be fast",
+        );
+        let before = read_tree(&world.scratch.join("")).expect("read");
+        for arguments in [
+            &[][..],
+            &["--scenarios"],
+            &["--change", "refunds", "--gate", "release"],
+        ] {
+            let _ = world.lint(arguments);
+        }
+        assert_eq!(read_tree(&world.scratch.join("")).expect("read"), before);
+    }
+
+    /// Spec §9.6 "Read limits": a file over 1 MiB is a finding (SPEC902) and is not read.
+    #[test]
+    fn a_file_over_one_mebibyte_is_a_finding_and_is_not_read() {
+        let world = World::new();
+        world.put("specs/orders/sources/S-9.md", &"x".repeat(1_048_577));
+        let run = world.lint(&[]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(
+            run.stderr
+                .contains("error [spec] specs/orders/sources/S-9.md: SPEC902"),
+            "{}",
+            run.stderr
+        );
+    }
+
+    /// Spec §10.1: a repository with no `specs/` is a finding (SPEC101), not a crash.
+    #[test]
+    fn a_repository_with_no_spec_store_is_a_finding() {
+        let world = World::new();
+        world.scratch.remove_tree("repo/specs").expect("removed");
+        let run = world.lint(&[]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(
+            run.stderr
+                .starts_with("error [spec] specs/README.md: SPEC101"),
+            "{}",
+            run.stderr
+        );
+    }
+
+    /// Spec §10.1: a store the operating system refuses to list exits 1 with a `spec` error that
+    /// names the path and no rule.
+    #[cfg(unix)]
+    #[test]
+    fn a_store_that_cannot_be_read_exits_one_with_an_error_and_no_rule() {
+        if running_as_root() {
+            return;
+        }
+        let world = World::new();
+        world
+            .scratch
+            .set_mode("repo/specs/orders", 0o000)
+            .expect("mode");
+        let run = world.lint(&[]);
+        world
+            .scratch
+            .set_mode("repo/specs/orders", 0o755)
+            .expect("mode");
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(
+            run.stderr.starts_with("error [spec] specs/orders"),
+            "{}",
+            run.stderr
+        );
+        assert!(!run.stderr.contains("SPEC"), "{}", run.stderr);
+    }
+}
