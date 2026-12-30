@@ -158,14 +158,14 @@ pub(super) fn link_targets(text: &str) -> Vec<&str> {
 
 /// A search for the next character that satisfies a test, from positions that only grow: a result
 /// still ahead of the position is reused, so no part of the text is searched twice.
-struct Forward<F> {
+pub(super) struct Forward<F> {
     found: Option<usize>,
     exhausted: bool,
     test: F,
 }
 
 impl<F: Fn(char) -> bool> Forward<F> {
-    const fn new(test: F) -> Self {
+    pub(super) const fn new(test: F) -> Self {
         Self {
             found: None,
             exhausted: false,
@@ -173,7 +173,7 @@ impl<F: Fn(char) -> bool> Forward<F> {
         }
     }
 
-    fn at_or_after(&mut self, text: &str, from: usize) -> Option<usize> {
+    pub(super) fn at_or_after(&mut self, text: &str, from: usize) -> Option<usize> {
         if let Some(found) = self.found.filter(|found| *found >= from) {
             return Some(found);
         }

@@ -1412,3 +1412,26 @@ fn a_line_of_a_million_link_openers_is_read_in_linear_time() {
         found_within(&store, 8);
     }
 }
+
+#[test]
+fn a_sentence_with_a_million_clause_delimiters_and_a_line_of_marker_openers_are_read_in_linear_time()
+ {
+    let clauses = ", when x".repeat(120_000);
+    let sentence = format!("While a{clauses}, the system shall do it.");
+    let openers = "[NEEDS CLARIFICATION: a ".repeat(40_000);
+    for body in [
+        format!("{sentence}\n"),
+        format!("When the customer pays, the system shall send a receipt.\n\n{openers}\n"),
+        format!("When the customer pays, the system shall send a receipt.\n\n{openers}]\n"),
+        format!(
+            "When the customer pays, the system shall send a receipt.\n\n{}\n",
+            "[NEEDS CLARIFICATION: ".to_owned() + &" ".repeat(900_000) + "; Q-1"
+        ),
+    ] {
+        let store = clean().put(
+            "specs/orders/spec.md",
+            &format!("# Orders\n\n## Requirements\n\n### REQ-ORD-001 Order total\n{body}"),
+        );
+        found_within(&store, 8);
+    }
+}

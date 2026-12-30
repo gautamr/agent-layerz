@@ -4,24 +4,69 @@
 use std::num::NonZeroU32;
 
 use crate::spec::lines::Line;
+use crate::spec::markdown::Forward;
 use crate::spec::names::RegisterId;
 
 const KEYWORD: &str = "NEEDS CLARIFICATION";
 
-/// How many bytes of `after`, the text that follows the keyword, a well-formed marker takes up to
-/// and including its `]`: `: `, a question that is not only white space, `; `, a register id and
-/// the first `]`. `None` when the marker is not well formed.
-fn well_formed_length(after: &str) -> Option<usize> {
-    let body = after.strip_prefix(": ")?;
-    let (inside, _) = body.split_once(']')?;
-    let (question, register) = inside.rsplit_once("; ")?;
-    (!question.trim().is_empty() && RegisterId::try_from(register).is_ok()).then(|| {
-        after
-            .len()
-            .saturating_sub(body.len())
-            .saturating_add(inside.len())
-            .saturating_add(1)
-    })
+/// The longest register id in bytes: 64 characters of at most four bytes each. A longer text is
+/// refused without being read.
+const REGISTER_BYTES: usize = 256;
+
+fn is_close(c: char) -> bool {
+    c == ']'
+}
+
+fn is_content(c: char) -> bool {
+    !c.is_whitespace()
+}
+
+/// The searches that decide whether markers of one line are well formed. Markers are asked about
+/// from left to right, so each search starts where the last one ended and no part of the line is
+/// read twice: a line of many openers takes time in proportion to its length.
+struct Searches<'t> {
+    text: &'t str,
+    /// Where each `; ` of the line is.
+    semicolons: Vec<usize>,
+    close: Forward<fn(char) -> bool>,
+    content: Forward<fn(char) -> bool>,
+}
+
+impl<'t> Searches<'t> {
+    fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            semicolons: text.match_indices("; ").map(|(at, _)| at).collect(),
+            close: Forward::new(is_close),
+            content: Forward::new(is_content),
+        }
+    }
+
+    /// Where a well-formed marker ends, just after its `]`, when the text from `after` (the end
+    /// of the keyword) is `: `, a question that is not only white space, `; `, a register id and
+    /// the first `]`. `None` when the marker is not well formed.
+    fn well_formed_end(&mut self, after: usize) -> Option<usize> {
+        let body = after.checked_add(2)?;
+        self.text.get(after..body).filter(|colon| *colon == ": ")?;
+        let close = self.close.at_or_after(self.text, body)?;
+        let before = self
+            .semicolons
+            .partition_point(|at| at.saturating_add(2) <= close);
+        let semicolon = self
+            .semicolons
+            .get(before.checked_sub(1)?)
+            .copied()
+            .filter(|at| *at >= body)?;
+        let question_has_text = self
+            .content
+            .at_or_after(self.text, body)
+            .is_some_and(|at| at < semicolon);
+        let register = self.text.get(semicolon.saturating_add(2)..close)?;
+        (question_has_text
+            && register.len() <= REGISTER_BYTES
+            && RegisterId::try_from(register).is_ok())
+        .then(|| close.saturating_add(1))
+    }
 }
 
 /// The markers of a file by the line they stand on.
@@ -36,6 +81,10 @@ pub(super) struct Markers {
 /// Every occurrence of the keyword in `lines`, fenced code included.
 pub(super) fn scan(lines: &[Line<'_>]) -> Markers {
     lines.iter().fold(Markers::default(), |found, line| {
+        if !line.text.contains(KEYWORD) {
+            return found;
+        }
+        let mut searches = Searches::new(line.text);
         line.text
             .match_indices(KEYWORD)
             .fold(found, |mut found, (at, _)| {
@@ -43,11 +92,8 @@ pub(super) fn scan(lines: &[Line<'_>]) -> Markers {
                     .text
                     .get(..at)
                     .is_some_and(|before| before.ends_with('['));
-                let after = line
-                    .text
-                    .get(at.saturating_add(KEYWORD.len())..)
-                    .unwrap_or_default();
-                if bracketed && well_formed_length(after).is_some() {
+                let after = at.saturating_add(KEYWORD.len());
+                if bracketed && searches.well_formed_end(after).is_some() {
                     found.open.push(line.number);
                 } else {
                     found.malformed.push(line.number);
@@ -61,8 +107,9 @@ pub(super) fn scan(lines: &[Line<'_>]) -> Markers {
 pub(super) fn is_marker_cell(cell: &str) -> bool {
     cell.strip_prefix('[')
         .and_then(|rest| rest.strip_prefix(KEYWORD))
-        .and_then(|after| well_formed_length(after).map(|length| (after, length)))
-        .is_some_and(|(after, length)| length == after.len())
+        .is_some_and(|_| {
+            Searches::new(cell).well_formed_end(KEYWORD.len().saturating_add(1)) == Some(cell.len())
+        })
 }
 
 #[cfg(test)]
