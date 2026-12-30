@@ -18,5 +18,8 @@ Two tests parse `docs/LAYERING-SPEC.md` directly; spec edits must respect both.
   that cannot be produced yet breaks `rust:check`. At plan time, reuse an existing code (as
   TASK-104 did with `target`) or give a test task the new code.
 
+- `crates/alz/tests/init.rs::every_scaffolded_file_has_the_text_the_spec_states` includes the spec
+  and compares the §10.3 `alz init` scaffold text byte for byte; run it after editing that part.
+
 **How to apply:** run `cargo test -p alz-test-support --test spec_coverage` after every spec edit,
 before the full `mise run rust:check` (about 4 minutes). See [[backlog-decisions]] for CLI limits.

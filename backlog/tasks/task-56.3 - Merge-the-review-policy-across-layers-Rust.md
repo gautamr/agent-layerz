@@ -4,13 +4,14 @@ title: Merge the review policy across layers (Rust)
 status: To Do
 assignee: []
 created_date: '2026-11-22T13:49:00Z'
-updated_date: '2026-11-22T13:50:00Z'
+updated_date: '2026-12-28T15:19:00Z'
 labels:
   - area:process
   - area:security
 milestone: m-3
 dependencies:
   - TASK-56.2
+  - TASK-185.6
 parent_task_id: TASK-56
 priority: medium
 ordinal: 45390
