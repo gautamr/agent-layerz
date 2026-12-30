@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T13:29:00Z'
+updated_date: '2026-12-30T13:43:00Z'
 labels:
   - area:rust
   - area:cli
@@ -76,4 +76,10 @@ Review fixes (two fresh-context reviews), one commit each on feat/spec-lint-task
 - L2 not done as asked: a failed stdout write exits 1, not 70, because decision-26, report.rs, closed_stdout.rs and 10.1 treat an unwritable output as an ordinary failure. It now prints "alz: cannot write its output" on stderr as the other commands do.
 - Skipped as agreed: splitting tests.rs, survey.rs, intake.rs; functional rewrites of delta_file.rs and markdown.rs.
 Checks: mise run rust:check exit 0 (2967 tests passed, 0 failed); mise run alz:check exit 0. rust:ci not run.
+
+Security re-review fixes, one commit each:
+- NB1 link targets of a line are disjoint (a ]( inside the previous target, or before the > ending an angle target, starts no link) and a target over 4096 bytes is SPEC150 without a lookup; spec 9.6 Links records both; tests for the ) and > forms with 20000 repeats and a time bound, and one that a later link is still a link.
+- S3 a link segment over 255 bytes is SPEC150 without a lookup in the walk, and the reader's look answers absent instead of failing with ENAMETOOLONG; tests in alz-core (no lookup recorded, run goes on) and alz-io.
+- N3 is_hidden compares the first segment after the Unicode folds U+017F, U+212A, U+0131 and U+0130 and treats a second segment with a non-ASCII character as the hidden folder; recorded in 9.6 Links and tested.
+Checks: mise run rust:check exit 0 (2972 tests passed, 0 failed); mise run alz:check exit 0. rust:ci not run.
 <!-- SECTION:NOTES:END -->
