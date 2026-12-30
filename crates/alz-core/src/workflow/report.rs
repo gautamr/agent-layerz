@@ -4,8 +4,20 @@
 
 use crate::item::AgentName;
 use crate::merge::Origin;
+use crate::untrusted_text::Stripped;
 use crate::workflow::effective::EffectiveWorkflow;
 use crate::workflow::setting::Setting;
+
+/// Names come from layer files, so every one goes through the same stripping the diagnostics use
+/// before it reaches the terminal.
+fn shown(text: &str) -> Stripped {
+    Stripped::from_untrusted(text)
+}
+
+/// `layer <name>`, the name stripped.
+fn layer_of(origin: &Origin) -> String {
+    format!("layer {}", shown(origin.layer().as_str()))
+}
 
 fn names(agents: &[AgentName]) -> String {
     if agents.is_empty() {
@@ -13,17 +25,14 @@ fn names(agents: &[AgentName]) -> String {
     } else {
         agents
             .iter()
-            .map(AgentName::as_str)
+            .map(|agent| shown(agent.as_str()).to_string())
             .collect::<Vec<_>>()
             .join(", ")
     }
 }
 
 fn who(origin: Option<&Origin>) -> String {
-    origin.map_or_else(
-        || "default".to_owned(),
-        |origin| format!("layer {}", origin.layer()),
-    )
+    origin.map_or_else(|| "default".to_owned(), layer_of)
 }
 
 impl EffectiveWorkflow {
@@ -57,7 +66,7 @@ impl EffectiveWorkflow {
         let settings = Setting::all().into_iter().map(|setting| {
             let locked = self
                 .locked_by(setting)
-                .map(|origin| format!(", locked by layer {}", origin.layer()));
+                .map(|origin| format!(", locked by {}", layer_of(origin)));
             format!(
                 "  {}: {} ({}{})",
                 setting.path(),
@@ -68,9 +77,9 @@ impl EffectiveWorkflow {
         });
         let locks = self
             .locks()
-            .map(|(path, origin)| format!("  lock: {path} (layer {})", origin.layer()));
+            .map(|(path, origin)| format!("  lock: {path} ({})", layer_of(origin)));
         let overrides = self.overrides().map(|(setting, origin)| {
-            format!("  override: {} (layer {})", setting.path(), origin.layer())
+            format!("  override: {} ({})", setting.path(), layer_of(origin))
         });
         std::iter::once("workflow:".to_owned())
             .chain(settings)
