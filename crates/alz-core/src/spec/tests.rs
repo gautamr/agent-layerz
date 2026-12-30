@@ -1174,10 +1174,34 @@ fn a_file_that_was_not_read_leaves_the_rules_that_need_it_undecided() {
     assert_eq!(found(&readme), ["specs/README.md SPEC902"]);
 }
 
+/// A store that records every folder it lists and every file it reads.
+struct Recording {
+    store: Memory,
+    listed: Vec<String>,
+    read: Vec<String>,
+}
+
+impl SpecSource for Recording {
+    fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
+        self.listed.push(folder.as_str().to_owned());
+        self.store.list(folder, limit)
+    }
+    fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        self.read.push(file.as_str().to_owned());
+        self.store.read(file)
+    }
+    fn look(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
+        self.store.look(path)
+    }
+}
+
 #[test]
 fn spec904_a_store_of_more_than_ten_thousand_entries_stops_the_reading_and_names_specs() {
     let many = (0..10_001).fold(
-        Memory::default().put("specs/README.md", README),
+        clean().put(
+            "specs/changes/refunds/deltas.md",
+            "# refunds deltas\n\n## MODIFIED\n\n### REQ-PAY-001 Card charge\nBased on: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nWhen the customer pays, the system shall charge the card.\n\nWas: x\n\nScenario: Charge a card (REQ-PAY-001)\n  Given a valid card\n  When the customer pays\n  Then the card is charged\n",
+        ),
         |store, at| {
             store.node(
                 &format!("specs/orders/screens/png/a--{at:05}.png"),
@@ -1185,8 +1209,33 @@ fn spec904_a_store_of_more_than_ten_thousand_entries_stops_the_reading_and_names
             )
         },
     );
-    let all = found(&many);
-    assert!(all.contains(&"specs/ SPEC904".to_owned()), "{all:?}");
+    let mut source = Recording {
+        store: many,
+        listed: Vec::new(),
+        read: Vec::new(),
+    };
+    let report = lint(&mut source, &LintOptions::default()).expect("readable");
+    let shown: Vec<String> = report
+        .findings()
+        .iter()
+        .map(|finding| format!("{} {}", finding.path(), finding.rule().as_str()))
+        .collect();
+    // Only the stop is a finding: what was not reached is undecided, never absent or empty.
+    assert_eq!(shown, ["specs/ SPEC904"]);
+    // Nothing after the stop is listed or read: the folders after `orders` in the walk's order.
+    let after = |path: &String| {
+        ["specs/payments", "specs/scenarios"]
+            .iter()
+            .any(|late| path.starts_with(late))
+            || path == "specs/orders/spec.md"
+            || path.starts_with("specs/orders/sources")
+    };
+    assert!(
+        !source.listed.iter().chain(&source.read).any(after),
+        "{:?} {:?}",
+        source.listed,
+        source.read
+    );
 }
 
 #[test]

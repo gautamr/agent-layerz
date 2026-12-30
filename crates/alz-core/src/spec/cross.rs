@@ -48,23 +48,28 @@ fn known(store: &Store) -> Option<&Contexts> {
 
 /// Whether every living spec that exists was read.
 fn specs_complete(store: &Store) -> bool {
-    store
-        .contexts
-        .values()
-        .all(|dir| dir.spec != Loaded::Unread)
+    store.complete
+        && store
+            .contexts
+            .values()
+            .all(|dir| dir.spec != Loaded::Unread)
 }
 
 /// Whether every `deltas.md` that exists was read.
 fn deltas_complete(store: &Store) -> bool {
-    store
-        .changes
-        .values()
-        .all(|change| change.deltas != Loaded::Unread)
+    store.complete
+        && store
+            .changes
+            .values()
+            .all(|change| change.deltas != Loaded::Unread)
         && store.archive_complete
 }
 
 /// The contexts of the README against the folders (SPEC101).
 fn contexts_and_folders(store: &Store) -> Vec<Finding> {
+    if !store.complete {
+        return Vec::new();
+    }
     let Some(Contexts::Known(rows)) = (match &store.readme {
         Readme::Read(contexts) => Some(contexts),
         Readme::Missing | Readme::Unread => None,
@@ -287,6 +292,7 @@ fn intake_and_hidden(store: &Store, defined: &Definitions) -> Vec<Finding> {
                     .read
                     .images
                     .iter()
+                    .filter(|_| store.complete)
                     .filter(|image| !dir.images.contains(&image.name))
                     .map(|image| {
                         Finding::new(

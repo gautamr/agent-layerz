@@ -100,6 +100,9 @@ pub(super) struct Store {
     pub archived: BTreeSet<ReqId>,
     /// Whether every archived `deltas.md` was read.
     pub archive_complete: bool,
+    /// Whether the walk reached every folder: it did not when the entry limit stopped it
+    /// (SPEC904), and then every rule that concludes that something is absent is undecided.
+    pub complete: bool,
     pub hidden: Vec<HiddenFile>,
     pub open_markers: BTreeMap<String, Vec<NonZeroU32>>,
 }
@@ -136,6 +139,7 @@ pub(super) fn survey(source: &mut impl SpecSource, scenarios: bool) -> Result<Su
                 changes: BTreeMap::new(),
                 archived: BTreeSet::new(),
                 archive_complete: true,
+                complete: true,
                 hidden: Vec::new(),
                 open_markers: BTreeMap::new(),
             },
@@ -188,6 +192,7 @@ impl<S: SpecSource> Survey<'_, S> {
 
     fn halt(&mut self) {
         self.halted = true;
+        self.out.store.complete = false;
         self.push(
             "specs/",
             whole(
