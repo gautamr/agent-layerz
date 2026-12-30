@@ -215,6 +215,7 @@ fn a_store_that_follows_the_spec_has_no_finding_and_every_file_is_read_once() {
         store: clean(),
         listed: Vec::new(),
         read: Vec::new(),
+        looked: Vec::new(),
     };
     let report = lint(&mut source, &LintOptions::default()).expect("readable");
     assert_eq!(report.findings(), &[]);
@@ -1227,6 +1228,7 @@ struct Recording {
     store: Memory,
     listed: Vec<String>,
     read: Vec<String>,
+    looked: Vec<String>,
 }
 
 impl SpecSource for Recording {
@@ -1239,6 +1241,7 @@ impl SpecSource for Recording {
         self.store.read(file)
     }
     fn look(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
+        self.looked.push(path.as_str().to_owned());
         self.store.look(path)
     }
 }
@@ -1261,6 +1264,7 @@ fn spec904_a_store_of_more_than_ten_thousand_entries_stops_the_reading_and_names
         store: many,
         listed: Vec::new(),
         read: Vec::new(),
+        looked: Vec::new(),
     };
     let report = lint(&mut source, &LintOptions::default()).expect("readable");
     let shown: Vec<String> = report
@@ -1691,5 +1695,47 @@ fn spec150_a_link_after_another_is_still_a_link_of_its_own() {
     assert_eq!(
         found(&store),
         ["specs/changes/refunds/proposal.md:4 SPEC150"]
+    );
+}
+
+#[test]
+fn spec150_a_link_with_a_name_over_255_bytes_names_nothing_and_is_not_looked_up() {
+    let long = "a".repeat(300);
+    let store = clean().replace(
+        "specs/changes/refunds/proposal.md",
+        "## Why",
+        &format!("See [x](../../{long}/b.md) and [y](missing.md).\n## Why"),
+    );
+    let mut source = Recording {
+        store,
+        listed: Vec::new(),
+        read: Vec::new(),
+        looked: Vec::new(),
+    };
+    let report = lint(&mut source, &LintOptions::default()).expect("readable");
+    let keys: Vec<(String, Option<u32>, &str)> = report
+        .findings()
+        .iter()
+        .map(|finding| {
+            (
+                finding.path().to_owned(),
+                finding.line().map(std::num::NonZeroU32::get),
+                finding.rule().as_str(),
+            )
+        })
+        .collect();
+    // Both links are SPEC150 on the one line, which is one finding, and the run went on.
+    assert_eq!(
+        keys,
+        [(
+            "specs/changes/refunds/proposal.md".to_owned(),
+            Some(4),
+            "SPEC150"
+        )]
+    );
+    assert!(
+        !source.looked.iter().any(|path| path.contains(&long)),
+        "{:?}",
+        source.looked
     );
 }

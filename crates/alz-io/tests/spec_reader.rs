@@ -288,6 +288,30 @@ mod tests {
         }
     }
 
+    /// Spec §9.6 "Links": a name over 255 bytes names nothing, so `look` says absent instead of
+    /// failing with ENAMETOOLONG, which would end the run and lose every other finding.
+    #[test]
+    fn looking_for_a_name_longer_than_the_file_system_allows_finds_nothing_and_does_not_fail() {
+        let world = World::new();
+        world
+            .scratch
+            .write("repo/specs/a.md", "a")
+            .expect("written");
+        let mut reader = world.repository.spec_reader();
+        let long = "a".repeat(300);
+        for path in [
+            format!("specs/{long}"),
+            format!("specs/{long}/b.md"),
+            format!("{long}/b.md"),
+        ] {
+            assert_eq!(
+                reader.look(&safe(&path)).expect("looked"),
+                Presence::Absent,
+                "{path:.20}"
+            );
+        }
+    }
+
     /// The reader writes nothing: the scratch tree is the same after every call.
     #[test]
     fn reading_leaves_the_tree_as_it_was() {

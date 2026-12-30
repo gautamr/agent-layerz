@@ -4685,7 +4685,8 @@ that starts with `Runs against: ` and the sections `## Steps`, `## Expected` and
 target starts neither with a scheme (ASCII letters, digits, `+`, `-` or `.`, then `:`) nor with
 `#`. Read without its `#` fragment and relative to the file's folder, the target names a regular
 file or a folder inside the repository, reached without a link and without leaving the repository
-root (SPEC150). A target longer than 4096 bytes names nothing and is SPEC150 without a lookup. The targets of a line are disjoint: a `](` that starts
+root (SPEC150). A target longer than 4096 bytes, or with a segment longer than 255 bytes, names nothing and is
+SPEC150 without a lookup. The targets of a line are disjoint: a `](` that starts
 inside the target of the link before it, or before the `>` that ends a `<...>` target, is part of
 that target and starts no link of its own. No file outside `specs/scenarios/` links into it
 (SPEC151). Reference links, autolinks and HTML are not checked.

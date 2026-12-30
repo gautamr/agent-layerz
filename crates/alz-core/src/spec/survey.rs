@@ -155,6 +155,11 @@ pub(super) fn survey(source: &mut impl SpecSource, scenarios: bool) -> Result<Su
 /// nothing, and is not resolved or looked up (SPEC150).
 const MAX_TARGET: usize = 4096;
 
+/// The longest name of a file or folder that is looked at, in bytes: the `NAME_MAX` of Linux and
+/// macOS. A link with a longer segment names nothing (SPEC150) and is not looked up, so the operating
+/// system is not asked a question it can only answer with an error.
+const MAX_NAME: usize = 255;
+
 /// Where a link points; a target longer than [`MAX_TARGET`] points nowhere inside the repository.
 fn resolve_within_limit(folder: &str, target: &str) -> Target {
     if target.len() > MAX_TARGET {
@@ -354,6 +359,11 @@ impl<S: SpecSource> Survey<'_, S> {
                             ),
                         );
                         false
+                    }
+                    Target::Inside(inside)
+                        if inside.segments().any(|name| name.len() > MAX_NAME) =>
+                    {
+                        true
                     }
                     Target::Inside(inside) => self.look(inside)? == Presence::Absent,
                 };

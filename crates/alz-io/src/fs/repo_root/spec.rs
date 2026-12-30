@@ -24,6 +24,9 @@ use crate::sys::{
 /// The most bytes of a file of the store that are read (spec §9.6 "Read limits").
 const FILE_LIMIT: usize = 1_048_576;
 
+/// The longest name of a file or folder, in bytes (`NAME_MAX` of Linux and macOS).
+const NAME_LIMIT: usize = 255;
+
 /// The spec store of a repository, read through its root capability.
 #[derive(Debug)]
 pub struct SpecReader<'a> {
@@ -147,6 +150,11 @@ impl SpecSource for SpecReader<'_> {
         let Some((name, parents)) = segments.split_last() else {
             return Ok(Presence::Absent);
         };
+        // A name longer than the file system allows names nothing; asking would only fail with
+        // an error that ends the run.
+        if segments.iter().any(|segment| segment.len() > NAME_LIMIT) {
+            return Ok(Presence::Absent);
+        }
         match folder_at(self.root, parents.iter().copied()).map_err(io_failure)? {
             Below::Stop(_) => Ok(Presence::Absent),
             Below::Folder(directory) => match child_status(&directory, name) {
