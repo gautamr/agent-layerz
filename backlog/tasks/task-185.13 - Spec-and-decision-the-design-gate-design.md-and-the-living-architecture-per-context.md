@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-31T09:57:00Z'
-updated_date: '2026-12-31T10:00:00Z'
+updated_date: '2026-12-31T10:18:00Z'
 labels:
   - area:spec
   - needs:owner-approval
@@ -28,9 +28,9 @@ Owner direction, 2026-12-31: the spec and the architecture design are the most v
 <!-- AC:BEGIN -->
 - [ ] #1 The owner approves the spec text of LAYERING-SPEC §7.15 and §9.6 and decision-59
 - [x] #2 LAYERING-SPEC §7.15 lists eight gates with design as gate 3, the owner default of the spec, design and plan gates, the checks and locks the personal layer sets, and the edit hook keyed on the design gate
-- [x] #3 LAYERING-SPEC §9.6 specifies design.md, element ids and blocks, the living architecture.md, the Addresses citations, the archive merge of architecture deltas, and the rules SPEC136, SPEC170 to SPEC174, SPEC180 to SPEC185 and SPEC304, each marked planned
+- [x] #3 LAYERING-SPEC §9.6 specifies design.md, the fast lane, element ids and blocks, the living architecture.md, the Addresses citations, the archive merge of architecture deltas, and the rules SPEC136, SPEC170 to SPEC175, SPEC180 to SPEC185 and SPEC304, each marked planned
 - [x] #4 docs/spec-coverage.md has a planned row for every new anchor and for every anchor the change leaves partly built; the coverage guard, the diagnostic code test and mise run alz:check pass
-- [x] #5 TASK-185.14 and TASK-185.15 are planned; TASK-185, TASK-185.3, TASK-185.4, TASK-185.7, TASK-185.9 and TASK-185.12 are updated; the personal-layer brief is in this task's notes
+- [x] #5 TASK-185.14 and TASK-185.15 are planned; TASK-185, TASK-185.3, TASK-185.4, TASK-185.7, TASK-185.8, TASK-185.9, TASK-185.10 and TASK-185.12 are updated; the personal-layer brief is in this task's notes
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -105,4 +105,21 @@ Personal-layer brief (for the personal layer's board; decision-59):
    - locked [gates.spec.owner, gates.spec.checks, gates.design.owner, gates.design.checks, gates.plan.owner, hidden_scenarios].
 9. Route the new rule ids to the architect: SPEC136 (domain-expert), SPEC170 to SPEC174, SPEC180 to SPEC185, SPEC304.
 10. Rewrite the gate records of any change in flight to the eight-gate numbering.
+
+2026-12-31 (owner decisions, second round, recorded in decision-59): (a) the personal layer, not alz, sets and locks the reviewer lists of the spec and design gates; (b) a change that removes a requirement is never on the fast lane; (c) an element need not address a requirement. Questions Q1 to Q3 above are settled. Only AC1 still waits on the owner, for approval of the spec text in PR #132, so the needs:owner-approval label stays.
+
+2026-12-31 (architect, fixes from the fresh-context architect-review of PR #132):
+- BLOCKER 1: SPEC173 runs only in a change that has design.md, so a fast-lane change without one passes --gate design, every later gate and archive.
+- BLOCKER 2: citations split in two. A prose Addresses line names a requirement of the change (SPEC172). An element's Addresses line names a requirement a living spec defines or the change adds, and none it removes (new SPEC175). So a modified element keeps its citations of untouched requirements, and a new element may cite an existing one.
+- The fast lane is no proposal.md, plus exactly one ADDED or MODIFIED requirement and a Board line in deltas.md (SPEC136); anything else needs design.md. The edit hook treats the fast lane like any other change: it needs the spec gate passed, and the design gate passed or carrying a not-applicable record that counts. A change names its task in one place: the Board line of proposal.md, or on the fast lane that of deltas.md (SPEC130 elsewhere).
+- Not-applicable records: for a gate whose owner setting is true, the record counts only with "; owner <comment link>", and "owner n/a" never counts. The spec gate is never not applicable.
+- Archive runs every lint rule and the rules of --gate design on the change (SPEC121, SPEC136, SPEC146, SPEC170, SPEC173, SPEC174). SPEC182 now uses the wording of SPEC112. Fences must close (SPEC171, SPEC180).
+- Defined: an empty Addresses line; that a REMOVED block holds only Based on and Reason; a second Based on line; a second "## Elements"; a final line feed on archive; that the prefix decides an element's context. Also: SPEC180 in the git-argument sentence, the --change change marked planned, and the wrapping evened out.
+- TASK-185.8, TASK-185.9, TASK-185.10, TASK-185.14 and TASK-185.15 updated with the CLI.
+
+Personal-layer brief, additions:
+11. Every agent that the locked check lists name (spec-review, domain-review, architect-review, security-reviewer) must exist in the personal-layer release that ships the lock. The personal layer this repository pins has no spec-review agent yet.
+12. Fast lane: no proposal.md, so deltas.md holds a "Board: <task id>" line between its heading and its first section, and exactly one ADDED or MODIFIED requirement. A removal is never on the fast lane.
+13. Not-applicable records of gates the owner approves (spec, design and plan by default) end with "; owner <comment link>". On the fast lane, gate 5 (plan) needs it too, and the spec gate is never recorded not applicable.
+14. formats.md: an element's Addresses line may cite any living requirement or one the change adds; a prose Addresses line cites only requirements of the change. An element need not cite any. Fences in design.md and architecture.md must close.
 <!-- SECTION:NOTES:END -->

@@ -2,12 +2,12 @@
 id: TASK-185.15
 title: >-
   alz spec lint: design.md, element blocks and the living architecture (SPEC136,
-  SPEC170 to SPEC174, SPEC180 to SPEC185)
+  SPEC170 to SPEC175, SPEC180 to SPEC185)
 status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-31T09:58:00Z'
-updated_date: '2026-12-31T09:58:00Z'
+updated_date: '2026-12-31T10:19:00Z'
 labels:
   - area:rust
   - area:spec
@@ -29,40 +29,45 @@ decision-59 makes design.md the architecture design document of every change out
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Lint reads design.md and specs/<context>/architecture.md as store files within the read limits, and architecture.md is part of the layout, no longer SPEC102
-- [ ] #2 Each of SPEC136, SPEC170 to SPEC174 and SPEC180 to SPEC185 has a test built from the catalogue example; SPEC136 runs from the spec gate on, and SPEC170, SPEC173 and SPEC174 from the design gate on
-- [ ] #3 A file that is not read, or a walk that stops early, leaves undecided every rule §9.6 says needs it; findings print only ids, paths and lines
-- [ ] #4 The coverage rows of Design, Elements and The living architecture are covered, and a security review finds no blocker
+- [ ] #2 Each of SPEC136, SPEC170 to SPEC175 and SPEC180 to SPEC185 has a test built from the catalogue example; SPEC136 runs from the spec gate on, and SPEC170, SPEC173 and SPEC174 from the design gate on
+- [ ] #3 A fast-lane deltas.md takes one Board line between its heading and its first section, a Board line there in a change with proposal.md is SPEC130, and a position in an Addresses line that is not an id is SPEC110
+- [ ] #4 A fast-lane change without design.md gets neither SPEC170 nor SPEC173 at any gate, and a change without proposal.md that breaks SPEC136 gets SPEC170 when design.md is missing; law tests prove both
+- [ ] #5 With --change, another open change's design.md is read for its element ids and keeps its SPEC102 and SPEC901 to SPEC904 findings; a file that is not read, or a walk that stops early, leaves undecided every rule §9.6 says needs it; findings print only ids, paths and lines
+- [ ] #6 The coverage rows that name TASK-185.15 are covered, and a security review finds no blocker
 <!-- AC:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Spec: LAYERING-SPEC §9.6 "Design", "Elements", "The living architecture", "Requirement ids" (Addresses lines), "Gates", "Read limits", "Findings" and the rule catalogue (decision-59). It needs `Gate::Design` from TASK-185.14.
+Spec: LAYERING-SPEC §9.6 "Deltas" (the fast lane's Board line), "Design", "Elements", "The living architecture", "Requirement ids" and "Findings" (Addresses lines), "Gates", "Read limits" and the rule catalogue (decision-59). It needs `Gate::Design` from TASK-185.14.
 
 Types and states
-- `ElementId` is `ARC-<Prefix>-<Number>`. It shares `Prefix` and `Number` with the requirement id in ids.rs: one grammar with two kinds, either a generic id with kind markers or two newtypes over one parsed (prefix, number). Parsed once at the boundary, compared as bytes.
-- `Lane { Fast, Full }` is derived from the change folder: Fast when proposal.md is absent. It is a value of the change, never a flag passed around.
-- `ElementDelta = Added(ElementBlock) | Modified { based_on: Commit, was: Text, block } | Removed { based_on: Commit, reason: Text, heading }`, and `LivingElement { id, line, citations }`; `Commit` is the type SPEC132 already uses.
-- `DesignFile { change, deltas: Vec<ElementDelta>, citations: Vec<Citation { line, ids, in_lasting_element: bool }> }` is parsed from design.md, and `LivingArchitecture { context, elements: BTreeMap<ElementId, Line>, citations }` from architecture.md, in new modules design_file.rs, element.rs and architecture_file.rs beside delta_file.rs and spec_file.rs.
-- The parsers are linear in the line length, look only for fixed strings, reuse markdown.rs (headings, fences) and lines.rs, and return their SPEC171 and SPEC180 findings with the parsed value.
+- `ElementId` is `ARC-<Prefix>-<Number>`. It shares `Prefix` and `Number` with the requirement id in ids.rs and names.rs: one grammar with two kinds, either a generic id with kind markers or two newtypes over one parsed (prefix, number). Parsed once at the boundary, compared as bytes. The prefix decides the element's context.
+- `Lane { Fast, Full }` is derived from the change folder, never passed as a flag. Fast means no proposal.md, and a deltas.md with exactly one ADDED or MODIFIED block and one valid Board line between its heading and its first section. Anything else is Full. A change without proposal.md that is not Fast gets SPEC136 from the spec gate on.
+- delta_file.rs: the text before the first section may hold one `Board:` line (the `BoardId` grammar of proposal.md). It is kept as the change's parent task when the folder has no proposal.md, and is SPEC130 when the folder has one. Any other text there stays SPEC130.
+- `ElementDelta = Added(ElementBlock) | Modified { based_on: Commit, was: Text, block } | Removed { based_on: Commit, reason: Text, heading }` and `LivingElement { id, line, citations }`. `Commit` is the type SPEC132 already uses; a REMOVED block holds only its Based on and Reason lines.
+- `Citation { line, ids, place: Prose | Element }`. `DesignFile { change, deltas: Vec<ElementDelta>, citations }` is parsed from design.md, and `LivingArchitecture { context, elements: BTreeMap<ElementId, Line>, citations }` from architecture.md, in new modules design_file.rs, element.rs and architecture_file.rs beside delta_file.rs and spec_file.rs.
+- The parsers are linear in the line length, look only for fixed strings, reuse markdown.rs (headings, fences) and lines.rs, and return their SPEC171 and SPEC180 findings with the parsed value. An unclosed fence is SPEC171 in prose and SPEC180 in an element block or in architecture.md. A second "## Elements" heading is SPEC180.
 
 Rules
-- per file: SPEC171 (the design.md grammar, an empty Addresses line) and SPEC180 (element blocks in both files);
-- across files (cross.rs): SPEC172 (three cases), SPEC181, SPEC182 (used element ids: the living files and the design.md of open and archived changes, REMOVED included), SPEC183, SPEC184 and SPEC185;
-- gate rules (gate_rules): SPEC136 from the spec gate on, and SPEC170, SPEC173 and SPEC174 from the design gate on;
+- per file: SPEC171 (the design.md grammar, an empty prose Addresses line, an unclosed fence), SPEC180 (element blocks in both files, an empty element Addresses line, misplaced or repeated Based on, Was and Reason lines, text in a REMOVED block) and SPEC110 (a position in an Addresses line that is not an id);
+- across files (cross.rs): SPEC172 (prose Addresses names a requirement the change does not add, modify or remove), SPEC175 (an element's Addresses names a requirement no living spec defines and the change does not add, or one the change removes; in architecture.md, one no living spec defines), SPEC181, SPEC182 (in a living architecture or in the design.md of an archived change or of another open change, REMOVED included), SPEC183, SPEC184 and SPEC185;
+- gate rules (gate_rules): SPEC136 from the spec gate on; SPEC170 (a Full change without design.md), SPEC173 (only in a change that has design.md) and SPEC174 from the design gate on;
 - layout.rs and survey.rs: specs/<context>/architecture.md joins the layout;
-- undecided: SPEC172, SPEC174, SPEC181, SPEC182 and SPEC184 need the whole walk, and SPEC172 to SPEC174 and SPEC181 to SPEC185 need every file they read.
+- --change: another open change's design.md is read like its deltas.md, for the used element ids, and keeps its SPEC102 and SPEC901 to SPEC904 findings;
+- undecided: SPEC172, SPEC174, SPEC175, SPEC181, SPEC182 and SPEC184 need the whole walk, and SPEC172 to SPEC175 and SPEC181 to SPEC185 need every file they read.
 
 Laws the tests state
 - the example store, with a design.md and an architecture.md, has no finding, and each file is read once;
 - each rule: a store that breaks it once yields exactly that finding, with the catalogue's example message;
 - monotone gates: the findings at a gate are a subset of those at each later gate;
-- the fast lane: without proposal.md, SPEC170 never fires; with it, SPEC170 fires at the design gate and later exactly when design.md is missing;
-- citations as sets: SPEC173's ids are (ADDED ∪ MODIFIED) minus those cited, and SPEC172's design.md ids are those cited minus those touched;
+- the fast lane: a Fast change never gets SPEC170, and never SPEC173 without design.md; a change without proposal.md that is not Fast gets SPEC136 at the spec gate and later, and SPEC170 at the design gate and later exactly when design.md is missing;
+- citations as sets: SPEC173's ids are (ADDED ∪ MODIFIED) minus every cited id; SPEC172's ids are the prose-cited ids minus those touched; SPEC175's ids are the element-cited ids minus (living ∪ ADDED), plus those that are also REMOVED;
+- a modified element that cites an untouched living requirement has no finding, and keeps the citation after archive (TASK-185.3);
 - an unread file or a partial walk never yields a decided finding from a rule that needs it.
 
 Capabilities: none new. design.md and architecture.md are store files read through the spec reader of alz-io (no link followed, at most 1 MiB, UTF-8).
-Untrusted input: both files are repository content that anyone who can open a pull request can write. No pattern is built from their text, and messages print only ids, paths and lines.
-User-facing: lint accepts architecture.md (today SPEC102) and reports the new rule ids. No layer format, generated file or lock changes.
-Files: crates/alz-core/src/spec/{ids.rs, design_file.rs, element.rs, architecture_file.rs, layout.rs, survey.rs, cross.rs, lint.rs, model.rs, tests.rs}; crates/alz/tests/spec_lint.rs; fixtures/spec-lint/**; docs/spec-coverage.md; docs/LAYERING-SPEC.md (drop the planned marks that name TASK-185.15).
+Untrusted input: both files, and the Board line of deltas.md, are repository content that anyone who can open a pull request can write. No pattern is built from their text, and messages print only ids, paths and lines.
+User-facing: lint accepts architecture.md (today SPEC102), accepts a Board line in a fast-lane deltas.md (today SPEC130), and reports the new rule ids. No layer format, generated file or lock changes.
+Files: crates/alz-core/src/spec/{ids.rs, names.rs, delta_file.rs, design_file.rs, element.rs, architecture_file.rs, layout.rs, survey.rs, cross.rs, lint.rs, model.rs, rule.rs, tests.rs}; crates/alz/tests/spec_lint.rs; fixtures/spec-lint/**; docs/spec-coverage.md; docs/LAYERING-SPEC.md (drop the planned marks that name TASK-185.15).
 <!-- SECTION:PLAN:END -->

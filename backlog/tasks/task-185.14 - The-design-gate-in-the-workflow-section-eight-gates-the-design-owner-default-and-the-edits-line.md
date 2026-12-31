@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-31T09:58:00Z'
-updated_date: '2026-12-31T09:58:00Z'
+updated_date: '2026-12-31T10:18:00Z'
 labels:
   - area:rust
   - area:spec
@@ -22,7 +22,7 @@ ordinal: 354390
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-decision-59 adds the design gate (Design ready) as gate 3 of eight, between spec and contract. The merged workflow code (TASK-185.6) and alz spec lint (TASK-185.2) know seven gates, in three separate lists: workflow::Gate, spec::lint::Gate and the --gate values of the CLI. This task builds the eighth gate wherever a gate is named, from LAYERING-SPEC §7.15 and §9.6 "Gates" and "Findings", so a change cannot reach the contract, the plan or code before its design is approved.
+decision-59 adds the design gate (Design ready) as gate 3 of eight, between spec and contract, so gates 4 to 8 renumber and the edits line of the generated Workflow section names the design gate. The merged workflow code (TASK-185.6) and alz spec lint (TASK-185.2) know seven gates, in three separate lists: workflow::Gate, spec::lint::Gate and the --gate values of the CLI. This task builds the eighth gate wherever a gate is named, from LAYERING-SPEC §7.15 and §9.6 "Gates" and "Findings". It configures and renders the gate only; enforcing it on code edits is TASK-185.7 and TASK-185.9.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

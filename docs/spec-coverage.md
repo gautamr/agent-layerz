@@ -43,14 +43,14 @@ task walks it and the spec gets sub-anchors.
 | §6 | 13 | 1 | 2 | 0 | 16 |
 | §7 | 54 | 2 | 19 | 0 | 75 |
 | §8 | 7 | 1 | 8 | 0 | 16 |
-| §9 | 20 | 1 | 33 | 0 | 54 |
+| §9 | 19 | 1 | 34 | 0 | 54 |
 | §10 | 38 | 4 | 4 | 0 | 46 |
 | §11 | 0 | 1 | 0 | 0 | 1 |
 | §12 | 0 | 1 | 0 | 0 | 1 |
 | §13 | 30 | 1 | 4 | 0 | 35 |
 | §14 | 0 | 1 | 0 | 0 | 1 |
 | §15 | 0 | 1 | 0 | 0 | 1 |
-| all | 196 | 25 | 74 | 0 | 295 |
+| all | 195 | 25 | 75 | 0 | 295 |
 
 | Gap task | Sections | gap rows |
 | --- | --- | ---: |
@@ -270,7 +270,7 @@ them.
 | §9.6 EARS. | covered | crates/alz-core/src/spec/tests.rs::spec114_a_sentence_in_none_of_the_ears_shapes_is_a_finding_at_the_sentence, crates/alz-core/src/spec/tests.rs::spec114_a_sentence_may_span_lines_and_stops_at_a_link_line, crates/alz-core/src/spec/tests.rs::spec115_an_unmeasurable_word_in_a_sentence_is_a_finding |
 | §9.6 Scenarios. | covered | crates/alz-core/src/spec/tests.rs::spec117_a_scenario_needs_a_name_a_given_exactly_one_when_a_then_and_its_own_tag, crates/alz-core/src/spec/tests.rs::spec117_and_continues_a_given_or_a_then_and_a_scenario_may_have_no_tag |
 | §9.6 The clarification marker. | covered | crates/alz-core/src/spec/tests.rs::spec120_a_marker_that_is_not_well_formed_is_a_finding_and_an_open_one_is_counted, crates/alz-core/src/spec/tests.rs::spec121_an_open_marker_in_the_change_folder_is_a_finding_only_at_the_spec_gate_or_later, crates/alz-core/src/spec/tests.rs::rules_skip_fenced_code_but_the_marker_rule_reads_it |
-| §9.6 Deltas. | covered | crates/alz-core/src/spec/tests.rs::spec112_an_added_id_that_a_living_spec_an_archive_or_another_change_uses_is_a_finding, crates/alz-core/src/spec/tests.rs::spec130_a_deltas_file_outside_the_grammar_is_a_finding, crates/alz-core/src/spec/tests.rs::spec130_sections_come_in_the_order_added_modified_removed, crates/alz-core/src/spec/tests.rs::a_modified_block_with_based_on_and_was_is_clean, crates/alz-core/src/spec/tests.rs::spec131_a_modified_or_removed_id_that_the_living_spec_lacks_is_a_finding, crates/alz-core/src/spec/tests.rs::spec134_an_id_that_appears_twice_in_one_change_is_a_finding_at_the_later_heading, crates/alz-core/src/spec/tests.rs::spec135_a_change_needs_deltas_and_a_proposal_with_its_heading_and_a_board_line |
+| §9.6 Deltas. | planned | TASK-185.15: the Board line of a fast-lane deltas.md and SPEC130 for one elsewhere; the rest is built, crates/alz-core/src/spec/tests.rs::spec112_an_added_id_that_a_living_spec_an_archive_or_another_change_uses_is_a_finding, crates/alz-core/src/spec/tests.rs::spec130_a_deltas_file_outside_the_grammar_is_a_finding, crates/alz-core/src/spec/tests.rs::spec130_sections_come_in_the_order_added_modified_removed, crates/alz-core/src/spec/tests.rs::a_modified_block_with_based_on_and_was_is_clean, crates/alz-core/src/spec/tests.rs::spec131_a_modified_or_removed_id_that_the_living_spec_lacks_is_a_finding, crates/alz-core/src/spec/tests.rs::spec134_an_id_that_appears_twice_in_one_change_is_a_finding_at_the_later_heading, crates/alz-core/src/spec/tests.rs::spec135_a_change_needs_deltas_and_a_proposal_with_its_heading_and_a_board_line |
 | §9.6 Design. | planned | TASK-185.15: design.md, the fast lane, Addresses lines, SPEC136 and SPEC170 to SPEC174 |
 | §9.6 Elements. | planned | TASK-185.15: element ids and blocks, SPEC180 to SPEC185 |
 | §9.6 The living architecture. | planned | TASK-185.15 and TASK-185.3: `specs/<context>/architecture.md`, read by lint and written by archive |
