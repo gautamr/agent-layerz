@@ -69,7 +69,7 @@ impl WrittenEdit {
 
 /// The edit that `field` of `section` says as it was written, `None` when it is absent or has no
 /// edit form.
-pub(super) fn written_edit(section: &Section<'_>, field: &'static str) -> Option<WrittenEdit> {
+pub(crate) fn written_edit(section: &Section<'_>, field: &'static str) -> Option<WrittenEdit> {
     section.node(field).and_then(|node| match node.value() {
         Value::Text(text) => segments(text).map(|parts| {
             WrittenEdit(
@@ -162,7 +162,7 @@ fn unquoted(item: &str) -> &str {
 /// # Errors
 ///
 /// A list or a string that is not an edit, and each item that is not a valid `T`.
-pub(super) fn refine_edit<T>(
+pub(crate) fn refine_edit<T>(
     section: &Section<'_>,
     field: &'static str,
     from_list: fn(OrderedSet<T>) -> ListEdit<T>,

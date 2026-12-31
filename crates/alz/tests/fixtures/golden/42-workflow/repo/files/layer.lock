@@ -1,0 +1,25 @@
+{
+  "files": {
+    "AGENTS.md": "sha256:eb5f5d502cbd6e72d88b3978165487bc6a65ef7289061847b64a3356806e8326",
+    "CLAUDE.md": "sha256:855ed73fdde32a5df3751057672759c634fe8db08e347ea4a2072b60108e9c6b"
+  },
+  "layers": [
+    {
+      "contentHash": "sha256:03328f5f4c516dc7201ce8fe4e0206508c834d64ff07c53f23f1217efc86664b",
+      "name": "personal",
+      "source": "path:../personal"
+    },
+    {
+      "contentHash": "sha256:0bc5488a578f560709aee036ad007501809cb671a40aff01bfb38b3df96c3eec",
+      "name": "client",
+      "source": "path:../client"
+    },
+    {
+      "contentHash": "sha256:fe1dcfbae911431401710b6723b7e34b40276254dfdcb965de83a78ff246f109",
+      "name": "repo",
+      "source": "path:./.layer"
+    }
+  ],
+  "lockVersion": 1,
+  "visibility": "private"
+}

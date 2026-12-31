@@ -35,6 +35,7 @@ pub mod spec;
 pub mod stack;
 pub mod target;
 mod untrusted_text;
+pub mod workflow;
 pub mod yaml;
 
 pub use diagnostic::{

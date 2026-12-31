@@ -16,6 +16,7 @@ use crate::layer::{KindError, LayerNameError, VisibilityError};
 use crate::stack::docs::DocsRefusal;
 use crate::stack::{BudgetError, GitRefError, SourceError, StackError, WorkspaceDirError};
 use crate::untrusted_text::Stripped;
+use crate::workflow::WorkflowRefusal;
 use crate::yaml::Node;
 use crate::yaml::fields::{FieldError, KeyPath, Section};
 use alz_adapter::TargetIdError;
@@ -70,6 +71,8 @@ pub enum Refusal {
     Mcp(McpRefusal),
     /// A value of the `docs` section of the stack manifest (§5.2).
     Docs(DocsRefusal),
+    /// A value of the `workflow` section of a layer's `layer.yaml` (§7.15).
+    Workflow(WorkflowRefusal),
 }
 
 impl Refusal {
@@ -102,6 +105,7 @@ impl Refusal {
             Self::Permission(error) => error.rule(),
             Self::Mcp(error) => error.rule(),
             Self::Docs(error) => error.rule(),
+            Self::Workflow(error) => error.rule(),
         }
     }
 }
@@ -140,6 +144,7 @@ refusal_from! {
     PermissionRefusal => Permission,
     McpRefusal => Mcp,
     DocsRefusal => Docs,
+    WorkflowRefusal => Workflow,
 }
 
 /// One problem of a file against its schema, with the position it is reported at.

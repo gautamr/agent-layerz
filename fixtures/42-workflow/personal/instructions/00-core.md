@@ -1,0 +1,3 @@
+# Core
+
+A generic standard.

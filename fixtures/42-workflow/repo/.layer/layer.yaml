@@ -1,0 +1,9 @@
+name: repo
+kind: repo
+visibility: private
+workflow:
+  gates:
+    verify: { coverage: { journeys: 40 } }
+  overrides:
+    - key: gates.verify.coverage.journeys
+      reason: no executable journeys exist yet

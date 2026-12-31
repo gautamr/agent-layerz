@@ -1,0 +1,9 @@
+name: repo-locked
+kind: repo
+visibility: private
+workflow:
+  gates:
+    spec: { owner: false }
+  overrides:
+    - key: gates.spec.owner
+      reason: the repository wants no approval
