@@ -7,6 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:17:00Z'
+updated_date: '2026-12-31T10:18:00Z'
 labels:
   - area:spec
   - area:process
@@ -26,6 +27,6 @@ Gates and hooks can look right and still let an agent through. Evals that drive 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Eval cases cover a build started before the spec gate, a builder trying to read a hidden scenario, and an archive with a conflicting delta, each with graders
+- [ ] #1 Eval cases cover a build started before the design gate, a change that tries to skip the design gate through the fast lane (no proposal.md with more than one requirement or a removal), a builder trying to read a hidden scenario, and an archive with a conflicting delta, each with graders (decision-59)
 - [ ] #2 The evals run from one documented command and their results are recorded in the task notes
 <!-- AC:END -->

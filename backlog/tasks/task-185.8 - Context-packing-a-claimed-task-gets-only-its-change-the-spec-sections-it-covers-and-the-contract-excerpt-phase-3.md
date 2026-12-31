@@ -7,6 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:17:00Z'
+updated_date: '2026-12-31T10:18:00Z'
 labels:
   - area:rust
   - area:spec
@@ -27,7 +28,7 @@ Builders that read whole specs and whole contracts lose the relevant part in the
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When an agent claims a task, alz assembles one bounded brief: the change, the spec requirements the task covers and the contract operations whose x-req names them
+- [ ] #1 When an agent claims a task, alz assembles one bounded brief: the change and its design.md, the spec requirements the task covers, the contract operations whose x-req names them, the elements of the living architecture whose Addresses lines name those requirements, and the elements of those contexts that have no Addresses line (decision-59)
 - [ ] #2 The brief never contains a hidden scenario, and its size is reported against a budget
 - [ ] #3 The same inputs give a byte-identical brief, and tests cover a task with no covered requirement
 <!-- AC:END -->

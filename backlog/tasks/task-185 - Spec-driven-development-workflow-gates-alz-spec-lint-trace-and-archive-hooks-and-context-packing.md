@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - '@architect'
 created_date: '2026-12-25T15:14:00Z'
-updated_date: '2026-12-25T17:01:00Z'
+updated_date: '2026-12-31T09:59:00Z'
 labels:
   - area:spec
   - area:rust
@@ -43,8 +43,14 @@ This supersedes the use-case id approach of TASK-28.12 and TASK-29 (UC ids becom
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A pilot feature in a client hub goes from its sources (design exports, documents or discussions) to release with every gate recorded, as reported back by the hub session
-- [ ] #2 The two owner approvals (spec ready, plan ready) are the only human steps besides answering clarification questions
+- [ ] #2 The three owner approvals (spec ready, design ready, plan ready; decision-59) are the only human steps besides answering clarification questions
 - [ ] #3 alz spec trace reports full coverage for the pilot change
 - [ ] #4 Builder agents cannot read the hidden scenarios, proven by a hook test
 - [ ] #5 A breaking contract change without a matching delta fails CI
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31 (owner, through TASK-185.13; decision-59): a design gate, Design ready, is gate 3 of eight, between spec and contract. The architect writes design.md, and architect-review, security-reviewer and domain-review review it in fresh contexts before the owner approves. Its lasting parts merge on archive into specs/<context>/architecture.md. Criterion 2 now counts three owner approvals. New subtasks: TASK-185.13 (spec and decision), TASK-185.14 (the eighth gate in the code) and TASK-185.15 (the design lint rules).
+<!-- SECTION:NOTES:END -->
