@@ -3438,11 +3438,10 @@ stays in alz, so §9.1's exception never extends to a provider.
 
 ### 7.15 Workflow (partly planned)
 
-The section, its merge and its rendering are built (TASK-185.6; decision-57, decision-58). The
-design gate (gate 3; decision-59, TASK-185.14), the hooks (TASK-185.7 and TASK-185.9), the gate
-records (TASK-185.7) and the `review` key (TASK-56) are planned, and this section marks each of
-them; until TASK-185.14 builds the design gate, alz knows the other seven gates, in the same order
-and numbered 1 to 7. The workflow section says how work moves from its sources to release: the
+The section, its eight gates, its merge and its rendering are built (TASK-185.6, TASK-185.14;
+decision-57, decision-58, decision-59). The hooks (TASK-185.7 and TASK-185.9), the gate records
+(TASK-185.7) and the `review` key (TASK-56) are planned, and this section marks each of them. The
+workflow section says how work moves from its sources to release: the
 gates of a change in their order, the agents of each phase, which gates the owner approves, the
 coverage the plan and verify gates need, which agents may read hidden scenarios, what a code edit
 without an approved change does, and when reviews run. The personal layer's gr-spec skill describes
@@ -3619,8 +3618,7 @@ repository, will set only `workflow.review`; that becomes possible when TASK-56.
 `review` schema and lifts the refusal described under "The section", and until then such a
 repository sets no `workflow`.
 
-**Rendering.** (Built, TASK-185.6; the design gate's line, gates 4 to 8 renumbered and the edits
-line that names the design gate are planned, TASK-185.14.) For each part that takes effect, the
+**Rendering.** (Built, TASK-185.6 and TASK-185.14.) For each part that takes effect, the
 build appends a generated Workflow section to `AGENTS.md`, after the Project memory section (§7.14)
 and before the generated
 Commits section (§7.12) when there is one: the gates in order, each with its agents, its checks,
@@ -3665,7 +3663,7 @@ reports the merge diagnostics above for the resolved stack; `alz lint --layer` c
 schema only, as it leaves out the other links to more general layers (§10). A stack that sets
 `workflow` changes the generated `AGENTS.md` and, with the hooks below, the generated settings, so
 the release that builds it is a minor release whose release note says so; the lock's format does
-not change. The design gate (TASK-185.14) changes the section again for every stack that sets
+not change. The design gate (TASK-185.14) changes the section for every stack that sets
 `workflow`: a line for the design gate, gates 4 to 8 renumbered, and an edits line that names the
 design gate. A layer that sets `gates.design`, or locks a key path under it, needs the alz that adds
 the gate; an older alz refuses the layer, because the gate id is unknown to it.
@@ -5052,7 +5050,7 @@ without them: a file that is not read fails the run through its own finding (§9
 change run never passes having checked nothing; an `<id>` that is not a kebab-case name, one that names no open
 change, a `--gate` without `--change` and a gate that is not one of `sources`, `spec`, `design`,
 `contract`, `plan`, `build`, `verify` and `release` are usage errors (exit 2, nothing on standard
-output; `design` is a gate from TASK-185.14 on). A store
+output). A store
 that the operating system refuses to list or read (permission denied, say) ends the run with the
 error `spec` at the path, `cannot be read: <cause>`, no rule id and exit 1. `.gitkeep` is ignored when
 it is a regular file; a link anywhere in the layout is SPEC901 and any other entry outside it is

@@ -1,4 +1,4 @@
-//! What a code edit under a change that has not passed the spec gate does (spec §7.15 "The
+//! What a code edit under a change that has not passed the design gate does (spec §7.15 "The
 //! section", "Hooks").
 
 use crate::workflow::refusal::WorkflowRefusal;

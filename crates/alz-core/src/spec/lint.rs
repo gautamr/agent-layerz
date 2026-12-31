@@ -8,25 +8,7 @@ use crate::spec::finding::Finding;
 use crate::spec::names::KebabName;
 use crate::spec::source::{SourceFailure, SpecSource};
 use crate::spec::survey::survey;
-
-/// A gate of the workflow (spec §7.15), in their order. Lint adds its rules from `spec` on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Gate {
-    /// Sources ready.
-    Sources,
-    /// Spec ready.
-    Spec,
-    /// Contract ready.
-    Contract,
-    /// Plan ready.
-    Plan,
-    /// Build.
-    Build,
-    /// Verified.
-    Verify,
-    /// Released.
-    Release,
-}
+use crate::workflow::Gate;
 
 /// The part of the store a run is limited to: one open change, and the rules of a gate for it. A
 /// gate exists only with a change, so the two are one value.

@@ -162,7 +162,17 @@ mod tests {
             "{agents}"
         );
         assert!(
-            agents.contains("6. Verified (`verify`): agents `qa-engineer`;"),
+            agents.contains("7. Verified (`verify`): agents `qa-engineer`;"),
+            "{agents}"
+        );
+        assert!(
+            agents.contains(
+                "3. Design ready (`design`): agents `architect`; checks `architect-review`; owner approval required\n"
+            ),
+            "{agents}"
+        );
+        assert!(
+            agents.contains("has not passed the design gate: refused."),
             "{agents}"
         );
         assert!(agents.contains("journeys 40%"), "{agents}");
@@ -221,7 +231,7 @@ mod tests {
             .position(|line| *line == "workflow:")
             .expect("a workflow block");
         // The block lists the settings in the order of the gates, then the locks, then the overrides.
-        let expected: [&str; 35] = [
+        let expected = [
             "workflow:",
             "  gates.sources.agents: none (default)",
             "  gates.sources.checks: none (default)",
@@ -229,6 +239,9 @@ mod tests {
             "  gates.spec.agents: domain-expert (layer personal)",
             "  gates.spec.checks: none (default)",
             "  gates.spec.owner: true (layer personal, locked by layer personal)",
+            "  gates.design.agents: architect (layer personal)",
+            "  gates.design.checks: architect-review (layer personal)",
+            "  gates.design.owner: true (layer personal, locked by layer personal)",
             "  gates.contract.agents: api-architect (layer client)",
             "  gates.contract.checks: api-review (layer client)",
             "  gates.contract.owner: false (default)",
@@ -254,6 +267,7 @@ mod tests {
             "  hidden_scenarios.main_session: false (default, locked by layer personal)",
             "  edits: block (layer client)",
             "  lock: gates.spec.owner (layer personal)",
+            "  lock: gates.design.owner (layer personal)",
             "  lock: gates.plan.owner (layer personal)",
             "  lock: hidden_scenarios (layer personal)",
             "  override: gates.verify.coverage.journeys (layer repo)",

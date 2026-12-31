@@ -10,12 +10,12 @@ use std::num::NonZeroU32;
 
 use crate::diagnostic::{Message, MessagePart};
 use crate::spec::finding::{Finding, Problem};
-use crate::spec::lint::Gate;
 use crate::spec::model::{Block, Section};
 use crate::spec::names::{ContextName, KebabName, ReqId};
 use crate::spec::readme::Contexts;
 use crate::spec::rule::Rule;
 use crate::spec::survey::{ContextDir, Loaded, Readme, Store};
+use crate::workflow::Gate;
 
 const README: &str = "specs/README.md";
 

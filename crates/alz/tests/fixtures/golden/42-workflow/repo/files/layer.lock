@@ -1,11 +1,11 @@
 {
   "files": {
-    "AGENTS.md": "sha256:eb5f5d502cbd6e72d88b3978165487bc6a65ef7289061847b64a3356806e8326",
+    "AGENTS.md": "sha256:7ea2f8213a4cacc645b82f19f6e5df590195ce9e1d4e84865755525b6db008ac",
     "CLAUDE.md": "sha256:855ed73fdde32a5df3751057672759c634fe8db08e347ea4a2072b60108e9c6b"
   },
   "layers": [
     {
-      "contentHash": "sha256:03328f5f4c516dc7201ce8fe4e0206508c834d64ff07c53f23f1217efc86664b",
+      "contentHash": "sha256:c691692f0f6351dee7ca11fa3e0d1c6714a0b2df16e713207a0f891087a8da02",
       "name": "personal",
       "source": "path:../personal"
     },
