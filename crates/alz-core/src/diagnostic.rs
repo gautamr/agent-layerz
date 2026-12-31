@@ -231,6 +231,9 @@ pub enum Code {
     /// A line that Claude printed on its standard error, or as text that is not JSON, during
     /// `alz ls --live` (§10.3).
     Claude,
+    /// A finding of a spec command (§9.6 "Findings"), or a spec store file or folder it cannot
+    /// read.
+    Spec,
 }
 
 impl Code {
@@ -318,6 +321,7 @@ impl Code {
             Self::Unresolved => "unresolved",
             Self::Adopt => "adopt",
             Self::Claude => "claude",
+            Self::Spec => "spec",
         }
     }
 }
@@ -379,6 +383,14 @@ pub enum Place {
     },
     /// A file of the repository, such as `layer.yaml` or `layer.lock`, as a path from its root.
     RepositoryFile(Stripped),
+    /// A file of the repository at a line, printed `<path>:<line>` (the findings of the docs and
+    /// spec checks, §9.5 and §9.6 "Findings").
+    RepositoryLine {
+        /// The file's path from the repository root.
+        path: Stripped,
+        /// The line, counted from 1.
+        line: NonZeroU32,
+    },
     /// A path the person typed, as it was given.
     Given(Stripped),
 }
@@ -387,6 +399,7 @@ impl fmt::Display for Place {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::LayerFile { layer, path } => write!(formatter, "{layer}:{path}"),
+            Self::RepositoryLine { path, line } => write!(formatter, "{path}:{line}"),
             Self::RepositoryFile(path) | Self::Given(path) => path.fmt(formatter),
         }
     }
@@ -412,6 +425,12 @@ impl Where {
         Self::of(Place::RepositoryFile(path))
     }
 
+    /// A line of a file of the repository, printed `<path>:<line>`.
+    #[must_use]
+    pub fn repository_line(path: Stripped, line: NonZeroU32) -> Self {
+        Self::of(Place::RepositoryLine { path, line })
+    }
+
     /// A path as the person typed it.
     #[must_use]
     pub fn given(path: Stripped) -> Self {
@@ -431,7 +450,7 @@ impl Where {
     pub(crate) const fn layer_path(&self) -> Option<&Stripped> {
         match &self.place {
             Place::LayerFile { path, .. } => Some(path),
-            Place::RepositoryFile(_) | Place::Given(_) => None,
+            Place::RepositoryFile(_) | Place::RepositoryLine { .. } | Place::Given(_) => None,
         }
     }
 

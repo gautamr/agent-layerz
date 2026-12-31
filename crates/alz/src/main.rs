@@ -13,7 +13,9 @@ use std::process::ExitCode;
 use alz_io::{EnvSnapshot, WorkingDirectory};
 use clap::Parser;
 
-use crate::cli::{AccountArgs, AccountCommand, Cli, Command, MemoryArgs, MemoryCommand};
+use crate::cli::{
+    AccountArgs, AccountCommand, Cli, Command, MemoryArgs, MemoryCommand, SpecArgs, SpecCommand,
+};
 use crate::command::Surroundings;
 use crate::report::Rendered;
 
@@ -119,10 +121,22 @@ fn run(env: &EnvSnapshot, directory: &WorkingDirectory) -> ExitCode {
         Ok(Cli {
             command: Command::Memory(args),
         }) => run_memory(args, Surroundings { env, directory }),
+        Ok(Cli {
+            command: Command::Spec(args),
+        }) => run_spec(args, Surroundings { env, directory }),
         Err(error) => {
             ExitCode::from(Rendered::of(error).emit(&mut io::stdout(), &mut io::stderr()))
         }
     }
+}
+
+/// `alz spec <subcommand>`.
+fn run_spec(args: SpecArgs, surroundings: Surroundings<'_>) -> ExitCode {
+    ExitCode::from(match args.command {
+        SpecCommand::Lint(args) => {
+            command::spec::lint::run(&args, surroundings, &mut io::stdout(), &mut io::stderr())
+        }
+    })
 }
 
 /// `alz memory <subcommand>`.
