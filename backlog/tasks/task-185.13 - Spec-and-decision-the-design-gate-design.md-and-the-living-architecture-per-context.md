@@ -3,14 +3,13 @@ id: TASK-185.13
 title: >-
   Spec and decision: the design gate, design.md and the living architecture per
   context
-status: In Progress
+status: Done
 assignee:
   - '@architect'
 created_date: '2026-12-31T09:57:00Z'
-updated_date: '2026-12-31T10:23:00Z'
+updated_date: '2026-12-31T15:57:00Z'
 labels:
   - area:spec
-  - needs:owner-approval
 dependencies: []
 parent_task_id: TASK-185
 priority: high
@@ -26,7 +25,7 @@ Owner direction, 2026-12-31: the spec and the architecture design are the most v
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The owner approves the spec text of LAYERING-SPEC §7.15 and §9.6 and decision-59
+- [x] #1 The owner approves the spec text of LAYERING-SPEC §7.15 and §9.6 and decision-59
 - [x] #2 LAYERING-SPEC §7.15 lists eight gates with design as gate 3, the owner default of the spec, design and plan gates, the checks and locks the personal layer sets, and the edit hook keyed on the design gate
 - [x] #3 LAYERING-SPEC §9.6 specifies design.md, the fast lane, element ids and blocks, the living architecture.md, the Addresses citations, the archive merge of architecture deltas, and the rules SPEC136, SPEC170 to SPEC175, SPEC180 to SPEC185 and SPEC304, each marked planned
 - [x] #4 docs/spec-coverage.md has a planned row for every new anchor and for every anchor the change leaves partly built; the coverage guard, the diagnostic code test and mise run alz:check pass
@@ -125,3 +124,9 @@ Personal-layer brief, additions:
 
 Personal-layer brief, addition 15 (re-review of PR #132): the personal layer must not write a Board: line in a fast-lane deltas.md until the alz release that ships TASK-185.15. Until then, the built alz spec lint reports any text before the first section of deltas.md as SPEC130, so the fast-lane Board line of formats.md and gr-spec §6 ships together with, or after, that release.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The owner approved the spec text of LAYERING-SPEC §7.15 and §9.6 and decision-59 in session on 2026-12-31; PR #132 merged as b778ed4 after two architecture reviews with no blocker left and green CI. Follow-up work: TASK-185.14 (eighth gate in the workflow code) and TASK-185.15 (design lint rules); personal layer PL-28.
+<!-- SECTION:FINAL_SUMMARY:END -->
