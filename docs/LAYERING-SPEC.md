@@ -210,8 +210,9 @@ came from:
 ```
 
 Files the tool did not generate are **never overwritten**, with one exception: `alz spec archive`
-(planned, §9.6 "Archive") rewrites the `spec.md` files and moves the change folders of the spec
-store, inside `specs/` only. A path collision is a build error unless `--adopt` is passed, which turns the repo's hand-written agent config into repo-layer
+(planned, §9.6 "Archive") rewrites the `spec.md` and `architecture.md` files (creating an
+`architecture.md` for a context that has none) and moves the change folders of the spec store,
+inside `specs/` only. A path collision is a build error unless `--adopt` is passed, which turns the repo's hand-written agent config into repo-layer
 sources first, so an existing repo needs only `alz init` and `alz build --adopt`:
 
 | Hand-written | Becomes |
@@ -481,7 +482,7 @@ holds two separate things:
 │   ├── .layer/                hub repo layer (e.g. doc-only permissions)
 │   ├── layer/                 CLIENT LAYER sources (§4.1 layout), tagged layer-v*
 │   ├── docs/                  product/, brand/, domain/, architecture/, adr/
-│   ├── specs/                 the spec store (§9.6, planned): specs, intake, changes, hidden scenarios
+│   ├── specs/                 the spec store (§9.6, planned): specs, architecture, intake, changes, hidden scenarios
 │   └── backlog/               Backlog.md board for the whole client (tasks labelled repo:*)
 ├── <repo-a>/                  stack: personal → path:../hub/layer@layer-v* → ./.layer
 └── <repo-b>/
@@ -3438,28 +3439,38 @@ stays in alz, so §9.1's exception never extends to a provider.
 ### 7.15 Workflow (partly planned)
 
 The section, its merge and its rendering are built (TASK-185.6; decision-57, decision-58). The
-hooks (TASK-185.7 and TASK-185.9), the gate records (TASK-185.7) and the `review` key (TASK-56)
-are planned, and this section marks each of them. The workflow section says how work moves from its sources to release: the
+design gate (gate 3; decision-59, TASK-185.14), the hooks (TASK-185.7 and TASK-185.9), the gate
+records (TASK-185.7) and the `review` key (TASK-56) are planned, and this section marks each of
+them; until TASK-185.14 builds the design gate, alz knows the other seven gates, in the same order
+and numbered 1 to 7. The workflow section says how work moves from its sources to release: the
 gates of a change in their order, the agents of each phase, which gates the owner approves, the
 coverage the plan and verify gates need, which agents may read hidden scenarios, what a code edit
 without an approved change does, and when reviews run. The personal layer's gr-spec skill describes
 the method in prose; this section is what alz validates, merges across the stack, renders and
 reports, so that a client or a repository can see and adjust it. The spec commands of §9.6 read it.
 
-**Gates.** A change passes seven gates, in this order, as the gr-spec skill numbers them. Their set,
+**Gates.** A change passes eight gates, in this order, as the gr-spec skill numbers them. Their set,
 ids and order are fixed, because the commands and hooks give each its meaning: a layer configures a
 gate, and cannot add, remove or reorder one. A change records a gate that does not apply to it, such
-as the contract gate of a change without a contract change, as not applicable (gr-spec §5).
+as the contract gate of a change without a contract change, as not applicable (gr-spec §5). The
+design gate applies to every change except one on the fast lane (§9.6 "Design"), which may record
+it as not applicable with a reason the owner approves ("Gate records"; decision-59).
 
 | Number | Id | Gate | Its phase |
 | --- | --- | --- | --- |
 | 1 | `sources` | Sources ready | intake of every source the change uses |
 | 2 | `spec` | Spec ready | requirements, deltas and clarification |
-| 3 | `contract` | Contract ready | the contract, its journeys and the mock |
-| 4 | `plan` | Plan ready | the tasks and their coverage |
-| 5 | `build` | Build | tests first, then code |
-| 6 | `verify` | Verified | traceability, drift, journeys, hidden scenarios and the review |
-| 7 | `release` | Released | the release, then the archive |
+| 3 | `design` | Design ready | the change's architecture design, `design.md`, and the requirements it addresses |
+| 4 | `contract` | Contract ready | the contract, its journeys and the mock |
+| 5 | `plan` | Plan ready | the tasks and their coverage |
+| 6 | `build` | Build | tests first, then code |
+| 7 | `verify` | Verified | traceability, drift, journeys, hidden scenarios and the review |
+| 8 | `release` | Released | the release, then the archive |
+
+The design gate follows the spec gate, because a design answers approved requirements, and comes
+before the contract, the plan and the code, which build on it. The spec commands check what a
+program can: at the spec and design gates `alz spec lint --change <id> --gate <gate>` reports no
+error, and at the plan and verify gates `alz spec trace` meets the gate's thresholds (§9.6 "Gates").
 
 **The section.** A layer sets `workflow` in its `layer.yaml` (§5.1). An example with every field:
 
@@ -3467,7 +3478,11 @@ as the contract gate of a change without a contract change, as not applicable (g
 workflow:
   gates:
     sources:  { agents: [designer, domain-expert] }
-    spec:     { agents: [domain-expert], checks: [spec-review], owner: true }
+    spec:     { agents: [domain-expert], checks: [spec-review, domain-review], owner: true }
+    design:
+      agents: [architect]
+      checks: [architect-review, security-reviewer, domain-review]
+      owner: true
     contract: { agents: [api-architect], checks: [api-review] }
     plan:     { agents: [engineering-manager], owner: true, coverage: { tasks: 100 } }
     build:    { agents: [backend-engineer, frontend-engineer] }
@@ -3478,14 +3493,20 @@ workflow:
   hidden_scenarios:
     readers: [qa-engineer]           # the only agents that may read specs/scenarios/
     main_session: false              # true lets the main session read them too
-  edits: warn                        # off | warn | block: a code edit under an unapproved change
+  edits: warn                        # off | warn | block: a code edit before the design gate
   review:                            # planned (TASK-56.1): alz refuses it until its schema is built
     unit: parent
     reviewers:
       - agent: architect-review
         when: always
     blocks: done
-  locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios]
+  locked:                            # as the personal layer locks them (decision-59)
+    - gates.spec.owner
+    - gates.spec.checks
+    - gates.design.owner
+    - gates.design.checks
+    - gates.plan.owner
+    - hidden_scenarios
   overrides:
     - key: gates.verify.coverage.journeys
       reason: the client publishes no executable journeys yet
@@ -3535,11 +3556,16 @@ public layer's `layer.yaml` as it reads the rest of the layer. `workflow` is a n
 layer's `layer.yaml`, so a layer that sets it needs the minor release that adds it; an older alz
 refuses the layer, because the field is unknown (§5.1).
 
-**Defaults.** A key that no layer sets has its default: `owner` is `true` for `spec` and `plan` and
-`false` for the other gates, each measure a gate takes has the threshold 100, `edits` is `warn`,
+**Defaults.** A key that no layer sets has its default: `owner` is `true` for `spec`, `design` and
+`plan` and `false` for the other gates, each measure a gate takes has the threshold 100, `edits` is
+`warn`,
 `main_session` is `false`, and every list is empty. So no session and no agent may read hidden
 scenarios, the owner's main session included, until a layer lists it, and alz names no agent
-itself: the layers that carry the agents name them.
+itself: the layers that carry the agents name them. So the checks of the spec and design gates are
+empty by default. The personal layer sets them, `spec-review` and `domain-review` for the spec gate
+and `architect-review`, `security-reviewer` and `domain-review` for the design gate, and locks them
+("Locks"; decision-59); a stack without the personal layer names its own reviewers, and alz never
+renders an agent that no layer named.
 
 **Merging.** Layers apply in stack order, from the most general. A key starts at its default, and
 each layer that sets it changes it: a scalar is replaced, and a list changes as its form says. A
@@ -3575,9 +3601,11 @@ error `workflow`, override or not, naming the locking layer. A lock cannot be li
 `locked` lists of all layers add up. A lock binds only later layers, never the layer that writes it.
 A lock on a key that no earlier layer set binds the key at its value so far, the default, so a
 later layer may tighten it and may not weaken it. The error is `layer '<layer>' cannot change <key
-path>: layer '<locker>' locked it, and a locked key can only be tightened`, at `<layer>:layer.yaml`. The personal layer locks the owner gates of `spec` and
-`plan` this way (decision-58), and a personal or client layer locks the prefix `hidden_scenarios`,
-which covers `readers` and `main_session`, as it locks hooks (§7.5) and deny rules (§7.6). Hidden
+path>: layer '<locker>' locked it, and a locked key can only be tightened`, at `<layer>:layer.yaml`. The personal layer locks the owner approval of the
+`spec`, `design` and `plan` gates and the checks of the `spec` and `design` gates this way
+(decision-58, decision-59): a later layer may add a reviewer to those checks, and may neither remove
+one nor waive the owner. A personal or client layer locks the prefix `hidden_scenarios`, which
+covers `readers` and `main_session`, as it locks hooks (§7.5) and deny rules (§7.6). Hidden
 scenarios are denied by default to every session and agent, the owner's main session included, so a
 lock of the readers alone would leave `main_session: true` open to a repository's own layer, which no
 earlier layer set or locked.
@@ -3591,7 +3619,8 @@ repository, will set only `workflow.review`; that becomes possible when TASK-56.
 `review` schema and lifts the refusal described under "The section", and until then such a
 repository sets no `workflow`.
 
-**Rendering.** (Built, TASK-185.6.) For each part that takes effect, the build appends a generated
+**Rendering.** (Built, TASK-185.6; the design gate's line is planned, TASK-185.14.) For each part
+that takes effect, the build appends a generated
 Workflow section to `AGENTS.md`, after the Project memory section (§7.14) and before the generated
 Commits section (§7.12) when there is one: the gates in order, each with its agents, its checks,
 whether the owner approves it and its thresholds; the readers of hidden scenarios; what a code edit
@@ -3608,17 +3637,18 @@ A change passes these gates in order. A gate passes only when each agent of its 
 
 1. Sources ready (`sources`): agents <names>; checks <names>; owner approval not needed
 2. Spec ready (`spec`): agents <names>; checks <names>; owner approval required
+3. Design ready (`design`): agents <names>; checks <names>; owner approval required
 …
-4. Plan ready (`plan`): agents <names>; checks <names>; owner approval required; coverage: tasks 100%
+5. Plan ready (`plan`): agents <names>; checks <names>; owner approval required; coverage: tasks 100%
 …
-6. Verified (`verify`): agents <names>; checks <names>; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 100%, scenarios 100%
-7. Released (`release`): agents <names>; checks <names>; owner approval not needed
+7. Verified (`verify`): agents <names>; checks <names>; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 100%, scenarios 100%
+8. Released (`release`): agents <names>; checks <names>; owner approval not needed
 
 - Hidden scenarios (`specs/scenarios/`): agents that may read them: <names>; the main session may not read them.
-- Code edits under a task whose change has not passed the spec gate: warn.
+- Code edits under a task whose change has not passed the design gate: warn.
 ```
 
-All seven gates are listed, the thresholds only for the gates that take them (in the order of the
+All eight gates are listed, the thresholds only for the gates that take them (in the order of the
 table of measures: `tasks`, `tests`, `operations`, `journeys`, `scenarios`). The main-session clause
 reads `the main session may read them too` when `main_session` is `true`, and the last line ends
 `: not checked.` for `off`, `: warn.` and `: refused.` for `block`. The golden tree of
@@ -3634,15 +3664,20 @@ reports the merge diagnostics above for the resolved stack; `alz lint --layer` c
 schema only, as it leaves out the other links to more general layers (§10). A stack that sets
 `workflow` changes the generated `AGENTS.md` and, with the hooks below, the generated settings, so
 the release that builds it is a minor release whose release note says so; the lock's format does
-not change.
+not change. The design gate (TASK-185.14) changes the section again for every stack that sets
+`workflow`: eight gates, and the edits line names the design gate. A layer that sets `gates.design`,
+or locks a key path under it, needs the alz that adds the gate; an older alz refuses the layer,
+because the gate id is unknown to it.
 
 **Hooks.** (Planned, TASK-185.7, TASK-185.9.) When the gates take effect, the build adds three hooks for
 each target that can run them:
 - at session start, a brief that names the active change of the claimed task and its number of
   open clarification markers;
-- before an edit or a write of a code file under a task whose change has not passed the spec gate,
-  a warning that names the gate (`edits: warn`) or a refusal (`edits: block`, TASK-185.9); `off`
-  adds no hook, and a change on the fast lane (gr-spec §6) is never refused;
+- before an edit or a write of a code file under a task whose change has not passed the design
+  gate, a warning that names the gate (`edits: warn`) or a refusal (`edits: block`, TASK-185.9);
+  `off` adds no hook, and a change on the fast lane (gr-spec §6) is never refused. The hook keys on
+  the design gate, not the spec gate, so that no code is written before the design is approved
+  (decision-59);
 - before a read, a search or a shell command that reaches `specs/scenarios/`, a refusal for every
   agent that `hidden_scenarios.readers` does not list, and for the main session unless
   `main_session` is `true`.
@@ -3655,10 +3690,15 @@ are TASK-185.7's.
 **Gate records.** (Planned, TASK-185.7.) The gr-spec skill records each gate of a change as one line in the notes of the
 change's parent task: `Gate <n> <name>: passed <yyyy-mm-dd>; evidence <…>; owner <comment link or n/a>`,
 or for a gate that does not apply `Gate <n> <name>: not applicable; <reason>`. alz reads such a line
-(TASK-185.7) by its start `Gate `, its number from 1 to 7 and, after the first `: `, the words
-`passed ` or `not applicable`; the name is for people. A gate whose `owner` is `true` counts as
+(TASK-185.7) by its start `Gate `, its number from 1 to 8, its name, which is the name the table of
+"Gates" gives that number, and, after the first `: `, the words `passed ` or `not applicable`. A line
+whose name is not its number's, such as one written before the design gate became gate 3, counts as
+no record, so a record is never read as another gate's. A gate whose `owner` is `true` counts as
 passed only when its record's `owner` is not `n/a`, and a gate recorded as not applicable counts as
-passed. alz never writes a record.
+passed, except the design gate: its not-applicable record counts only on the fast lane (§9.6
+"Design") and only when it ends with the owner's approval of its reason,
+`Gate 3 Design ready: not applicable; <reason>; owner <comment link>`, read at the last `; owner ` of
+the line. alz never writes a record.
 
 **Review.** (Planned, TASK-56.1 to TASK-56.4; the key is refused until then.) The review policy of TASK-56 is the `review` key of this section, not a section of its
 own (decision-57): one policy says when reviews run, for every unit of work, inside a change or
@@ -3676,7 +3716,7 @@ and what a review blocks), its default, its rendering and its lint, within these
   gate: the reviewers read the spec-verify report, and the gate passes only when they report no
   blocker. The gr-spec default, one fresh-context review per change and never one per subtask, is
   `unit: parent`. A gate's `checks` are that gate's own fresh-context checks, such as the spec
-  review at the spec gate, and are not the code review.
+  review at the spec gate or the design reviews at the design gate, and are not the code review.
 - Outside a change, such as a fix that restores a requirement or work in a repository without a
   spec store, the review gates its unit as TASK-56 says.
 
@@ -4508,16 +4548,21 @@ change sees both.
 ### 9.6 Spec rules (lint built; trace, archive and contract planned)
 
 `alz spec lint` is built (TASK-185.2; decision-57, decision-58): the layout, the grammars, the
-lint rules SPEC1xx, the read limits SPEC9xx and the findings below. `alz spec trace`,
+lint rules SPEC1xx, the read limits SPEC9xx and the findings below, except the design files and
+their rules of decision-59 (`design.md`, the living `architecture.md`, SPEC136, SPEC170 to SPEC174
+and SPEC180 to SPEC185), which are planned (TASK-185.15). `alz spec trace`,
 `alz spec archive`, the contract check and the workflow section (§7.15) are planned (TASK-185.3 to
 TASK-185.7); where a paragraph describes them, nothing of it is built. A product's
 behaviour is written down as requirements in a *spec store*: one living capability spec per bounded context,
 changed only through *change folders* whose ADDED, MODIFIED and REMOVED deltas merge into it when
-the change is archived. The personal layer's gr-spec skill and its companions (spec-from-sources,
+the change is archived. Its architecture is written down the same way: a change's design document
+holds the architecture deltas that merge into one living architecture per context. The personal
+layer's gr-spec skill and its companions (spec-from-sources,
 contract-from-spec, plan-from-spec and spec-verify) define the method and the formats; this section
 fixes the parts alz reads and checks, so that alz, the skills and every hub cite the same names and
 rule ids. `alz spec lint` checks the store (TASK-185.2), `alz spec trace` measures how a change is
-covered (TASK-185.4), `alz spec archive` merges a change into the living specs (TASK-185.3), and
+covered (TASK-185.4), `alz spec archive` merges a change into the living specs and
+the living architecture (TASK-185.3), and
 the contract check finds a breaking contract change that no delta asks for (TASK-185.5). The gates
 they check and their thresholds come from the workflow section (§7.15). The commands are new and
 change no layer format, generated file or lock, so they come in a minor release (TASK-185.12).
@@ -4534,6 +4579,7 @@ specs/
 ├── README.md                              the contexts and their prefixes
 ├── <context>/
 │   ├── spec.md                            the living capability spec of the context
+│   ├── architecture.md                    the living architecture of the context
 │   ├── screens/<screen>.md                intake of one screen
 │   ├── screens/png/<screen>--<state>.png  the screen's exported images
 │   └── sources/<source-id>.md             intake of one document or discussion
@@ -4541,7 +4587,7 @@ specs/
 ├── changes/<change-id>/                   an open change
 │   ├── deltas.md                          required
 │   ├── proposal.md                        absent in the fast lane
-│   └── design.md                          optional
+│   └── design.md                          required from the design gate on, except in the fast lane
 └── archive/<yyyy-mm-dd>-<change-id>/      an archived change, with the same files
 ```
 
@@ -4607,7 +4653,8 @@ limits".
 
 Ids are read where the formats define or name one: a requirement heading, the front matter key
 `requirements` of an intake file, a Requirement cell of an intake table, the tag of a scenario and
-the `Covers:` line of a hidden scenario. There a text that starts with `REQ-` and breaks the grammar
+the `Covers:` line of a hidden scenario, and (planned, TASK-185.15) an `Addresses:` line of a
+`design.md` or an `architecture.md`. There a text that starts with `REQ-` and breaks the grammar
 is SPEC110. In any other text, which only trace reads, an id is a match of the grammar whose `REQ-`
 does not follow an ASCII letter, digit, `_` or `-` and whose number is not followed by an ASCII
 letter, digit or `_`; a text that does not match is not an id. An id never changes and is never
@@ -4696,8 +4743,86 @@ A `proposal.md`, when the folder has one, starts with the heading `# <change-id>
 a line that starts with `Board: ` and the id of the change's parent task on the board: the text up
 to the first `. ` or the end of the line, without a final `.`, of 1 to 64 characters, each an ASCII
 letter, digit, `-` or `.` (SPEC135). The contexts a change touches are those of the prefixes that
-its deltas name. A `design.md` is checked only for its markers and links. An archived change keeps
+its deltas name. A `design.md` follows "Design", below. An archived change keeps
 its files, and lint reads it only for its used ids.
+
+**Design.** (Planned, TASK-185.15; decision-59.) `design.md` is the change's architecture design
+document: the architect writes it after the spec gate, and the design gate reviews it (§7.15
+"Gates"). A change folder without `proposal.md` is on the *fast lane* (gr-spec §6). Every other
+change needs `design.md` from the design gate on (SPEC170); a change on the fast lane may record that
+gate as not applicable, with a reason the owner approves (§7.15 "Gate records"), and its
+`design.md`, when it has one, is checked like any other. The fast lane takes one requirement: from
+the spec gate on, the `deltas.md` of a change on it holds exactly one block, under `## ADDED` or
+`## MODIFIED` (SPEC136), so leaving out `proposal.md` cannot take a larger change past the design
+gate.
+
+A `design.md` holds two kinds of text. Sections of prose explain this change only, such as the
+options considered, the migration steps, the risks and the test strategy; they stay in the change
+folder and move with it to the archive. *Architecture deltas* are its lasting parts: element blocks
+("Elements", below) under the headings `## Architecture ADDED`, `## Architecture MODIFIED` and
+`## Architecture REMOVED`, which archive merges into the living architecture of each context ("The
+living architecture", below). Its grammar (SPEC171):
+- its first heading is `# <change-id> design`, with the folder's name;
+- each of the three architecture headings appears at most once, and they come in this order; any
+  other level-2 heading starts a section of prose, except that a level-2 heading whose text starts
+  with `Architecture`, compared without regard to ASCII case, and is none of the three is SPEC171, so
+  a misspelt section is never left out of the merge;
+- an architecture section runs to the next heading of level 1 or 2 and holds only element blocks
+  and blank lines, and outside those sections no level-3 heading starts with `ARC-`;
+- a line `Addresses:` names at least one id.
+
+A change that adds requirements without changing the architecture has no architecture section.
+The requirements a design addresses are cited by *`Addresses:` lines*: a line that starts with
+`Addresses: ` and lists requirement ids separated by `, `, anywhere in `design.md` outside fenced
+code, in a section of prose or in an element block. Only these lines cite: an id in prose is not a
+citation. A position that is not an id is SPEC110, as in a `Covers:` line. Then:
+- an id that an `Addresses:` line of `design.md` names is an ADDED, MODIFIED or REMOVED requirement
+  of the change, and an `Addresses:` line of an ADDED or MODIFIED element names no requirement the
+  change removes, because the element outlives the change (SPEC172);
+- from the design gate on, each ADDED and MODIFIED requirement of the change is named by at least
+  one `Addresses:` line of its `design.md` (SPEC173); the test strategy, which says which levels
+  prove which requirements, usually names them all;
+- from the design gate on, no element of a living architecture addresses a requirement that the
+  change removes, unless the change's `design.md` modifies or removes that element, so the archive
+  never leaves an element that addresses a requirement that is gone (SPEC174).
+
+**Elements.** (Planned, TASK-185.15; decision-59.) An *element* is a lasting part of a context's
+architecture: a component, a store and its data model, an event between contexts, a non-functional
+target, or a decision that holds beyond the change, which links to its decision record. An element
+id is `ARC-<PREFIX>-<number>`: `ARC-` in upper case, then the prefix and the number as "Requirement
+ids" spells them. Its prefix is that of the context whose `architecture.md` holds it, or for a
+delta that of a context of `specs/README.md` (SPEC183). An element id never changes and is never
+reused: the *used* element ids are those of every element heading in a living architecture, in the
+`design.md` of an open change and in the `design.md` of an archived change, its REMOVED section
+included. An element is a block: a level-3 heading `### <element id> <title>`, with a title that is
+not empty, and the lines after it up to the next heading of level 1 to 3, so it may hold lists,
+tables, headings of level 4 to 6 and fenced code such as a diagram. Outside fenced code a block
+holds (SPEC180):
+- in MODIFIED and REMOVED only, as its first line that is not blank, `Based on: <commit>`: the commit
+  of the context's `architecture.md` the delta was written against, as a full git object name of 40
+  or 64 lower-case hexadecimal digits;
+- except in REMOVED, its text: at least one line that is not blank and is none of the lines this
+  list names;
+- any number of `Addresses:` lines ("Design", above);
+- in MODIFIED exactly one line `Was: <text>`, and in REMOVED exactly one line `Reason: <text>`, each
+  with text that is not empty; no other block holds such a line or a `Based on:` line.
+
+A heading that does not start with an element id and a space, or has no title, is SPEC180. An
+element id is defined once among the living architectures (SPEC181); an ADDED element id is not used
+yet (SPEC182); a MODIFIED or REMOVED element id is an element of the living architecture of its
+context (SPEC184); and an element id appears in one change at most once (SPEC185).
+
+**The living architecture.** (Planned, TASK-185.15 and TASK-185.3; decision-59.)
+`specs/<context>/architecture.md` is the living architecture of a context: the elements that serve
+its requirements as of the last archived change, so the architecture is current wherever the spec
+is. It changes through the architecture deltas of a change, which `alz spec archive` merges
+("Archive", below). A context needs no such file, and archive writes one when a change adds the
+first element of a context that has none. Its element blocks stand under the level-2 heading
+`## Elements`, up to the next heading of level 1 or 2, where a level-3 heading that does not start
+with an element id and a space is SPEC180. There an `Addresses:` line names requirements that a
+living spec defines (SPEC172), and an empty one is SPEC180. The rest of the file is prose for
+people, such as an overview or a diagram, which archive leaves as it is and lint checks only for
+markers and links. A file without `## Elements` has no elements and no finding of its own.
 
 **Intake files.** spec-from-sources writes one intake file per screen and one per document or
 discussion. Each starts with a front matter block (SPEC140):
@@ -4755,8 +4880,14 @@ are not checked.
 
 **Gates.** `--change <change-id>` limits lint and trace to one open change. `--gate <gate>`, which
 needs `--change`, adds the rules of that gate of §7.15 and of each gate before it:
-- from `spec` on (lint): an open marker in a file of the change's folder (SPEC121), and a
-  `needs requirement` cell in an intake file of a context the change touches (SPEC146);
+- from `spec` on (lint): an open marker in a file of the change's folder (SPEC121), a
+  `needs requirement` cell in an intake file of a context the change touches (SPEC146), and a change
+  on the fast lane whose deltas are not one ADDED or MODIFIED requirement (SPEC136; planned,
+  TASK-185.15);
+- from `design` on (lint; planned, TASK-185.15): a change that is not on the fast lane without
+  `design.md` (SPEC170), an ADDED or MODIFIED requirement that its `design.md` does not address
+  (SPEC173), and a requirement the change removes that an element of a living architecture still
+  addresses (SPEC174);
 - at `plan` and `verify` (trace): each coverage measure that the effective workflow sets for the
   gate (SPEC220), or the defaults of §7.15 when no layer sets the workflow.
 
@@ -4804,24 +4935,37 @@ limits" and without following a link.
 
 **Archive.** (TASK-185.3.) `alz spec archive <change-id>` merges one open change into the living
 specs:
-1. It runs every lint rule, and refuses on any error: an ADDED id that is used already is SPEC112,
-   and a MODIFIED or REMOVED id that the living spec lacks is SPEC131.
-2. For each MODIFIED and REMOVED block it reads the context's `spec.md` as it was at the block's
-   `Based on` commit, with one `git cat-file blob <commit>:specs/<context>/spec.md` for each file
-   and commit. When the requirement's block there differs from its block now, another change has
-   modified it first: SPEC301, and the delta is rebased and passes the spec gate again. A file that
-   git cannot give, such as one at an unknown commit or one the commit lacks, is SPEC302.
+1. It runs every lint rule, and the design gate's rules SPEC170, SPEC173 and SPEC174 on the change,
+   and refuses on any error: an ADDED id that is used already is SPEC112 (SPEC182 for an element),
+   and a MODIFIED or REMOVED id that the living spec lacks is SPEC131 (SPEC184 for an element that
+   the living architecture lacks).
+2. For each MODIFIED and REMOVED block, of a requirement or of an element, it reads the context's
+   `spec.md` or `architecture.md` as it was at the block's `Based on` commit, with one
+   `git cat-file blob <commit>:specs/<context>/<file>` for each file and commit. When the block there
+   differs from its block now, another change has modified it first: SPEC301 for a requirement,
+   whose delta is then rebased and passes the spec gate again, and SPEC304 for an element, whose
+   design is then rebased and passes the design gate again. A file that git cannot give, such as
+   one at an unknown commit or one the commit lacks, is SPEC302.
 3. The merge: an ADDED block goes at the end of the `## Requirements` section, in the order of the
    deltas; a MODIFIED block replaces the old block in place, without its `Based on:` and `Was:`
    lines; a REMOVED requirement's block is deleted. Every other byte of `spec.md` stays as it was.
+   The architecture deltas of `design.md` merge into each context's `architecture.md` the same way,
+   at the end of its `## Elements` section, without their `Based on:` and `Was:` lines. An ADDED
+   element of a context that has no `architecture.md` creates one, which holds the line
+   `# <context> architecture`, a blank line, the line `## Elements`, a blank line and the blocks; a
+   file without `## Elements` gets that heading after a blank line at its end, and the blocks after
+   it. A change without `design.md`, or whose `design.md` has no architecture section, changes no
+   `architecture.md`.
 4. The change's files move to `archive/<yyyy-mm-dd>-<change-id>/`, dated with the UTC day of the
    run. A folder of that name that exists already is SPEC303.
 
 It plans every file before it writes one, and on any finding, a conflict (SPEC301) included, writes
-nothing. Before it writes, it prints the diff of each `spec.md` it changes and each folder it moves;
+nothing. Before it writes, it prints the diff of each `spec.md` and `architecture.md` it changes or
+creates and each folder it moves;
 `--dry-run` stops there and writes nothing. This is the one exception to never overwriting a file
-alz did not generate (§4.3): it rewrites only `spec.md` files and moves only change folders, both
-inside `specs/`. Writes go through the repository-root capability, and the build never writes under
+alz did not generate (§4.3): it writes only `spec.md` and `architecture.md` files, creates an
+`architecture.md` only for a context that has none, and moves only change folders, all inside
+`specs/`. Writes go through the repository-root capability, and the build never writes under
 `specs/` (§4.5). The same files on the same day give byte-identical output. The git
 call runs through the git runner of §6 "Git subprocesses", with the environment of §9.4's identity
 calls; the commit is the 40 or 64 hexadecimal digits that SPEC132 checked, so git cannot read it as
@@ -4846,7 +4990,7 @@ handle opened without following a link. A link (a symbolic link, or on Windows a
 is SPEC901 and is not followed; a larger file is SPEC902 and is not read; a file that is not valid
 UTF-8 is SPEC903. The store is listed up to 10000 entries in all, counted as the folders are listed in the order of
 their paths; a folder whose listing does not fit in what is left is not read at all, SPEC904
-names `specs/`, and nothing after it is read, so the same store gives the same findings. What the stop kept from being read is undecided, not absent: SPEC101, SPEC112, SPEC131, SPEC144 and SPEC147 do not run on a store that was not walked to its end. A file that is not read leaves the rules that need it undecided, and its
+names `specs/`, and nothing after it is read, so the same store gives the same findings. What the stop kept from being read is undecided, not absent: SPEC101, SPEC112, SPEC131, SPEC144, SPEC147, SPEC172, SPEC174, SPEC181, SPEC182 and SPEC184 do not run on a store that was not walked to its end. A file that is not read leaves the rules that need it undecided, and its
 own finding fails the run. Lines have no limit of their own.
 
 **Findings.** Each finding is a diagnostic of §10.1 with the code `spec`, which is in the table of
@@ -4871,18 +5015,21 @@ several lines gives one finding, because a finding is one (path, line, rule) at 
 that is missing is SPEC101 at `specs/README.md`. `--change <id>` keeps the findings in
 `specs/changes/<id>/`, in `specs/README.md` and at `specs/`, and those of the gate rules, and counts
 only that folder's open markers. It also keeps SPEC102 and SPEC901 to SPEC904 wherever they are,
-except in the files of another open change other than its `deltas.md`, because a rule of the change
-needs the living specs, the other changes' `deltas.md` and the archive, and is undecided without
+except in the files of another open change other than its `deltas.md` and `design.md`, because a
+rule of the change needs the living specs and architectures, the other changes' `deltas.md` and
+`design.md` and the archive, and is undecided without
 them: a file that is not read fails the run through its own finding (§9.6 "Read limits"), so a
 change run never passes having checked nothing; an `<id>` that is not a kebab-case name, one that names no open
-change, a `--gate` without `--change` and a gate that is not one of `sources`, `spec`, `contract`,
-`plan`, `build`, `verify` and `release` are usage errors (exit 2, nothing on standard output). A store
+change, a `--gate` without `--change` and a gate that is not one of `sources`, `spec`, `design`,
+`contract`, `plan`, `build`, `verify` and `release` are usage errors (exit 2, nothing on standard
+output; `design` is a gate from TASK-185.14 on). A store
 that the operating system refuses to list or read (permission denied, say) ends the run with the
 error `spec` at the path, `cannot be read: <cause>`, no rule id and exit 1. `.gitkeep` is ignored when
 it is a regular file; a link anywhere in the layout is SPEC901 and any other entry outside it is
 SPEC102. A broken `## ADDED`, `## MODIFIED` or `## REMOVED` block in an archived change is read only
-for the ids it uses (SPEC112). SPEC111, SPEC112, SPEC131 and SPEC144 are not decided while a file
-they need was not read. SPEC113 is not decided while `specs/README.md` has no usable context
+for the ids it uses (SPEC112). SPEC111, SPEC112, SPEC131, SPEC144, SPEC172 to SPEC174 and SPEC181 to
+SPEC185 are not decided while a file they need was not read. SPEC113 is not decided while
+`specs/README.md` has no usable context
 table. The images of a link count as links (SPEC150), code spans are not skipped, and SPEC151 is
 raised whether or not `--scenarios` is given, without looking at the folder; the names `specs` and
 `scenarios` of its target are compared without regard to ASCII case. A link into `.git`, or whose path
@@ -4900,8 +5047,9 @@ rules (TASK-185.4), SPEC3xx the archive rules (TASK-185.3), SPEC4xx the contract
 (TASK-185.5), and SPEC9xx the files no command can read, shared by all of them. The role is the role
 of the gr-spec skill's §8 that owns the fix, which the personal layer's skills use to route a
 finding; *author* means the role that writes the file the finding names (the designer for screen
-intake; the domain expert for `README.md`, specs, changes and text-source intake; the QA engineer
-for hidden scenarios). The personal layer's skills cite these ids.
+intake; the domain expert for `README.md`, specs, deltas, proposals and text-source intake; the
+architect for `design.md` and `architecture.md`; the QA engineer for hidden scenarios). The personal
+layer's skills cite these ids.
 
 | Rule | Command | Role | Finds | Example finding |
 | --- | --- | --- | --- | --- |
@@ -4923,6 +5071,7 @@ for hidden scenarios). The personal layer's skills cite these ids.
 | SPEC133 | lint | domain-expert | a MODIFIED block without `Was:`, or a REMOVED block without `Reason:` | `error [spec] specs/changes/refunds/deltas.md:30: SPEC133 REQ-ORD-008 is removed without a reason` |
 | SPEC134 | lint | domain-expert | an id that appears twice in one change | `error [spec] specs/changes/refunds/deltas.md:44: SPEC134 REQ-ORD-007 appears twice in this change` |
 | SPEC135 | lint | domain-expert | a change folder without `deltas.md`, or a `proposal.md` without its heading or its `Board:` line | `error [spec] specs/changes/refunds/proposal.md: SPEC135 no Board line naming the parent task` |
+| SPEC136 | lint at the spec gate | domain-expert | a change on the fast lane, without `proposal.md`, whose deltas are not one ADDED or MODIFIED requirement | `error [spec] specs/changes/fix-tax/deltas.md: SPEC136 the fast lane takes one added or modified requirement; write a proposal.md` |
 | SPEC140 | lint | author | the front matter of an intake file missing or malformed, without a required key, or with a value outside its rule | `error [spec] specs/orders/screens/order-detail.md:3: SPEC140 kind is not design or product` |
 | SPEC141 | lint | author | an intake table missing, or with another header or number of cells | `error [spec] specs/orders/screens/order-detail.md:9: SPEC141 the Fields table does not have the header of the format` |
 | SPEC142 | lint | author | an item without its source | `error [spec] specs/orders/screens/order-detail.md:12: SPEC142 the Source cell is not API, computed by API, app or static` |
@@ -4934,6 +5083,17 @@ for hidden scenarios). The personal layer's skills cite these ids.
 | SPEC150 | lint | author | a relative link that does not resolve inside the repository | `error [spec] specs/orders/spec.md:16: SPEC150 the link does not name a file or folder in the repository` |
 | SPEC151 | lint | author | a link into `specs/scenarios/` from a file outside it | `error [spec] specs/changes/refunds/proposal.md:9: SPEC151 a link into the hidden scenarios` |
 | SPEC160 | lint with `--scenarios` | qa-engineer | a hidden scenario without its heading, its `Covers:` or `Runs against:` line, or one of its sections | `error [spec] specs/scenarios/orders/refund-limit.md: SPEC160 no Judge section` |
+| SPEC170 | lint at the design gate | architect | a change with `proposal.md` and without `design.md` | `error [spec] specs/changes/refunds/design.md: SPEC170 the design gate needs design.md` |
+| SPEC171 | lint | architect | a `design.md` outside its grammar | `error [spec] specs/changes/refunds/design.md:31: SPEC171 an architecture section other than ADDED, MODIFIED and REMOVED, or out of order` |
+| SPEC172 | lint | architect | an `Addresses:` line that names a requirement it may not: in `design.md` one the change does not touch, in an ADDED or MODIFIED element one the change removes, in `architecture.md` one no living spec defines | `error [spec] specs/changes/refunds/design.md:44: SPEC172 REQ-ORD-002 is not a requirement of this change` |
+| SPEC173 | lint at the design gate | architect | an ADDED or MODIFIED requirement that no `Addresses:` line of the change's `design.md` names | `error [spec] specs/changes/refunds/deltas.md:5: SPEC173 REQ-ORD-021 is not addressed by design.md` |
+| SPEC174 | lint at the design gate | architect | a requirement the change removes that an element of a living architecture addresses, while the change's design leaves that element | `error [spec] specs/changes/refunds/deltas.md:30: SPEC174 REQ-ORD-008 is removed and ARC-ORD-003 still addresses it; modify or remove the element in design.md` |
+| SPEC180 | lint | architect | an element block outside its grammar, or an element heading without an id and a title | `error [spec] specs/changes/refunds/design.md:52: SPEC180 a modified element needs a Was line` |
+| SPEC181 | lint | architect | an element id defined twice among the living architectures | `error [spec] specs/orders/architecture.md:40: SPEC181 ARC-ORD-003 is defined twice; first at specs/orders/architecture.md:12` |
+| SPEC182 | lint, archive | architect | an ADDED element id that is used already | `error [spec] specs/changes/refunds/design.md:36: SPEC182 ARC-ORD-003 is used already; an id is never reused` |
+| SPEC183 | lint | architect | an element id whose prefix is not its context's, or no context's | `error [spec] specs/payments/architecture.md:9: SPEC183 ARC-ORD-004 does not have the prefix of the context payments` |
+| SPEC184 | lint, archive | architect | a MODIFIED or REMOVED element id that the living architecture of its context lacks | `error [spec] specs/changes/refunds/design.md:60: SPEC184 ARC-ORD-019 is not in specs/orders/architecture.md` |
+| SPEC185 | lint | architect | an element id that appears twice in one change | `error [spec] specs/changes/refunds/design.md:70: SPEC185 ARC-ORD-007 appears twice in this change` |
 | SPEC201 | trace, warning | engineering-manager | a requirement that no task covers | `warning [spec] specs/changes/refunds/deltas.md:5: SPEC201 REQ-ORD-021 has no task` |
 | SPEC202 | trace, warning | the builders | a requirement that no test names | `warning [spec] specs/changes/refunds/deltas.md:5: SPEC202 REQ-ORD-021 has no test` |
 | SPEC203 | trace, warning | api-architect | a requirement that no operation's `x-req` lists | `warning [spec] specs/changes/refunds/deltas.md:5: SPEC203 REQ-ORD-021 has no contract operation` |
@@ -4945,8 +5105,9 @@ for hidden scenarios). The personal layer's skills cite these ids.
 | SPEC214 | trace in the hub | author | a trace report that is not valid JSON or not in the report format | `error [spec] reports/app.json: SPEC214 not a trace report` |
 | SPEC220 | trace at the plan or verify gate | engineering-manager (plan), qa-engineer (verify) | a measure below the gate's threshold | `error [spec] specs/changes/refunds/: SPEC220 tests cover 7 of 9 requirements; the verify gate needs 100 percent` |
 | SPEC301 | archive | domain-expert | a MODIFIED or REMOVED requirement whose block changed after its `Based on` commit | `error [spec] specs/changes/refunds/deltas.md:20: SPEC301 REQ-ORD-007 changed in specs/orders/spec.md after its Based on commit; rebase the delta` |
-| SPEC302 | archive | domain-expert | a `Based on` commit at which git cannot give the spec | `error [spec] specs/changes/refunds/deltas.md:21: SPEC302 git cannot read specs/orders/spec.md at the Based on commit` |
+| SPEC302 | archive | author | a `Based on` commit at which git cannot give the spec or the architecture | `error [spec] specs/changes/refunds/deltas.md:21: SPEC302 git cannot read specs/orders/spec.md at the Based on commit` |
 | SPEC303 | archive | domain-expert | an archive folder of the same name that exists already | `error [spec] specs/archive/2027-01-15-refunds/: SPEC303 the archive folder exists already` |
+| SPEC304 | archive | architect | a MODIFIED or REMOVED element whose block changed after its `Based on` commit | `error [spec] specs/changes/refunds/design.md:60: SPEC304 ARC-ORD-003 changed in specs/orders/architecture.md after its Based on commit; rebase the design` |
 | SPEC401 | contract in the hub | api-architect | a breaking change to an operation that no MODIFIED or REMOVED delta of an open change covers | `error [spec] reports/api-contract.json: SPEC401 a breaking change to getOrder, and no open change modifies or removes REQ-ORD-004` |
 | SPEC402 | contract in the producing repository | api-architect | an operation added or changed since the base without valid `x-req` ids | `error [spec] api/openapi.yaml: SPEC402 createRefund has no x-req` |
 | SPEC403 | contract in the hub | author | a contract report that is not valid JSON or not in the report format | `error [spec] reports/api-contract.json: SPEC403 not a contract report` |
@@ -4959,7 +5120,12 @@ for hidden scenarios). The personal layer's skills cite these ids.
 the user, whether a response joins two behaviours with "and", whether a scenario's values are
 concrete, or whether a decision, story or invariant that a link line names exists. A clause whose
 own text holds `, when ` or `, if ` is split there. The contents of images, design-tool nodes and raw
-sources, reference links, and which number an id takes next are not checked. Keeping hidden
+sources, reference links, and which number an id takes next are not checked. Nor is whether a
+design is sound, whether an element says what it should, or whether an `Addresses:` line is true:
+the design rules check only that the ids line up, and the design gate's reviewers and the owner
+judge the rest. A change on the fast lane is told by its missing `proposal.md` and its one
+requirement, not by whether it adds a screen, an operation, a migration or a security rule, which
+the fast lane excludes (gr-spec §6). Keeping hidden
 scenarios from builders rests on the hooks of TASK-185.7 and on instructions: an agent that runs a
 spec command with `--scenarios`, or reads the folder in a way the hooks do not see, can read them.
 None of this is a security boundary: whoever can change the store can change what it says, and the
@@ -4999,7 +5165,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz publish` | *Planned (TASK-100).* Lint, then tag `v<version>` on a layer repo (no push without `--push`). |
 | `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | *Built (TASK-185.2; decision-57).* Check the spec store of this repository (§9.6) and print each finding as `<path>:<line>` with its rule id. `--change` checks one open change, `--gate` adds the rules of that gate (§7.15), and `--scenarios` also reads the hidden scenarios. Reads only the repository, writes nothing, never fetches and starts no process. Exits 0 when it found no error (warnings included), 1 on any error, 2 for a usage error. |
 | `alz spec trace [--change <id> [--gate plan\|verify]] [--report <path>]… [--scenarios]` | *Planned (TASK-185.4).* Reads only the repository it runs in. In a repository without a spec store, print its trace report as JSON: the ids its tests, contract and journeys name. In the repository that holds the store, combine the store, the board, its own sources and each `--report` file inside it into how the change's requirements are covered by tasks, tests, contract operations, journeys and, with `--scenarios`, hidden scenarios, as JSON and Markdown (§9.6 "Trace"); with `--gate`, fail when a measure is below the gate's threshold (§7.15). Exits as `alz spec lint` does. |
-| `alz spec archive <id> [--dry-run]` | *Planned (TASK-185.3).* Merge the change's deltas into the living specs and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Exits as `alz spec lint` does. |
+| `alz spec archive <id> [--dry-run]` | *Planned (TASK-185.3).* Merge the change's deltas into the living specs and its design's architecture deltas into the living architecture, and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Exits as `alz spec lint` does. |
 
 Expose these as mise tasks in each repo: `mise run alz:build`, `alz:check`, etc.
 

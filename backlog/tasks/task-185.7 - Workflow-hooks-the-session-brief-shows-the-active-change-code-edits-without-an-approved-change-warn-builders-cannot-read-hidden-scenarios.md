@@ -7,11 +7,13 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:17:00Z'
+updated_date: '2026-12-31T09:59:00Z'
 labels:
   - area:rust
   - area:spec
 dependencies:
   - TASK-185.6
+  - TASK-185.14
 parent_task_id: TASK-185
 priority: high
 type: feature
@@ -27,7 +29,13 @@ Instructions alone do not keep agents on the spec: they start without reading th
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The session brief names the active change of the claimed task and the number of open NEEDS CLARIFICATION markers
-- [ ] #2 An Edit or Write to code under a task whose change has no approved spec gate warns and names the gate; the warning does not block
+- [ ] #2 An Edit or Write to code under a task whose change has not passed the design gate warns and names the gate; the warning does not block (decision-59)
 - [ ] #3 Builder agents are denied every read of the hidden-scenario folders by Read, Grep, Glob and Bash, while QA and verify agents keep access; a hook test proves both
 - [ ] #4 The target facts the hooks rely on are recorded in docs/target-facts.md, and a security review finds no blocker
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31 (TASK-185.13, decision-59): the edit hook keys on the design gate, not the spec gate, so that no code is written before the design is approved; a fast-lane change is still never refused. Gate records are read by number 1 to 8 and by name (LAYERING-SPEC §7.15 "Gate records"), and a line whose name is not its number's counts as no record. The design gate counts as passed through a not-applicable record only on the fast lane (no proposal.md) and only when the record ends "; owner <comment link>", read at the last "; owner " of the line.
+<!-- SECTION:NOTES:END -->
