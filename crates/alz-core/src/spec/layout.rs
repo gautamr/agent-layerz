@@ -39,6 +39,7 @@ pub(super) fn in_specs(name: &str) -> InSpecs {
 pub(super) enum InContext {
     Keep,
     Spec,
+    Architecture,
     Screens,
     Sources,
     Stray,
@@ -48,6 +49,7 @@ pub(super) fn in_context(name: &str) -> InContext {
     match name {
         ".gitkeep" => InContext::Keep,
         "spec.md" => InContext::Spec,
+        "architecture.md" => InContext::Architecture,
         "screens" => InContext::Screens,
         "sources" => InContext::Sources,
         _ => InContext::Stray,

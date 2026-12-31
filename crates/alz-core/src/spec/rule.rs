@@ -44,6 +44,8 @@ pub enum Rule {
     /// SPEC135: a change folder without `deltas.md`, or a `proposal.md` without its heading or
     /// its `Board:` line.
     ChangeFiles,
+    /// SPEC136: a change without `proposal.md` that is not on the fast lane.
+    FastLane,
     /// SPEC140: the front matter of an intake file.
     IntakeFrontMatter,
     /// SPEC141: an intake table missing, with another header or another number of cells.
@@ -66,6 +68,30 @@ pub enum Rule {
     HiddenLink,
     /// SPEC160: a hidden scenario without its heading, lines or sections.
     HiddenScenarioForm,
+    /// SPEC170: a change that is not on the fast lane and has no `design.md`.
+    DesignMissing,
+    /// SPEC171: a `design.md` outside its grammar.
+    DesignGrammar,
+    /// SPEC172: a prose `Addresses:` line naming a requirement the change does not touch.
+    ProseCitation,
+    /// SPEC173: an ADDED or MODIFIED requirement that no `Addresses:` line names.
+    RequirementUnaddressed,
+    /// SPEC174: a removed requirement that an element of a living architecture still addresses.
+    RemovedStillAddressed,
+    /// SPEC175: an element's `Addresses:` line naming a requirement it may not.
+    ElementCitation,
+    /// SPEC180: an element block outside its grammar, or a heading without an id and a title.
+    ElementForm,
+    /// SPEC181: an element id defined twice among the living architectures.
+    ElementDefinedTwice,
+    /// SPEC182: an ADDED element id that is used already.
+    ElementReused,
+    /// SPEC183: an element id whose prefix is not its context's, or no context's.
+    ElementPrefix,
+    /// SPEC184: a MODIFIED or REMOVED element id that the living architecture lacks.
+    ElementTarget,
+    /// SPEC185: an element id that appears twice in one change.
+    ElementTwiceInChange,
     /// SPEC901: a link, which no command follows.
     Link,
     /// SPEC902: a file larger than 1048576 bytes.
@@ -109,6 +135,7 @@ impl Rule {
             Self::WasOrReason => "SPEC133",
             Self::IdTwiceInChange => "SPEC134",
             Self::ChangeFiles => "SPEC135",
+            Self::FastLane => "SPEC136",
             Self::IntakeFrontMatter => "SPEC140",
             Self::IntakeTable => "SPEC141",
             Self::ItemSource => "SPEC142",
@@ -120,6 +147,18 @@ impl Rule {
             Self::LinkTarget => "SPEC150",
             Self::HiddenLink => "SPEC151",
             Self::HiddenScenarioForm => "SPEC160",
+            Self::DesignMissing => "SPEC170",
+            Self::DesignGrammar => "SPEC171",
+            Self::ProseCitation => "SPEC172",
+            Self::RequirementUnaddressed => "SPEC173",
+            Self::RemovedStillAddressed => "SPEC174",
+            Self::ElementCitation => "SPEC175",
+            Self::ElementForm => "SPEC180",
+            Self::ElementDefinedTwice => "SPEC181",
+            Self::ElementReused => "SPEC182",
+            Self::ElementPrefix => "SPEC183",
+            Self::ElementTarget => "SPEC184",
+            Self::ElementTwiceInChange => "SPEC185",
             Self::Link => "SPEC901",
             Self::TooLarge => "SPEC902",
             Self::NotUtf8 => "SPEC903",

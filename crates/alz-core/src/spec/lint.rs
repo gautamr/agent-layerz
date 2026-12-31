@@ -78,8 +78,8 @@ fn ordered(mut findings: Vec<Finding>) -> Vec<Finding> {
 /// Whether a finding belongs to a run limited to `change`: the change's own files, the README the
 /// contexts come from, and the entry limit; and, for a file or entry that could not be read or is
 /// not part of the layout (SPEC102 and SPEC901 to SPEC904), every path but the files of another open
-/// change other than its `deltas.md`, because a rule of the change may need that file and cannot be decided without it (spec
-/// §9.6 "Read limits").
+/// change other than its `deltas.md` and `design.md`, because a rule of the change may need that file
+/// and cannot be decided without it (spec §9.6 "Read limits").
 fn in_scope(finding: &Finding, change: &KebabName) -> bool {
     let folder = format!("specs/changes/{change}/");
     let path = finding.path();
@@ -90,12 +90,16 @@ fn in_scope(finding: &Finding, change: &KebabName) -> bool {
 }
 
 /// Whether `path` is a file of another open change that no rule of `change` needs: its `deltas.md`
-/// is needed (SPEC112 compares the ids of every open change), the rest of its folder is not.
+/// is needed (SPEC112 compares the ids of every open change) and so is its `design.md` (SPEC182
+/// compares the element ids of every open change), the rest of its folder is not.
 fn in_another_change(path: &str, change: &KebabName) -> bool {
     path.strip_prefix("specs/changes/")
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(name, inside)| {
-            name != change.as_str() && !inside.is_empty() && inside != "deltas.md"
+            name != change.as_str()
+                && !inside.is_empty()
+                && inside != "deltas.md"
+                && inside != "design.md"
         })
 }
 

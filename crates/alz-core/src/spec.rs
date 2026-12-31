@@ -4,14 +4,20 @@
 //!
 //! The parsed model (`model`) is what `alz spec trace` and `alz spec archive` reuse.
 
+mod architecture_file;
 mod blocks;
+mod citation;
 mod cross;
 mod delta_file;
+mod design_file;
+mod design_rules;
 mod ears;
+mod element;
 mod finding;
 mod front_matter;
 mod ids;
 mod intake;
+mod lane;
 mod layout;
 mod lines;
 mod links;
@@ -20,6 +26,7 @@ mod markdown;
 mod markers;
 mod model;
 mod names;
+mod parts;
 mod readme;
 mod rule;
 mod scenario;
@@ -34,8 +41,8 @@ mod tests;
 pub use finding::{Finding, Problem};
 pub use lint::{LintError, LintOptions, Report, Scope, lint};
 pub use names::{
-    ArchiveName, BoardId, CommitId, ContextName, KebabName, NameError, Prefix, RegisterId, ReqId,
-    RoleName, SourceId,
+    ArchiveName, BoardId, CommitId, ContextName, ElementId, KebabName, NameError, Prefix,
+    RegisterId, ReqId, RoleName, SourceId,
 };
 pub use rule::Rule;
 pub use source::{Contents, EntryKind, ListedEntry, Listing, Presence, SourceFailure, SpecSource};

@@ -69,8 +69,67 @@ fn stray_text(lines: &[Line<'_>]) -> Option<NonZeroU32> {
         .map(|line| line.number)
 }
 
-/// Reads a `deltas.md` of the change `change`.
-pub(super) fn read_deltas(lines: &[Line<'_>], change: &KebabName) -> ReadDeltas {
+/// The id of the parent task in the text after `Board: `: the text up to the first `. ` or the end
+/// of the line, without a final `.` (spec §9.6 "Deltas").
+pub(super) fn board_id(text: &str) -> Option<BoardId> {
+    let id = text.split_once(". ").map_or(text, |(id, _)| id);
+    BoardId::try_from(id.strip_suffix('.').unwrap_or(id)).ok()
+}
+
+const BOARD: &str = "Board: ";
+
+/// What stands between the first heading and the first section: blank lines and, in a change
+/// without `proposal.md`, at most one `Board:` line (SPEC130 for anything else). One problem is
+/// reported for each kind of mistake, so a file of repeated lines is one finding.
+fn before_first_section(lines: &[Line<'_>], has_proposal: bool) -> (Option<BoardId>, Vec<Problem>) {
+    let present: Vec<&Line<'_>> = lines.iter().filter(|line| !line.is_blank()).collect();
+    let boards: Vec<(NonZeroU32, &str)> = present
+        .iter()
+        .filter_map(|line| {
+            line.text
+                .strip_prefix(BOARD)
+                .map(|text| (line.number, text))
+        })
+        .collect();
+    let other = present
+        .iter()
+        .find(|line| !line.text.starts_with(BOARD))
+        .map(|line| {
+            grammar(
+                line.number,
+                "text outside a section; a section holds only requirement blocks",
+            )
+        });
+    let (board, board_problems) = match (has_proposal, boards.as_slice()) {
+        (_, []) => (None, Vec::new()),
+        (true, [(line, _), ..]) => (
+            None,
+            vec![grammar(
+                *line,
+                "a Board line belongs in proposal.md; a change names its task in one place",
+            )],
+        ),
+        (false, [(line, text), rest @ ..]) => {
+            let id = board_id(text);
+            let invalid = id
+                .is_none()
+                .then(|| grammar(*line, "Board needs the id of the parent task"));
+            let second = rest
+                .first()
+                .map(|(line, _)| grammar(*line, "a change holds at most one Board line"));
+            (id, invalid.into_iter().chain(second).collect())
+        }
+    };
+    (board, other.into_iter().chain(board_problems).collect())
+}
+
+/// Reads a `deltas.md` of the change `change`; `has_proposal` is whether its folder holds a
+/// `proposal.md`.
+pub(super) fn read_deltas(
+    lines: &[Line<'_>],
+    change: &KebabName,
+    has_proposal: bool,
+) -> ReadDeltas {
     let title = format!("{change} deltas");
     let first_heading = lines
         .iter()
@@ -106,7 +165,9 @@ pub(super) fn read_deltas(lines: &[Line<'_>], change: &KebabName) -> ReadDeltas 
         match part.heading {
             None => state.problems.extend(outside()),
             Some((_, 1, text)) if Some(at) == title_at && text == title => {
-                state.problems.extend(outside());
+                let (board, problems) = before_first_section(&part.lines, has_proposal);
+                state.deltas.board = board;
+                state.problems.extend(problems);
             }
             Some((line, level, text)) => match section_of(text).filter(|_| level == 2) {
                 Some(section) if last < Some(section) => {
@@ -199,7 +260,7 @@ pub(super) fn read_proposal(lines: &[Line<'_>], change: &KebabName) -> Vec<Probl
     };
     let board = lines.iter().filter(|line| !line.fenced).find_map(|line| {
         line.text
-            .strip_prefix("Board: ")
+            .strip_prefix(BOARD)
             .map(|text| (line.number, text))
     });
     let board_problem = match board {
@@ -207,17 +268,13 @@ pub(super) fn read_proposal(lines: &[Line<'_>], change: &KebabName) -> Vec<Probl
             Rule::ChangeFiles,
             Message::new("no Board line naming the parent task"),
         )),
-        Some((line, text)) => {
-            let id = text.split_once(". ").map_or(text, |(id, _)| id);
-            let id = id.strip_suffix('.').unwrap_or(id);
-            BoardId::try_from(id).is_err().then(|| {
-                Problem::at(
-                    line,
-                    Rule::ChangeFiles,
-                    Message::new("Board needs the id of the parent task"),
-                )
-            })
-        }
+        Some((line, text)) => board_id(text).is_none().then(|| {
+            Problem::at(
+                line,
+                Rule::ChangeFiles,
+                Message::new("Board needs the id of the parent task"),
+            )
+        }),
     };
     heading_problem.into_iter().chain(board_problem).collect()
 }

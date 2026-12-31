@@ -263,15 +263,25 @@ fn number_of(digits: &str) -> Option<u32> {
     if spelled { digits.parse().ok() } else { None }
 }
 
+/// The prefix and the number of an id whose text starts with `tag`: the one grammar that
+/// requirement ids and element ids share (spec §9.6 "Requirement ids", "Elements").
+fn tagged(text: &str, tag: &str) -> Result<(Prefix, u32), NameError> {
+    let rest = text.strip_prefix(tag).ok_or(NameError)?;
+    let (prefix, digits) = rest.split_once('-').ok_or(NameError)?;
+    Ok((
+        Prefix::try_from(prefix)?,
+        number_of(digits).ok_or(NameError)?,
+    ))
+}
+
 impl TryFrom<&str> for ReqId {
     type Error = NameError;
 
     fn try_from(text: &str) -> Result<Self, NameError> {
-        let rest = text.strip_prefix("REQ-").ok_or(NameError)?;
-        let (prefix, digits) = rest.split_once('-').ok_or(NameError)?;
+        let (prefix, number) = tagged(text, "REQ-")?;
         Ok(Self {
-            prefix: Prefix::try_from(prefix)?,
-            number: number_of(digits).ok_or(NameError)?,
+            prefix,
+            number,
             text: text.to_owned(),
         })
     }
@@ -286,6 +296,56 @@ impl fmt::Display for ReqId {
 impl Sealed for ReqId {}
 
 impl Printable for ReqId {
+    fn printable(&self) -> &str {
+        &self.text
+    }
+}
+
+/// An element id, `ARC-<PREFIX>-<number>`: the prefix and the number are those of a requirement id,
+/// and the prefix decides the element's context (spec §9.6 "Elements").
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ElementId {
+    prefix: Prefix,
+    number: u32,
+    text: String,
+}
+
+impl ElementId {
+    /// The prefix, which names a context.
+    #[must_use]
+    pub const fn prefix(&self) -> &Prefix {
+        &self.prefix
+    }
+
+    /// The number, as the id spells it.
+    #[must_use]
+    pub const fn number(&self) -> u32 {
+        self.number
+    }
+}
+
+impl TryFrom<&str> for ElementId {
+    type Error = NameError;
+
+    fn try_from(text: &str) -> Result<Self, NameError> {
+        let (prefix, number) = tagged(text, "ARC-")?;
+        Ok(Self {
+            prefix,
+            number,
+            text: text.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for ElementId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.text)
+    }
+}
+
+impl Sealed for ElementId {}
+
+impl Printable for ElementId {
     fn printable(&self) -> &str {
         &self.text
     }

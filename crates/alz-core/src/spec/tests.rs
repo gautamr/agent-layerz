@@ -160,9 +160,14 @@ const SCREEN: &str = "---\nscreen: order-detail\nkind: design\nsource: S-4\npurp
 
 const SOURCE: &str = "---\nsource: S-4\nkind: document\ntitle: Brief\ncovers: all\nrequirements: [REQ-ORD-001]\n---\n\n## Candidate requirements\n| # | As the source states it | Cited at | Status | Requirement |\n| --- | --- | --- | --- | --- |\n| C1 | refunds need approval | §4.2 | decided (owner, §4.2) | REQ-ORD-001 |\n\n## Rules\n| Rule | Cited at | Status | Requirement |\n| --- | --- | --- | --- |\n| totals include tax | §2 | proposed | REQ-ORD-001 |\n\n## Terms\n| Term | Meaning as the source uses it | Cited at |\n| --- | --- | --- |\n| order | a purchase | §1 |\n";
 
+const ARCHITECTURE: &str = "# orders architecture\n\nOverview for people.\n\n## Elements\n\n### ARC-ORD-001 Order store\nThe order store keeps each order and its total.\nAddresses: REQ-ORD-001\n";
+
+const DESIGN: &str = "# refunds design\n\n## Test strategy\nAddresses: REQ-ORD-002\n\n## Architecture ADDED\n\n### ARC-ORD-002 Refund ledger\nRecords each refund against its order.\nAddresses: REQ-ORD-001, REQ-ORD-002\n";
+
 const HIDDEN: &str = "# refund-limit\nCovers: REQ-ORD-001, REQ-ORD-002\nRuns against: staging\n\n## Steps\n1. Pay an order.\n\n## Expected\n- A receipt.\n\n## Judge\nA receipt is sent.\n";
 
-/// A store with no finding: two contexts, a change, an intake file of each kind and a state image.
+/// A store with no finding: two contexts, a living architecture, a change with its design, an
+/// intake file of each kind and a state image.
 fn clean() -> Memory {
     Memory::default()
         .put("specs/README.md", README)
@@ -176,7 +181,15 @@ fn clean() -> Memory {
         .put("specs/orders/sources/S-4.md", SOURCE)
         .put("specs/changes/refunds/deltas.md", DELTAS)
         .put("specs/changes/refunds/proposal.md", PROPOSAL)
+        .put("specs/changes/refunds/design.md", DESIGN)
+        .put("specs/orders/architecture.md", ARCHITECTURE)
         .put("specs/scenarios/orders/refund-limit.md", HIDDEN)
+}
+
+/// The clean store without the design of `refunds`, for a test that replaces the change's deltas:
+/// the design cites the requirement the clean deltas add.
+fn without_design() -> Memory {
+    clean().without("specs/changes/refunds/design.md")
 }
 
 fn run(store: &Memory, options: &LintOptions) -> Vec<String> {
@@ -220,13 +233,14 @@ fn a_store_that_follows_the_spec_has_no_finding_and_every_file_is_read_once() {
     };
     let report = lint(&mut source, &LintOptions::default()).expect("readable");
     assert_eq!(report.findings(), &[]);
-    // README, two specs, the screen, the source, deltas and proposal: not the hidden scenario.
-    assert_eq!(report.files_read(), 7);
+    // README, two specs, the living architecture, the screen, the source, deltas, proposal and
+    // design: not the hidden scenario.
+    assert_eq!(report.files_read(), 9);
     let mut reads = source.read.clone();
     reads.sort();
     let before = reads.len();
     reads.dedup();
-    assert_eq!((before, reads.len()), (7, 7), "{:?}", source.read);
+    assert_eq!((before, reads.len()), (9, 9), "{:?}", source.read);
     assert!(
         !source
             .read
@@ -438,7 +452,7 @@ fn spec111_an_id_defined_twice_among_the_living_specs_names_its_first_definition
 
 #[test]
 fn spec112_an_added_id_that_a_living_spec_an_archive_or_another_change_uses_is_a_finding() {
-    let in_spec = clean().replace(
+    let in_spec = without_design().replace(
         "specs/changes/refunds/deltas.md",
         "REQ-ORD-002",
         "REQ-ORD-001",
@@ -447,7 +461,7 @@ fn spec112_an_added_id_that_a_living_spec_an_archive_or_another_change_uses_is_a
         found(&in_spec),
         ["specs/changes/refunds/deltas.md:5 SPEC112"]
     );
-    let archived = clean().put(
+    let archived = without_design().put(
         "specs/archive/2027-01-15-old/deltas.md",
         "# old deltas\n\n## REMOVED\n### REQ-ORD-002 Gone\nBased on: 0123456789abcdef0123456789abcdef01234567\nReason: no longer sold\n",
     );
@@ -455,7 +469,7 @@ fn spec112_an_added_id_that_a_living_spec_an_archive_or_another_change_uses_is_a
         found(&archived),
         ["specs/changes/refunds/deltas.md:5 SPEC112"]
     );
-    let other = clean().put(
+    let other = without_design().put(
         "specs/changes/other/deltas.md",
         &DELTAS.replace("refunds", "other"),
     );
@@ -470,9 +484,9 @@ fn spec112_an_added_id_that_a_living_spec_an_archive_or_another_change_uses_is_a
 
 #[test]
 fn spec113_an_id_whose_prefix_is_not_its_contexts_or_no_contexts_is_a_finding() {
-    let wrong = clean().replace("specs/payments/spec.md", "REQ-PAY-001", "REQ-ORD-012");
+    let wrong = without_design().replace("specs/payments/spec.md", "REQ-PAY-001", "REQ-ORD-012");
     assert_eq!(found(&wrong), ["specs/payments/spec.md:5 SPEC113"]);
-    let none = clean().replace(
+    let none = without_design().replace(
         "specs/changes/refunds/deltas.md",
         "REQ-ORD-002",
         "REQ-XYZ-002",
@@ -682,7 +696,7 @@ fn spec130_a_deltas_file_outside_the_grammar_is_a_finding() {
         ("# refunds deltas\n", "# refunds deltas\nIntro text.\n"),
     ];
     for (from, to) in cases {
-        let store = clean().replace("specs/changes/refunds/deltas.md", from, to);
+        let store = without_design().replace("specs/changes/refunds/deltas.md", from, to);
         assert!(
             found(&store)
                 .iter()
@@ -690,7 +704,7 @@ fn spec130_a_deltas_file_outside_the_grammar_is_a_finding() {
             "{to:?}"
         );
     }
-    let empty = clean().put(
+    let empty = without_design().put(
         "specs/changes/refunds/deltas.md",
         "# refunds deltas\n\n## ADDED\n",
     );
@@ -715,8 +729,8 @@ fn modified(extra: &str) -> String {
 }
 
 #[test]
-fn a_modified_block_with_based_on_and_was_is_clean() {
-    let store = clean().put(
+fn a_modified_block_with_based_on_and_was_is_without_design() {
+    let store = without_design().put(
         "specs/changes/refunds/deltas.md",
         &modified("\nWas: the receipt has an invoice now\n"),
     );
@@ -725,13 +739,13 @@ fn a_modified_block_with_based_on_and_was_is_clean() {
 
 #[test]
 fn spec131_a_modified_or_removed_id_that_the_living_spec_lacks_is_a_finding() {
-    let store = clean().put(
+    let store = without_design().put(
         "specs/changes/refunds/deltas.md",
         &modified("\nWas: x\n").replace("REQ-ORD-001", "REQ-ORD-019"),
     );
     assert_eq!(found(&store), ["specs/changes/refunds/deltas.md:5 SPEC131"]);
     let removed = "# refunds deltas\n\n## REMOVED\n### REQ-ORD-019 Gone\nBased on: 0123456789abcdef0123456789abcdef01234567\nReason: sold out\n";
-    let store = clean().put("specs/changes/refunds/deltas.md", removed);
+    let store = without_design().put("specs/changes/refunds/deltas.md", removed);
     assert_eq!(found(&store), ["specs/changes/refunds/deltas.md:4 SPEC131"]);
 }
 
@@ -743,7 +757,7 @@ fn spec132_based_on_needs_a_full_lower_case_commit_id_as_the_first_line() {
         "Based on:",
         "Based on 0123456789abcdef0123456789abcdef01234567",
     ] {
-        let store = clean().put(
+        let store = without_design().put(
             "specs/changes/refunds/deltas.md",
             &modified("\nWas: x\n").replace(&format!("Based on: {BASED_ON}"), bad),
         );
@@ -753,7 +767,7 @@ fn spec132_based_on_needs_a_full_lower_case_commit_id_as_the_first_line() {
         );
     }
     let sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    let store = clean().put(
+    let store = without_design().put(
         "specs/changes/refunds/deltas.md",
         &modified("\nWas: x\n").replace(BASED_ON, sha256),
     );
@@ -762,15 +776,15 @@ fn spec132_based_on_needs_a_full_lower_case_commit_id_as_the_first_line() {
 
 #[test]
 fn spec133_a_modified_block_needs_was_and_a_removed_block_needs_reason_with_text() {
-    let store = clean().put("specs/changes/refunds/deltas.md", &modified(""));
+    let store = without_design().put("specs/changes/refunds/deltas.md", &modified(""));
     assert_eq!(found(&store), ["specs/changes/refunds/deltas.md:5 SPEC133"]);
-    let empty = clean().put("specs/changes/refunds/deltas.md", &modified("\nWas:\n"));
+    let empty = without_design().put("specs/changes/refunds/deltas.md", &modified("\nWas:\n"));
     assert_eq!(
         found(&empty),
         ["specs/changes/refunds/deltas.md:14 SPEC133"]
     );
     let removed = "# refunds deltas\n\n## REMOVED\n### REQ-ORD-001 Order total\nBased on: 0123456789abcdef0123456789abcdef01234567\n";
-    let store = clean().put("specs/changes/refunds/deltas.md", removed);
+    let store = without_design().put("specs/changes/refunds/deltas.md", removed);
     let printed = {
         let mut source = store.clone();
         lint(&mut source, &LintOptions::default())
@@ -1032,7 +1046,7 @@ fn spec146_needs_requirement_left_in_a_touched_context_is_a_finding_at_the_spec_
         run(&store, &gated(Some(Gate::Sources))),
         Vec::<String>::new()
     );
-    let untouched = clean()
+    let untouched = without_design()
         .replace(
             SCREEN_PATH,
             "| Pay | opens payment | REQ-ORD-001 |",
@@ -1210,7 +1224,7 @@ fn without_scenarios_the_hidden_folder_is_neither_listed_nor_read_nor_printed() 
     let mut source = broken.clone();
     let report = lint(&mut source, &LintOptions::default()).expect("readable");
     assert_eq!(report.findings(), &[]);
-    assert_eq!(report.files_read(), 7);
+    assert_eq!(report.files_read(), 9);
     assert_ne!(with_scenarios(&broken), Vec::<String>::new());
 }
 
@@ -1319,14 +1333,14 @@ fn spec904_a_store_of_more_than_ten_thousand_entries_stops_the_reading_and_names
 
 #[test]
 fn the_entry_limit_counts_every_listed_entry_and_stops_at_exactly_the_limit() {
-    let at_limit = (0..9_984).fold(clean(), |store, at| {
+    let at_limit = (0..9_982).fold(clean(), |store, at| {
         store.node(
             &format!("specs/orders/screens/png/a--{at:05}.png"),
             Node::File(String::new()),
         )
     });
     assert!(!found(&at_limit).contains(&"specs/ SPEC904".to_owned()));
-    let past = (0..9_985).fold(clean(), |store, at| {
+    let past = (0..9_983).fold(clean(), |store, at| {
         store.node(
             &format!("specs/orders/screens/png/a--{at:05}.png"),
             Node::File(String::new()),
@@ -1817,3 +1831,7 @@ fn one_finding_of_each_rule_is_made_for_a_line_however_many_links_and_markers_it
         ]
     );
 }
+
+// The design files and their rules (spec §9.6 "Design", "Elements", "The living architecture").
+mod design;
+mod design_laws;
