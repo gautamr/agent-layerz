@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:17:00Z'
-updated_date: '2026-12-31T10:18:00Z'
+updated_date: '2026-12-31T10:23:00Z'
 labels:
   - area:rust
   - area:spec
@@ -40,4 +40,6 @@ Instructions alone do not keep agents on the spec: they start without reading th
 2026-12-31 (TASK-185.13, decision-59): the edit hook keys on the design gate, not the spec gate, so that no code is written before the design is approved; a fast-lane change is still never refused. Gate records are read by number 1 to 8 and by name (LAYERING-SPEC §7.15 "Gate records"), and a line whose name is not its number's counts as no record. The design gate counts as passed through a not-applicable record only on the fast lane (no proposal.md) and only when the record ends "; owner <comment link>", read at the last "; owner " of the line.
 
 2026-12-31 (review of PR #132, decision-59): the fast lane is no longer exempt from the edit hook. A change has passed the design gate when the records of its spec gate and its design gate both count, and on the fast lane a design not-applicable record with the owner's link counts. A change is on the fast lane only when it meets SPEC136 (no proposal.md, one ADDED or MODIFIED requirement, a Board line in deltas.md), so deleting proposal.md lifts nothing. A fast-lane change is found from its task through that Board line. For any gate whose owner setting is true, a not-applicable record counts only with "; owner <comment link>"; "owner n/a" never counts, and the spec gate is never not applicable.
+
+2026-12-31 (re-review of PR #132, decision-59): the first 2026-12-31 note above, which says "a change on the fast lane (gr-spec §6) is never refused", is superseded by the second; the fast lane gets no exemption from the edit hook. The hook fails closed: a change whose lane it cannot tell counts as on the full lane, and a gate record it cannot read, or cannot find, counts as not passed.
 <!-- SECTION:NOTES:END -->

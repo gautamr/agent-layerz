@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@architect'
 created_date: '2026-12-31T09:57:00Z'
-updated_date: '2026-12-31T10:18:00Z'
+updated_date: '2026-12-31T10:23:00Z'
 labels:
   - area:spec
   - needs:owner-approval
@@ -122,4 +122,6 @@ Personal-layer brief, additions:
 12. Fast lane: no proposal.md, so deltas.md holds a "Board: <task id>" line between its heading and its first section, and exactly one ADDED or MODIFIED requirement. A removal is never on the fast lane.
 13. Not-applicable records of gates the owner approves (spec, design and plan by default) end with "; owner <comment link>". On the fast lane, gate 5 (plan) needs it too, and the spec gate is never recorded not applicable.
 14. formats.md: an element's Addresses line may cite any living requirement or one the change adds; a prose Addresses line cites only requirements of the change. An element need not cite any. Fences in design.md and architecture.md must close.
+
+Personal-layer brief, addition 15 (re-review of PR #132): the personal layer must not write a Board: line in a fast-lane deltas.md until the alz release that ships TASK-185.15. Until then, the built alz spec lint reports any text before the first section of deltas.md as SPEC130, so the fast-lane Board line of formats.md and gr-spec §6 ships together with, or after, that release.
 <!-- SECTION:NOTES:END -->

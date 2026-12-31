@@ -7,7 +7,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-31T09:58:00Z'
-updated_date: '2026-12-31T10:19:00Z'
+updated_date: '2026-12-31T10:23:00Z'
 labels:
   - area:rust
   - area:spec
@@ -71,3 +71,9 @@ Untrusted input: both files, and the Board line of deltas.md, are repository con
 User-facing: lint accepts architecture.md (today SPEC102), accepts a Board line in a fast-lane deltas.md (today SPEC130), and reports the new rule ids. No layer format, generated file or lock changes.
 Files: crates/alz-core/src/spec/{ids.rs, names.rs, delta_file.rs, design_file.rs, element.rs, architecture_file.rs, layout.rs, survey.rs, cross.rs, lint.rs, model.rs, rule.rs, tests.rs}; crates/alz/tests/spec_lint.rs; fixtures/spec-lint/**; docs/spec-coverage.md; docs/LAYERING-SPEC.md (drop the planned marks that name TASK-185.15).
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31 (re-review of PR #132): a fenced code block that an element block opens must close inside that same block: before the next line that would be a heading of level 1 to 3 if it stood outside the fence, and before the end of the file. Otherwise it is SPEC180, so no fence hides a later element (LAYERING-SPEC §9.6 "Elements"). Test it with a fence that holds a "### ARC-…" line and one that never closes. SPEC170 fires for a change not on the fast lane: one with proposal.md, or one without it that breaks SPEC136. A fast-lane deltas.md holds at most one Board line.
+<!-- SECTION:NOTES:END -->

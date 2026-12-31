@@ -3454,7 +3454,8 @@ ids and order are fixed, because the commands and hooks give each its meaning: a
 gate, and cannot add, remove or reorder one. A change records a gate that does not apply to it, such
 as the contract gate of a change without a contract change, as not applicable (gr-spec §5). The
 design gate applies to every change except one on the fast lane (§9.6 "Design"), which may record
-it as not applicable with a reason the owner approves ("Gate records"; decision-59).
+it as not applicable with a reason that the owner approves where the gate needs the owner ("Gate
+records"; decision-59).
 
 | Number | Id | Gate | Its phase |
 | --- | --- | --- | --- |
@@ -4740,7 +4741,7 @@ in its summary, and at the spec gate an open marker in the change's folder is SP
 `## ADDED`, `## MODIFIED` and `## REMOVED`, each at most once and in this order; a section holds
 only requirement blocks and blank lines; and the file holds at least one block (SPEC130). Between
 its first heading and its first section it holds only blank lines and, in a change without
-`proposal.md`, one `Board:` line with the grammar of the one in `proposal.md` below, which names the
+`proposal.md`, at most one `Board:` line with the grammar of the one in `proposal.md` below, which names the
 change's parent task on the fast lane ("Design"; planned, TASK-185.15). Any other text there is
 SPEC130, and so is a `Board:` line in the `deltas.md` of a change that has `proposal.md`, because a
 change names its task in one place. Then:
@@ -4764,8 +4765,8 @@ change's parent task in a `Board:` line ("Deltas", above). From the spec gate on
 `proposal.md` that breaks this is SPEC136, and it is not on the fast lane: it needs `design.md` like
 any other, so leaving out `proposal.md` cannot take a larger change, or a removal, past the design
 gate. A change that is not on the fast lane needs `design.md` from the design gate on (SPEC170). A
-change on the fast lane may record the design gate as not applicable, with a reason the owner
-approves (§7.15 "Gate records"), and its `design.md`, when it has one, is checked like any other.
+change on the fast lane may record the design gate as not applicable, with a reason that the owner
+approves where the gate needs the owner (§7.15 "Gate records"), and its `design.md`, when it has one, is checked like any other.
 
 A `design.md` holds two kinds of text. Sections of prose explain this change only, such as the
 options considered, the migration steps, the risks and the test strategy; they stay in the change
@@ -4782,7 +4783,8 @@ has no architecture section. The grammar of `design.md` (SPEC171):
 - an architecture section runs to the next heading of level 1 or 2 and holds only element blocks
   and blank lines, and outside those sections no level-3 heading starts with `ARC-`;
 - every fenced code block closes before the end of the file, so that no fence hides a later
-  heading; a fence that an element block opens is SPEC180 instead ("Elements");
+  heading; a fence that an element block opens must close inside that block, or it is SPEC180
+  ("Elements");
 - an `Addresses:` line outside an element block is not empty.
 
 An *`Addresses:` line* is a line outside fenced code that starts with `Addresses:`. The text after
@@ -4830,8 +4832,9 @@ fenced code such as a diagram. Outside fenced code a block holds (SPEC180):
 A REMOVED block holds nothing else but blank lines. A `Based on:`, `Was:` or `Reason:` line where the
 list puts none, such as a second `Based on:` line, is SPEC180. So is a heading that does not start
 with an element id and a space, or has no title, and a fenced code block that opens in a block and
-does not close before the end of the file, which would hide every later heading. An element id is
-defined once among the living architectures (SPEC181). An ADDED element id is not in a living
+does not close inside that same block: before the next line that would be a heading of level 1 to 3
+if it stood outside the fence, and before the end of the file. So no fence hides a later element. An
+element id is defined once among the living architectures (SPEC181). An ADDED element id is not in a living
 architecture, in the `design.md` of an archived change or in the `design.md` of another open change
 (SPEC182). A MODIFIED or REMOVED element id is an element of the living architecture of its context
 (SPEC184). An element id appears in one change at most once (SPEC185).
@@ -5111,7 +5114,7 @@ layer's skills cite these ids.
 | SPEC150 | lint | author | a relative link that does not resolve inside the repository | `error [spec] specs/orders/spec.md:16: SPEC150 the link does not name a file or folder in the repository` |
 | SPEC151 | lint | author | a link into `specs/scenarios/` from a file outside it | `error [spec] specs/changes/refunds/proposal.md:9: SPEC151 a link into the hidden scenarios` |
 | SPEC160 | lint with `--scenarios` | qa-engineer | a hidden scenario without its heading, its `Covers:` or `Runs against:` line, or one of its sections | `error [spec] specs/scenarios/orders/refund-limit.md: SPEC160 no Judge section` |
-| SPEC170 | lint at the design gate | architect | a change with `proposal.md` and without `design.md` | `error [spec] specs/changes/refunds/design.md: SPEC170 the design gate needs design.md` |
+| SPEC170 | lint at the design gate | architect | a change not on the fast lane (with `proposal.md`, or without it and breaking SPEC136) and without `design.md` | `error [spec] specs/changes/refunds/design.md: SPEC170 the design gate needs design.md` |
 | SPEC171 | lint | architect | a `design.md` outside its grammar | `error [spec] specs/changes/refunds/design.md:31: SPEC171 an architecture section other than ADDED, MODIFIED and REMOVED, or out of order` |
 | SPEC172 | lint | architect | a prose `Addresses:` line of `design.md` that names a requirement the change does not add, modify or remove | `error [spec] specs/changes/refunds/design.md:44: SPEC172 REQ-ORD-002 is not a requirement of this change` |
 | SPEC173 | lint at the design gate | architect | in a change that has `design.md`, an ADDED or MODIFIED requirement that none of its `Addresses:` lines names | `error [spec] specs/changes/refunds/deltas.md:5: SPEC173 REQ-ORD-021 is not addressed by design.md` |
