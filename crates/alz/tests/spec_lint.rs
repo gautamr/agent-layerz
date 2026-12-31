@@ -244,13 +244,28 @@ mod tests {
     #[test]
     fn gate_takes_exactly_the_eight_gates_of_the_workflow_and_a_usage_error_lists_them() {
         let world = World::new();
-        assert_eq!(Gate::ALL.len(), 8);
         for gate in Gate::ALL {
             let run = world.lint(&["--change", "refunds", "--gate", gate.id()]);
             assert_eq!(run.code, 0, "{}: {}", gate.id(), run.stderr);
         }
         let refused = world.lint(&["--change", "refunds", "--gate", "deploy"]);
         assert_eq!((refused.code, refused.stdout.as_str()), (2, ""));
+        let help = world.lint(&["--help"]);
+        assert_eq!(help.code, 0, "{}", help.stderr);
+        let gate_help = help
+            .stdout
+            .lines()
+            .skip_while(|line| !line.contains("--gate"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for gate in Gate::ALL {
+            assert!(
+                gate_help.contains(gate.id()),
+                "{}: {}",
+                gate.id(),
+                help.stdout
+            );
+        }
         let listed = Gate::ALL.map(Gate::id).join(", ");
         assert!(refused.stderr.contains(&listed), "{}", refused.stderr);
         assert!(refused.stderr.contains("design"), "{}", refused.stderr);

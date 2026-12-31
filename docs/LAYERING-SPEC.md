@@ -4555,8 +4555,9 @@ change sees both.
 `alz spec lint` is built (TASK-185.2; decision-57, decision-58): the layout, the grammars, the
 lint rules SPEC1xx, the read limits SPEC9xx and the findings below, except the design files and
 their rules of decision-59 (`design.md`, the living `architecture.md`, SPEC136, SPEC170 to SPEC175
-and SPEC180 to SPEC185), which are planned (TASK-185.15). `alz spec trace`, `alz spec archive`, the
-contract check and the workflow section (§7.15) are planned (TASK-185.3 to TASK-185.7); where a
+and SPEC180 to SPEC185), which are planned (TASK-185.15). The workflow section (§7.15) is built
+(TASK-185.6, TASK-185.14), except its hooks and gate records (TASK-185.7, TASK-185.9). `alz spec
+trace`, `alz spec archive` and the contract check are planned (TASK-185.3 to TASK-185.5); where a
 paragraph describes them, nothing of it is built. A product's behaviour is written down as
 requirements in a *spec store*: one living capability spec per bounded context, changed only
 through *change folders* whose ADDED, MODIFIED and REMOVED deltas merge into it when the change is

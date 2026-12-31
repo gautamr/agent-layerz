@@ -10,6 +10,7 @@ use alz_core::layer::Visibility;
 use alz_core::memory::migrate::PlanDigest;
 use alz_core::spec::KebabName;
 use alz_core::workflow::Gate;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
@@ -71,19 +72,21 @@ pub struct SpecLintArgs {
     /// Limit the run to one open change of `specs/changes/`.
     #[arg(long, value_name = "id", value_parser = parse_change)]
     pub change: Option<KebabName>,
-    /// Add the rules of this gate and of each gate before it; needs `--change`.
-    #[arg(long, value_name = "gate", value_parser = parse_gate, requires = "change")]
+    /// Apply the rules of this gate and of every earlier gate (the design gate has none of its own
+    /// yet); needs `--change`.
+    #[arg(long, value_name = "gate", value_parser = gate_parser(), requires = "change")]
     pub gate: Option<Gate>,
     /// Also list and read the hidden scenarios of `specs/scenarios/`.
     #[arg(long)]
     pub scenarios: bool,
 }
 
-/// `<gate>`: the id of one of the gates of §7.15, found through [`Gate::from_id`], so the
-/// command takes exactly the gates the workflow section has.
-fn parse_gate(text: &str) -> Result<Gate, String> {
-    Gate::from_id(text)
-        .ok_or_else(|| format!("a gate is one of {}", Gate::ALL.map(Gate::id).join(", ")))
+/// `<gate>`: one of the ids of the gates of §7.15. The possible values (shown in `--help`, in the
+/// usage error and in shell completion) come from [`Gate::ALL`], and the id is read back through
+/// [`Gate::from_id`], so the command takes exactly the gates the workflow section has.
+fn gate_parser() -> impl TypedValueParser<Value = Gate> {
+    PossibleValuesParser::new(Gate::ALL.map(Gate::id))
+        .try_map(|id| Gate::from_id(&id).ok_or_else(|| format!("{id} is not a gate")))
 }
 
 /// `<id>`: a kebab-case change id.

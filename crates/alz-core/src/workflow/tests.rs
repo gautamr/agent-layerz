@@ -830,7 +830,6 @@ fn the_report_shows_each_value_with_its_layer_and_each_lock_and_override() {
 
 #[test]
 fn the_eight_gates_are_numbered_one_to_eight_in_order_and_found_by_their_ids() {
-    assert_eq!(Gate::ALL.len(), 8);
     for gate in Gate::ALL {
         let index = usize::from(gate.number()) - 1;
         assert_eq!(Gate::ALL.get(index), Some(&gate), "{gate:?}");
@@ -849,9 +848,32 @@ fn the_eight_gates_are_numbered_one_to_eight_in_order_and_found_by_their_ids() {
     assert_eq!(Gate::Design.measures(), []);
 }
 
+/// Texts a gate id is checked against: the real ids, near-misses of them (another case, white
+/// space around, a prefix or a suffix) and random text.
+fn gate_candidates() -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::prelude::{Just, Strategy, prop_oneof};
+    let real = (0..Gate::ALL.len()).prop_map(|index| {
+        Gate::ALL
+            .get(index)
+            .map_or_else(String::new, |gate| gate.id().to_owned())
+    });
+    let near = (real.clone(), 0..5_u8, "[ a-z]{1,3}").prop_map(|(id, how, extra)| match how {
+        0 => id.to_uppercase(),
+        1 => format!(" {id} "),
+        2 => format!("{extra}{id}"),
+        3 => format!("{id}{extra}"),
+        _ => {
+            let mut shorter = id;
+            shorter.pop();
+            shorter
+        }
+    });
+    prop_oneof![real, near, ".{0,12}", Just(String::new())]
+}
+
 proptest::proptest! {
     #[test]
-    fn a_text_is_a_gate_id_exactly_when_it_is_the_id_of_one_of_the_gates(text in ".{0,12}") {
+    fn a_text_is_a_gate_id_exactly_when_it_is_the_id_of_one_of_the_gates(text in gate_candidates()) {
         let known = Gate::ALL.iter().any(|gate| gate.id() == text);
         proptest::prop_assert_eq!(Gate::from_id(&text).is_some(), known);
     }
@@ -950,7 +972,12 @@ fn key_paths_under_the_design_gate_are_accepted_in_locked_and_overrides() {
         errors("gates:\n  design: { coverage: { tasks: 50 } }"),
         ["unknown field 'tasks' in workflow.gates.design.coverage"]
     );
-    assert_eq!(errors("locked: [gates.design.coverage.tasks]").len(), 1);
+    assert_eq!(
+        errors("locked: [gates.design.coverage.tasks]"),
+        [
+            "workflow.locked[0] must name a setting, or the start of one such as gates.spec or hidden_scenarios (see the key paths of overrides)"
+        ]
+    );
 }
 
 #[test]
