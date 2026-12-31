@@ -729,7 +729,7 @@ fn modified(extra: &str) -> String {
 }
 
 #[test]
-fn a_modified_block_with_based_on_and_was_is_without_design() {
+fn a_modified_block_with_based_on_and_was_is_clean() {
     let store = without_design().put(
         "specs/changes/refunds/deltas.md",
         &modified("\nWas: the receipt has an invoice now\n"),
