@@ -3,11 +3,11 @@ id: TASK-185.2
 title: >-
   alz spec lint: ids, EARS, scenarios, markers, delta integrity, intake mapping
   and links, with rule ids and CI exit codes
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T13:49:00Z'
+updated_date: '2026-12-31T09:39:00Z'
 labels:
   - area:rust
   - area:cli
@@ -91,3 +91,9 @@ Follow-ups, not fixed now:
 - N5 when the Windows reader is built, is_hidden must also treat 8.3 short names such as SCENAR~1, and a trailing dot or space, as the hidden folder.
 Checks: mise run rust:check exit 0 (2974 tests passed, 0 failed); mise run alz:check exit 0. rust:ci not run. The security review passed, so AC3 is checked.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+alz spec lint merged in PR #130 (a53c5f1): SPEC1xx and SPEC9xx rules over the hub spec store, read through the repository-root capability, security-reviewed (denial-of-service paths fixed and verified on built binaries) and code-reviewed. Follow-ups N4 and N5 are in the notes.
+<!-- SECTION:FINAL_SUMMARY:END -->

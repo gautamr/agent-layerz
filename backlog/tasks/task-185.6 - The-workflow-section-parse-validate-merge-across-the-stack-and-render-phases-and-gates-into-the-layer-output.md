@@ -3,11 +3,11 @@ id: TASK-185.6
 title: >-
   The workflow section: parse, validate, merge across the stack and render
   phases and gates into the layer output
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2026-12-30T14:30:00Z'
+updated_date: '2026-12-31T09:39:00Z'
 labels:
   - area:rust
   - area:spec
@@ -58,3 +58,9 @@ Left open: hooks (TASK-185.7/185.9), gate records, review schema and merge (TASK
 
 Review follow-ups done: the AGENTS.md header names each layer.yaml once; the spec says a repository sets only workflow.review once TASK-56.2 lifts the refusal; the personal layer locks the prefix hidden_scenarios (readers and main_session, a lock error is tested); tests pin the repeated-value setter, the stale first-layer override, the reorder-keeps-earlier case and the doctor order, exit code and silence about reasons; doctor names go through the same stripping as diagnostics; settle moved to effective/settle.rs. Release gate recorded in TASK-185.12.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The workflow section of layer.yaml merged in PR #131 (8c43809): parsed, validated, merged across the stack with overrides and locks, rendered into AGENTS.md and reported by alz doctor; security- and code-reviewed. workflow.review stays refused until TASK-56.2; the release gate for the personal-layer locks is on TASK-185.12.
+<!-- SECTION:FINAL_SUMMARY:END -->
