@@ -228,6 +228,28 @@ fn untouched_citations_of_an_element_are_kept() {
     assert!(after.contains("Addresses: REQ-ORD-001\n"));
 }
 
+/// Spec §9.6 "Archive" 4 and "Elements": a modified element keeps the citations of requirements that
+/// the change does not touch, and the store after the merge lints clean.
+#[test]
+fn a_modified_element_keeps_its_untouched_citations() {
+    let design = format!(
+        "# refunds design\n\n## Test strategy\nAddresses: REQ-ORD-002\n\n## Architecture MODIFIED\n\n### ARC-ORD-001 Order store\nBased on: {COMMIT}\n\nThe order store keeps each order, its total and its refunds.\nAddresses: REQ-ORD-001, REQ-ORD-002\n\nWas: the order store keeps each order and its total.\n"
+    );
+    let before = clean().put(super::archive::DESIGN, &design);
+    let mut git = Git::default().with(COMMIT, ARCH, &text_of(&before, ARCH));
+    let plan = plan_ok(&before, &mut git);
+    let after = after_of(&plan, ARCH);
+    assert!(
+        after.contains("Addresses: REQ-ORD-001, REQ-ORD-002\n"),
+        "{after}"
+    );
+    assert!(
+        !after.contains("Was:") && !after.contains("Based on:"),
+        "{after}"
+    );
+    assert_eq!(found(&applied(&before, &plan)), Vec::<String>::new());
+}
+
 /// Spec §9.6 "Archive" 6: an error in the folder of another open change is no refusal but a note.
 #[test]
 fn an_error_in_another_open_change_after_the_merge_is_a_note_and_no_refusal() {
