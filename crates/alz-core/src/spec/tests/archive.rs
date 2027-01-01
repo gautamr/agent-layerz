@@ -747,7 +747,7 @@ fn spec305_an_added_block_that_leaves_a_fence_open_refuses_and_names_the_block()
 
 /// SPEC305: the same block at the end of a file, where no later heading is hidden, is refused too.
 #[test]
-fn spec305_an_open_fence_at_the_end_of_the_living_file_is_refused_too() {
+fn spec305_an_added_block_that_ends_the_file_with_an_open_fence_is_refused_too() {
     let store = store(
         &living(&[req(1, "answer")], ""),
         &deltas_md(&[open_fence_block(4)], &[], &[]),
@@ -929,4 +929,101 @@ fn a_created_file_is_all_added_lines_and_a_missing_last_line_feed_is_marked() {
     );
     let patch = plan_ok(&store, &mut Git::default()).patch();
     assert!(patch.contains("-Prose with no final line feed\n\\ No newline at end of file\n+Prose with no final line feed\n"), "{patch}");
+}
+
+/// SPEC305, ids: a living spec whose last block leaves a fence open at the end of the file swallows an
+/// ADDED block placed after it, so the block does not read back and is named.
+#[test]
+fn spec305_a_living_spec_with_a_fence_open_at_its_end_swallows_an_added_block() {
+    let spec = format!("{}```text\nnever closed\n", living(&[req(1, "answer")], ""));
+    let store = store(
+        &spec,
+        &deltas_md(&[req(4, "answer")], &[], &[]),
+        &design_only_prose(&["REQ-ORD-004"]),
+    );
+    let result = plan(&store, &mut Git::default());
+    assert_eq!(refusal(&result), ["specs/orders/spec.md SPEC305"]);
+    assert!(
+        printed(&result)
+            .iter()
+            .all(|line| line.contains("REQ-ORD-004")),
+        "{:?}",
+        printed(&result)
+    );
+}
+
+// ---- the cap of SPEC306 ----
+
+/// A change whose `count` MODIFIED requirements each need another commit of the spec, in
+/// `deltas.md`, and the history that holds the spec at each of them.
+fn pairs(count: u32) -> (Memory, Git, Vec<String>) {
+    let ids: Vec<u32> = (1..=count).collect();
+    let spec = living(
+        &ids.iter().map(|n| req(*n, "answer")).collect::<Vec<_>>(),
+        "",
+    );
+    let commits: Vec<String> = ids.iter().map(|n| format!("{n:040x}")).collect();
+    let changed: Vec<String> = ids
+        .iter()
+        .zip(&commits)
+        .map(|(n, commit)| modified(*n, commit, "twice"))
+        .collect();
+    let names: Vec<String> = ids.iter().map(|n| format!("REQ-ORD-{n:03}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let git = commits
+        .iter()
+        .fold(Git::default(), |git, commit| git.with(commit, SPEC, &spec));
+    (
+        store(&spec, &deltas_md(&[], &changed, &[]), &design_md(&refs, "")),
+        git,
+        commits,
+    )
+}
+
+/// The line of the `n`th (from 1) `Based on:` line of a file.
+fn based_on_line(text: &str, n: usize) -> usize {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("Based on:"))
+        .nth(n.saturating_sub(1))
+        .map_or(0, |(index, _)| index + 1)
+}
+
+/// SPEC306: 64 distinct pairs of a file and a commit pass, and the history is asked 64 times.
+#[test]
+fn spec306_sixty_four_pairs_pass_and_sixty_five_refuse_at_the_based_on_line_of_the_sixty_fifth() {
+    let (store, mut git, _) = pairs(64);
+    assert!(plan(&store, &mut git).is_ok());
+    assert_eq!(git.asked.len(), 64);
+    let (store, mut git, _) = pairs(65);
+    let result = plan(&store, &mut git);
+    let line = based_on_line(&text_of(&store, DELTAS), 65);
+    assert_eq!(
+        printed(&result),
+        [format!(
+            "error [spec] specs/changes/refunds/deltas.md:{line}: SPEC306 the change needs more than 64 reads of the history; rebase the deltas onto fewer commits"
+        )]
+    );
+    assert_eq!(git.asked, []);
+}
+
+/// SPEC306: a pair first needed in `design.md`, after 64 in `deltas.md`, names `design.md`.
+#[test]
+fn spec306_a_pair_first_needed_in_design_md_names_design_md() {
+    let (base, mut git, _) = pairs(64);
+    let all: Vec<String> = (1..=64).map(|n| format!("REQ-ORD-{n:03}")).collect();
+    let all = all.join(", ");
+    let design = format!(
+        "# refunds design\n\n## Test strategy\nAddresses: {all}\n\n## Architecture MODIFIED\n\n### ARC-ORD-001 Order store\nBased on: {OTHER}\n\nThe order store, changed.\nAddresses: REQ-ORD-064\n\nWas: the order store.\n"
+    );
+    let architecture = "# orders architecture\n\n## Elements\n\n### ARC-ORD-001 Order store\nThe order store.\nAddresses: REQ-ORD-001\n";
+    let store = base.put(DESIGN, &design).put(ARCH, architecture);
+    let result = plan(&store, &mut git);
+    assert_eq!(
+        printed(&result),
+        [
+            "error [spec] specs/changes/refunds/design.md:9: SPEC306 the change needs more than 64 reads of the history; rebase the deltas onto fewer commits"
+        ]
+    );
+    assert_eq!(git.asked, []);
 }

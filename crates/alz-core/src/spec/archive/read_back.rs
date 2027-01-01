@@ -163,3 +163,166 @@ pub(super) fn read_back(merged: &Merged) -> Option<Finding> {
         )
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use super::*;
+    use crate::spec::archive::file::LivingFile;
+    use crate::spec::names::ContextName;
+
+    const HEAD: &str = "# orders spec\n\n## Requirements\n\n";
+
+    fn block(n: u32, body: &str) -> String {
+        format!(
+            "### REQ-ORD-{n:03} Item {n}\nWhen item {n} is requested, the system shall {body}.\n\nScenario: Item {n} (REQ-ORD-{n:03})\n  Given a paid order\n  When the refund is approved\n  Then the total is refunded\n"
+        )
+    }
+
+    fn id(n: u32) -> String {
+        format!("REQ-ORD-{n:03}")
+    }
+
+    fn planned(n: u32, text: &str) -> Planned {
+        Planned {
+            id: id(n),
+            expect: Expect::Text(text.to_owned()),
+        }
+    }
+
+    fn line(n: usize) -> NonZeroU32 {
+        NonZeroU32::new(u32::try_from(n).unwrap_or(1)).expect("a line number")
+    }
+
+    /// A merged spec with `after`, whose lines all come from the merge, so that only the blocks are read
+    /// back.
+    fn added(before: &str, after: &str, planned: Vec<Planned>) -> Merged {
+        Merged {
+            file: LivingFile::new(
+                ContextName::try_from("orders").expect("a context"),
+                LivingKind::Spec,
+            ),
+            before: Some(before.to_owned()),
+            after: after.to_owned(),
+            origins: after.lines().map(|_| LineOrigin::Added).collect(),
+            planned,
+        }
+    }
+
+    fn fault(merged: &Merged) -> Option<String> {
+        read_back(merged).map(|finding| finding.into_diagnostic().to_string())
+    }
+
+    /// SPEC305: a merged file that reads back as planned has no finding.
+    #[test]
+    fn a_file_that_reads_back_as_planned_has_no_finding() {
+        let (one, two) = (block(1, "a"), block(2, "b"));
+        let after = format!("{HEAD}{one}\n{two}");
+        let merged = added("", &after, vec![planned(1, &one), planned(2, &two)]);
+        assert_eq!(fault(&merged), None);
+    }
+
+    /// SPEC305, ids: a planned block that the file does not read back is named.
+    #[test]
+    fn a_planned_block_that_is_missing_from_the_read_back_is_named() {
+        let (one, two) = (block(1, "a"), block(2, "b"));
+        let merged = added(
+            "",
+            &format!("{HEAD}{one}"),
+            vec![planned(1, &one), planned(2, &two)],
+        );
+        let text = fault(&merged).expect("a finding");
+        assert!(
+            text.contains("SPEC305 REQ-ORD-002 does not read back where the merge puts it"),
+            "{text}"
+        );
+    }
+
+    /// SPEC305, order: the same blocks in another order do not read back.
+    #[test]
+    fn blocks_in_another_order_do_not_read_back() {
+        let (one, two) = (block(1, "a"), block(2, "b"));
+        let merged = added(
+            "",
+            &format!("{HEAD}{two}\n{one}"),
+            vec![planned(1, &one), planned(2, &two)],
+        );
+        assert!(fault(&merged).is_some_and(|text| text.contains("REQ-ORD-001")));
+    }
+
+    /// SPEC305, content: the same ids with another content for a block are named.
+    #[test]
+    fn a_block_whose_content_is_not_the_planned_text_is_named() {
+        let (one, two) = (block(1, "a"), block(2, "b"));
+        let other = block(2, "something else");
+        let merged = added(
+            "",
+            &format!("{HEAD}{one}\n{other}"),
+            vec![planned(1, &one), planned(2, &two)],
+        );
+        let text = fault(&merged).expect("a finding");
+        assert!(text.contains("REQ-ORD-002"), "{text}");
+    }
+
+    /// SPEC305, content: a block that the merge keeps must read back as the bytes it had.
+    #[test]
+    fn a_kept_block_whose_bytes_changed_is_named() {
+        let (one, two) = (block(1, "a"), block(2, "b"));
+        let before = format!("{HEAD}{one}\n{two}");
+        let start = HEAD.len();
+        let kept = Planned {
+            id: id(1),
+            expect: Expect::Old(start..start.saturating_add(one.len())),
+        };
+        let after = format!("{HEAD}{}\n{two}", block(1, "changed"));
+        let merged = added(&before, &after, vec![kept, planned(2, &two)]);
+        assert!(fault(&merged).is_some_and(|text| text.contains("REQ-ORD-001")));
+    }
+
+    /// SPEC305, open fence: a merged block that opens a fence it does not close is named, even when the
+    /// file reads back as planned.
+    #[test]
+    fn a_merged_block_that_leaves_a_fence_open_is_named() {
+        let open = format!("{}```text\nnever closed\n", block(1, "a"));
+        let merged = added("", &format!("{HEAD}{open}"), vec![planned(1, &open)]);
+        assert!(fault(&merged).is_some_and(|text| text.contains("REQ-ORD-001")));
+    }
+
+    /// SPEC305, fenced state: a line the merge did not touch that is outside fenced code where it was
+    /// inside, though the blocks read back as planned, refuses.
+    #[test]
+    fn an_untouched_line_whose_fenced_state_changed_refuses() {
+        let body = block(1, "a");
+        let before = format!("{HEAD}{body}```\nfenced\n");
+        let kept = Planned {
+            id: id(1),
+            expect: Expect::Old(HEAD.len()..before.len()),
+        };
+        let unchanged = Merged {
+            origins: (1..=before.lines().count())
+                .map(|n| LineOrigin::Before(line(n)))
+                .collect(),
+            ..added(&before, &before, vec![kept])
+        };
+        assert_eq!(fault(&unchanged), None);
+        let after = format!("{HEAD}{body}```\nhidden\n```\nfenced\n");
+        let origins: Vec<LineOrigin> = (1..=12)
+            .map(|n| LineOrigin::Before(line(n)))
+            .chain([
+                LineOrigin::Added,
+                LineOrigin::Added,
+                LineOrigin::Before(line(13)),
+            ])
+            .collect();
+        let moved = Merged {
+            origins,
+            ..added(
+                &before,
+                &after,
+                vec![planned(1, &format!("{body}```\nhidden\n```\nfenced\n"))],
+            )
+        };
+        assert!(fault(&moved).is_some_and(|text| text.contains("SPEC305")));
+    }
+}

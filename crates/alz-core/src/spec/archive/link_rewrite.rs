@@ -19,8 +19,9 @@ use crate::spec::names::{ArchiveName, ContextName, KebabName};
 pub(super) enum OpenChangeLink {
     /// `specs/changes/` itself.
     Folder,
-    /// The folder of another open change, given as `specs/changes/<name>`.
-    Change(String),
+    /// The folder `specs/changes/<name>` of another open change, whose name is a valid one; a
+    /// segment that is no change name is `Folder`, so untrusted text is never printed.
+    Change(KebabName),
 }
 
 /// A line after its links are rewritten.
@@ -72,11 +73,21 @@ fn place<'p, 's>(segments: &'p [&'s str], change: &KebabName) -> Place<'p, 's> {
             if second.is_ascii() && third.eq_ignore_ascii_case(change.as_str()) {
                 Place::Own(segments.get(3..).unwrap_or_default())
             } else {
-                Place::OtherChange(OpenChangeLink::Change(format!("specs/changes/{third}")))
+                Place::OtherChange(
+                    KebabName::try_from(*third)
+                        .map_or(OpenChangeLink::Folder, OpenChangeLink::Change),
+                )
             }
         }
         _ => Place::Elsewhere,
     }
+}
+
+/// Whether a written target would not be read as a path: it starts with `#`, or with `<` outside angle
+/// brackets, or its first segment holds a `:`, which reads as a scheme.
+fn needs_dot_slash(written: &str, angle: bool) -> bool {
+    let first = written.split('/').next().unwrap_or_default();
+    written.starts_with('#') || (!angle && written.starts_with('<')) || first.contains(':')
 }
 
 /// The path from the folder `specs/<context>` to the path of `target`, both as segments: `..` for
@@ -131,7 +142,7 @@ impl Rewriter<'_> {
         if path_part.ends_with('/') && !written.ends_with('/') {
             written.push('/');
         }
-        if !angle && written.starts_with('<') {
+        if needs_dot_slash(&written, angle) {
             written.insert_str(0, "./");
         }
         written.push_str(fragment);
@@ -225,12 +236,35 @@ mod tests {
             rewrite("[a](../returns/deltas.md)"),
             (
                 "[a](../changes/returns/deltas.md)".to_owned(),
-                Some(OpenChangeLink::Change("specs/changes/returns".to_owned()))
+                Some(OpenChangeLink::Change(
+                    KebabName::try_from("returns").expect("a change name")
+                ))
             )
         );
         assert_eq!(
             rewrite("[a](..)"),
             ("[a](../changes)".to_owned(), Some(OpenChangeLink::Folder))
+        );
+    }
+
+    /// A rewritten target whose first segment holds a colon gets `./`, so it is not read as a scheme.
+    #[test]
+    fn a_rewritten_target_that_would_read_as_a_scheme_gets_a_dot_slash() {
+        assert_eq!(
+            rewrite(
+                "[a](../../orders/a:b.md) [c](../../orders/sub/a:b.md) [d](<../../orders/x:y>)"
+            )
+            .0,
+            "[a](./a:b.md) [c](sub/a:b.md) [d](<./x:y>)"
+        );
+    }
+
+    /// A segment that is no change name is never printed: the link is taken for `specs/changes/`.
+    #[test]
+    fn a_folder_of_no_change_name_is_taken_for_specs_changes() {
+        assert_eq!(
+            rewrite("[a](../Bad_Name/x.md)").1,
+            Some(OpenChangeLink::Folder)
         );
     }
 

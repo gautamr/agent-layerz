@@ -355,8 +355,8 @@ fn open_change_finding(path: &str, line: NonZeroU32, named: &OpenChangeLink) -> 
         OpenChangeLink::Folder => Message::new(
             "the link names specs/changes/, which holds the folders of the open changes, and they move when archived",
         ),
-        OpenChangeLink::Change(folder) => Message::new("the link names ")
-            .then(Stripped::from_untrusted(folder))
+        OpenChangeLink::Change(name) => Message::new("the link names specs/changes/")
+            .then(Stripped::from_untrusted(name.as_str()))
             .then("/, the folder of another open change, which moves when that change is archived"),
     };
     Finding::new(path, Problem::at(line, Rule::LinkIntoOpenChange, message))
