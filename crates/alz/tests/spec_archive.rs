@@ -232,6 +232,24 @@ mod tests {
         }
     }
 
+    /// Spec §4.5: `protected_paths:` entries limit the build only, so a manifest that protects the
+    /// living files does not stop `alz spec archive` from writing what §9.6 "Archive" allows.
+    #[test]
+    fn protected_paths_of_the_manifest_do_not_limit_the_archive() {
+        let world = World::new();
+        world.put(
+            "layer.yaml",
+            "protected_paths:\n  - specs/orders/spec.md\n  - specs/**\n",
+        );
+        let run = world.run(&["refunds"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(
+            world
+                .text("specs/orders/spec.md")
+                .contains("### REQ-ORD-002 Refund total")
+        );
+    }
+
     /// Spec §9.6 "Archive": `--dry-run` prints the same diff, says nothing was written, and leaves
     /// the whole tree of `specs/` as it was, paths, bytes and modes.
     #[test]

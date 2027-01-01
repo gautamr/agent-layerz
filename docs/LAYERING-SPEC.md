@@ -210,7 +210,7 @@ came from:
 ```
 
 Files the tool did not generate are **never overwritten**, with one exception: `alz spec archive`
-(planned, §9.6 "Archive") rewrites the `spec.md` and `architecture.md` files (creating either for
+(§9.6 "Archive") rewrites the `spec.md` and `architecture.md` files (creating either for
 a context that has none), creates `specs/archive/` when it is missing and, in each folder it
 writes, temporary files `.alz-<pid>-<n>.tmp` that it renames or removes, and moves the change
 folders of the spec store, inside `specs/` only. A path collision is a build error unless
@@ -513,7 +513,7 @@ The build must leave these alone, even when a layer has a file at the same path:
 - `.claude/agent-memory/**` and any target's per-agent memory dirs. These are repo-owned
   lessons, committed to git, and they survive account switches by design.
 - `backlog/**` (task boards), `docs/**`, `specs/**`. Of these, alz writes only under `specs/`, and
-  only through `alz spec archive` (planned, §9.6 "Archive"), never through the build: the one
+  only through `alz spec archive` (§9.6 "Archive"), never through the build: the one
   exception to never overwriting a file alz did not generate (§4.3).
 - `.claude/settings.local.json`, any `*.local.*` file.
 
@@ -4555,15 +4555,16 @@ history. It guards against drift by people and agents who follow the rules, and 
 boundary: whoever can change the docs can change `docs` in `layer.yaml`, and the review of the
 change sees both.
 
-### 9.6 Spec rules (lint built; trace, archive and contract planned)
+### 9.6 Spec rules (lint and archive built; trace and contract planned)
 
 `alz spec lint` is built (TASK-185.2, TASK-185.15; decision-57, decision-58, decision-59): the
 layout, the grammars, the lint rules SPEC1xx, the read limits SPEC9xx and the findings below, the
 design files and their rules of decision-59 included (`design.md`, the living `architecture.md`,
 SPEC136, SPEC170 to SPEC175 and SPEC180 to SPEC185). The workflow section (§7.15) is built
 (TASK-185.6, TASK-185.14), except its hooks and gate records (TASK-185.7, TASK-185.9). `alz spec
-trace`, `alz spec archive` and the contract check are planned (TASK-185.3 to TASK-185.5); where a
-paragraph describes them, nothing of it is built. A product's behaviour is written down as
+archive` is built (TASK-185.3.1, TASK-185.3.2; decision-60). `alz spec trace` and the contract
+check are planned (TASK-185.4, TASK-185.5); where a paragraph describes them, nothing of it is
+built. A product's behaviour is written down as
 requirements in a *spec store*: one living capability spec per bounded context, changed only
 through *change folders* whose ADDED, MODIFIED and REMOVED deltas merge into it when the change is
 archived. Its architecture is written down the same way: a change's design document holds the
@@ -4844,8 +4845,7 @@ architecture, in the `design.md` of an archived change or in the `design.md` of 
 (SPEC182). A MODIFIED or REMOVED element id is an element of the living architecture of its context
 (SPEC184). An element id appears in one change at most once (SPEC185).
 
-**The living architecture.** (Decision-59. Lint reads it; `alz spec archive` writes it, planned,
-TASK-185.3.1 and TASK-185.3.2.)
+**The living architecture.** (Decision-59. Lint reads it; `alz spec archive` writes it; TASK-185.3.1, TASK-185.3.2.)
 `specs/<context>/architecture.md` is the living architecture of a context: the elements that serve
 its requirements as of the last archived change, so the architecture is current wherever the spec
 is. It changes through the architecture deltas of a change, which `alz spec archive` merges
@@ -4967,8 +4967,8 @@ the path and line the report records, stripped (class 1). The formats of the tra
 the hub's JSON and Markdown reports are TASK-185.4's; every file is read with the limits of "Read
 limits" and without following a link.
 
-**Archive.** (Planned: TASK-185.3.1 has built the merge in alz-core, as a plan that nothing calls yet, and TASK-185.3.2 builds the git read,
-the writes and the command; decision-58, decision-59, decision-60.) `alz spec archive <change-id>
+**Archive.** (Built: TASK-185.3.1 the merge in alz-core, as a plan, and TASK-185.3.2 the git read, the
+writes and the command; decision-58, decision-59, decision-60.) `alz spec archive <change-id>
 [--dry-run]` merges one open change into the living specs and the living architectures. It runs
 the steps below in order and stops after the first step that finds an error, steps 4 to 6
 counting as one, so the errors it prints are those of one step; warnings are printed as lint
@@ -5073,7 +5073,7 @@ prints them and never refuse. The date of the archive folder is the UTC day when
 It plans every file before it writes one, and on any finding, a conflict (SPEC301) included, writes
 nothing. This is the one exception to never overwriting a file alz did not generate (§4.3): it
 writes only `spec.md` and `architecture.md` files, creates one only for a context that has none,
-creates `specs/archive/` when it is missing and the temporary files of its writes, and moves only
+creates `specs/archive/` when it is missing (and the folder of a context, should it have vanished since the checks) and the temporary files of its writes, and moves only
 change folders, all inside `specs/`. The build never writes under `specs/` (§4.5). The same files
 on the same day give byte-identical output.
 
@@ -5124,7 +5124,7 @@ Until the folder moves, the change is still open. When a write fails after anyth
 creation of `specs/archive/` included, archive undoes what it wrote: it writes each file it rewrote
 back from the bytes it read, the same way, while the file at that name is still the one it wrote
 with the bytes it wrote; unlinks each file it created while that is still the file it created, with
-those bytes; and removes `specs/archive/` when it created it and the folder is empty. A file that
+those bytes; and removes `specs/archive/`, and a context folder it made, when it created them and they are empty. A file that
 was changed after archive wrote it is left as it is and reported as `could not be restored: changed
 since alz spec archive wrote it`. The failure is the error `spec` at the path, `cannot be written:
 <cause>`, and each file it wrote gets `note [spec] <path>: restored` or `error [spec] <path>: could
@@ -5390,7 +5390,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz publish` | *Planned (TASK-100).* Lint, then tag `v<version>` on a layer repo (no push without `--push`). |
 | `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | *Built (TASK-185.2; decision-57).* Check the spec store of this repository (§9.6) and print each finding as `<path>:<line>` with its rule id. `--change` checks one open change, `--gate` adds the rules of that gate (§7.15), and `--scenarios` also reads the hidden scenarios. Reads only the repository, writes nothing, never fetches and starts no process. Exits 0 when it found no error (warnings included), 1 on any error, 2 for a usage error. |
 | `alz spec trace [--change <id> [--gate plan\|verify]] [--report <path>]… [--scenarios]` | *Planned (TASK-185.4).* Reads only the repository it runs in. In a repository without a spec store, print its trace report as JSON: the ids its tests, contract and journeys name. In the repository that holds the store, combine the store, the board, its own sources and each `--report` file inside it into how the change's requirements are covered by tasks, tests, contract operations, journeys and, with `--scenarios`, hidden scenarios, as JSON and Markdown (§9.6 "Trace"); with `--gate`, fail when a measure is below the gate's threshold (§7.15). Exits as `alz spec lint` does. |
-| `alz spec archive <id> [--dry-run]` | *Planned (TASK-185.3.1, TASK-185.3.2; decision-60).* Merge the change's deltas into the living specs and its design's architecture deltas into the living architecture, rewriting the relative links of the blocks it moves, and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Lints the store as the merge leaves it and prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Its `Based on` check needs the history of every commit it names, so a CI job checks out the full history. Exits as `alz spec lint` does. |
+| `alz spec archive <id> [--dry-run]` | *Built (TASK-185.3.1, TASK-185.3.2; decision-60).* Merge the change's deltas into the living specs and its design's architecture deltas into the living architecture, rewriting the relative links of the blocks it moves, and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Lints the store as the merge leaves it and prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Its `Based on` check needs the history of every commit it names, so a CI job checks out the full history. Exits as `alz spec lint` does. |
 
 Expose these as mise tasks in each repo: `mise run alz:build`, `alz:check`, etc.
 
@@ -5567,7 +5567,7 @@ A command whose own text states other codes, such as `alz account which` (§10),
 **Exit code 69** (planned, TASK-175.9; decision-53). 69 means that the command is not available on
 this platform. Only `alz account allow` and `alz account allow --remove` on Windows exit with it
 (§7.13 "Account files and `alz account allow` on Windows"), and `alz spec archive` on Windows
-(§9.6 "Archive", planned, TASK-185.3.2). It is `EX_UNAVAILABLE` of
+(§9.6 "Archive"). It is `EX_UNAVAILABLE` of
 `sysexits.h`, as 70 is `EX_SOFTWARE`. A script can tell it apart from 1, which `allow` gives when
 it refuses for a reason a person can fix or when the person does not confirm.
 

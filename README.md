@@ -341,6 +341,13 @@ reproducible builds.
 | `alz lint [--layer <path>]` | Validate a layer (`--layer`), or this repository's stack and lock: schema, leak guard for public layers, slots. |
 | `alz account allow [--remove]` | Accept (or withdraw) the account this repository's layers name: shows what it would record and asks you to type each account name. Only a person at a terminal outside an agent session can run it; there is no `--yes`. Writes `${XDG_STATE_HOME:-~/.local/state}/agent-layerz/allowed.yaml`. Until it runs, a layer-named account does not apply; `alz build` and `alz check` print the command on a terminal. |
 
+### Spec store
+
+| Command | Does |
+|---|---|
+| `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | Check the spec store in `specs/` and print each finding as `<path>:<line>` with its rule id; reads only the repository and writes nothing. |
+| `alz spec archive <id> [--dry-run]` | Merge one open change into the living specs and architectures, rewriting the relative links of the blocks it moves, and move the change folder to `specs/archive/<date>-<id>/`. It prints the diff first, and on any finding, a conflict with a later edit included, changes nothing. `--dry-run` prints the diff and writes nothing. Checking a change that modifies or removes a block reads git history at each `Based on` commit, so a CI job needs the full history (`fetch-depth: 0`). Not available on Windows (exit 69). |
+
 ## Layers in detail
 
 A layer is a directory, usually its own git repo. Every part is optional:
