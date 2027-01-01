@@ -827,19 +827,21 @@ fn rules_time(store: &Memory) -> std::time::Duration {
     best_of_three(|| drop(compare(&surveyed.store)))
 }
 
-/// Builds the case at `size` and at twice `size`, and asks that twice the input costs less than
-/// three times the time: linear work gives about two, a walk of the store for each element four.
-fn doubling_is_linear(
+/// Builds the case at `size` and at four times `size`, and asks that four times the input costs
+/// less than eight times the time: linear work gives about four, a walk of the store for each
+/// element sixteen. The wide gap keeps a loaded machine running tests side by side from failing a
+/// linear run.
+fn growth_is_linear(
     build: impl Fn(u32) -> Memory,
     size: u32,
     time: impl Fn(&Memory) -> std::time::Duration,
 ) {
     let floor = std::time::Duration::from_millis(15);
     let small = time(&build(size)).max(floor);
-    let large = time(&build(size.saturating_mul(2)));
+    let large = time(&build(size.saturating_mul(4)));
     assert!(
-        large < small * 3,
-        "{size}: {small:?}, twice that: {large:?}"
+        large < small * 8,
+        "{size}: {small:?}, four times that: {large:?}"
     );
 }
 
@@ -865,8 +867,8 @@ fn many_contexts_and_elements(size: u32) -> Memory {
 }
 
 #[test]
-fn doubling_the_context_folders_and_the_elements_of_a_design_at_most_triples_the_time() {
-    doubling_is_linear(many_contexts_and_elements, 1_000, rules_time);
+fn four_times_the_contexts_and_design_elements_take_less_than_eight_times_the_time() {
+    growth_is_linear(many_contexts_and_elements, 1_000, rules_time);
 }
 
 fn many_changes_with_designs(size: u32) -> Memory {
@@ -894,8 +896,8 @@ fn many_changes_with_designs(size: u32) -> Memory {
 }
 
 #[test]
-fn doubling_the_open_changes_with_designs_at_most_triples_the_time() {
-    doubling_is_linear(many_changes_with_designs, 750, rules_time);
+fn four_times_the_open_changes_with_designs_take_less_than_eight_times_the_time() {
+    growth_is_linear(many_changes_with_designs, 750, rules_time);
 }
 
 fn one_line_of_many_ids(size: u32) -> Memory {
@@ -909,8 +911,8 @@ fn one_line_of_many_ids(size: u32) -> Memory {
 }
 
 #[test]
-fn doubling_the_ids_of_one_addresses_line_at_most_triples_the_time() {
-    doubling_is_linear(one_line_of_many_ids, 40_000, run_time);
+fn four_times_the_ids_of_one_addresses_line_take_less_than_eight_times_the_time() {
+    growth_is_linear(one_line_of_many_ids, 40_000, run_time);
 }
 
 /// Spec §9.6 "Gates", "Read limits": a `deltas.md` that was not read, in a change without
