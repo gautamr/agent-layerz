@@ -7,6 +7,7 @@ use std::fmt::{self, Write as _};
 
 use thiserror::Error;
 
+use crate::path::SafeRelPath;
 use crate::render::diff::{Comparison, Hunk, Row, compare_text};
 use crate::spec::archive::file::LivingFile;
 use crate::spec::archive::history::HistoryFailure;
@@ -72,18 +73,60 @@ impl FilePlan {
 /// read, which the folder keeps byte for byte, its REMOVED blocks and its Board line included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderMove {
-    files: BTreeMap<String, String>,
+    files: BTreeMap<ChangeFileName, String>,
 }
 
 impl FolderMove {
-    pub(super) const fn new(files: BTreeMap<String, String>) -> Self {
+    pub(super) const fn new(files: BTreeMap<ChangeFileName, String>) -> Self {
         Self { files }
     }
 
     /// The files of the change's folder that were read, by file name.
     #[must_use]
-    pub const fn files(&self) -> &BTreeMap<String, String> {
+    pub const fn files(&self) -> &BTreeMap<ChangeFileName, String> {
         &self.files
+    }
+}
+
+/// The name of a file directly in a change's folder: one safe path segment, so it can be joined to
+/// the archive folder without leaving it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ChangeFileName(String);
+
+/// Text that is not the name of one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("not the name of one file: a single safe path segment")]
+pub struct ChangeFileNameError;
+
+impl ChangeFileName {
+    /// The name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<&str> for ChangeFileName {
+    type Error = ChangeFileNameError;
+
+    fn try_from(text: &str) -> Result<Self, Self::Error> {
+        SafeRelPath::try_from(text)
+            .ok()
+            .filter(|path| path.segments().count() == 1)
+            .map(|_| Self(text.to_owned()))
+            .ok_or(ChangeFileNameError)
+    }
+}
+
+impl std::borrow::Borrow<str> for ChangeFileName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ChangeFileName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
     }
 }
 
@@ -96,6 +139,7 @@ pub struct ArchivePlan {
     files: Vec<FilePlan>,
     folder: FolderMove,
     notes: Vec<Finding>,
+    warnings: Vec<Finding>,
 }
 
 impl ArchivePlan {
@@ -105,6 +149,7 @@ impl ArchivePlan {
         files: Vec<FilePlan>,
         folder: FolderMove,
         notes: Vec<Finding>,
+        warnings: Vec<Finding>,
     ) -> Self {
         Self {
             change,
@@ -112,6 +157,7 @@ impl ArchivePlan {
             files,
             folder,
             notes,
+            warnings,
         }
     }
 
@@ -144,6 +190,13 @@ impl ArchivePlan {
     #[must_use]
     pub fn notes(&self) -> &[Finding] {
         &self.notes
+    }
+
+    /// The warnings of the lint of the store before the merge, which print and never refuse. The lint
+    /// has no warning rule yet, so the list is empty; a rule that adds one does not block archives.
+    #[must_use]
+    pub fn warnings(&self) -> &[Finding] {
+        &self.warnings
     }
 
     /// How many files change or are created.
@@ -223,5 +276,24 @@ impl fmt::Display for Written<'_> {
                 formatter.write_char(found)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ChangeFileName;
+
+    /// A file of a change's folder is named by one safe path segment, so that it cannot leave the
+    /// archive folder it moves to.
+    #[test]
+    fn a_change_file_name_is_one_safe_segment() {
+        for good in ["deltas.md", "design.md", "a b.md", "notes-1.txt"] {
+            assert!(ChangeFileName::try_from(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "", ".", "..", "a/b", "/a", "a/", ".git", ".GIT.", "a\\b", "a\0b",
+        ] {
+            assert!(ChangeFileName::try_from(bad).is_err(), "{bad:?}");
+        }
     }
 }

@@ -32,7 +32,7 @@ pub enum AtCommit {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum HistoryFailure {
     /// The folder is not one that git takes as a repository.
-    #[error("git does not take this folder as a repository")]
+    #[error("cannot read the history of specs/: git does not take this folder as a repository")]
     NotARepository,
     /// Git cannot be started.
     #[error("git cannot be started")]
@@ -41,7 +41,7 @@ pub enum HistoryFailure {
     #[error("git is older than 2.30")]
     GitTooOld,
     /// The budget of 300 seconds for all the reads of the run is spent.
-    #[error("git did not finish within 300 seconds")]
+    #[error("cannot read the history of specs/: git did not finish within 300 seconds")]
     BudgetSpent,
     /// One read outlived its deadline.
     #[error("cannot read {file} at {commit}: git did not finish within 120 seconds", commit = .commit.as_str())]
@@ -55,7 +55,9 @@ pub enum HistoryFailure {
 
 /// Gives a living file as it was at a commit.
 pub trait History {
-    /// The text of `file` at `commit`, asked once for each pair of a file and a commit.
+    /// The text of `file` at `commit`, asked once for each pair of a file and a commit. The limit of
+    /// 1 MiB for a file is the implementation's: it answers `Unavailable(TooLarge)` for a larger one,
+    /// and archive takes whatever text it is given to be within it.
     ///
     /// # Errors
     ///

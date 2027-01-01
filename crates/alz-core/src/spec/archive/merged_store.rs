@@ -185,6 +185,14 @@ pub(super) struct AfterMerge {
     pub notes: Vec<Finding>,
 }
 
+/// Whether an error of the merged store is a note: it stands in a folder of an open change and is a
+/// finding about the change's own content. A finding about a file that was not read, or an entry
+/// outside the layout (SPEC102, SPEC901 to SPEC904), leaves the rules that need it undecided
+/// wherever it is, so it always refuses.
+fn is_note(finding: &Finding) -> bool {
+    finding.path().starts_with("specs/changes/") && !finding.rule().is_unread_or_stray()
+}
+
 /// Moves a finding of the merged store to a path and a line that exist now.
 fn relocate(
     finding: Finding,
@@ -261,11 +269,8 @@ pub(super) fn lint_merged<S: SpecSource>(
             kind: std::io::ErrorKind::InvalidData,
         },
     })?;
-    let (notes, errors): (Vec<Finding>, Vec<Finding>) = report
-        .findings()
-        .iter()
-        .cloned()
-        .partition(|finding| finding.path().starts_with("specs/changes/"));
+    let (notes, errors): (Vec<Finding>, Vec<Finding>) =
+        report.findings().iter().cloned().partition(is_note);
     let moved = |findings: Vec<Finding>| {
         ordered(
             findings
@@ -313,6 +318,25 @@ mod tests {
                 LineOrigin::Added,
             ],
             planned: Vec::new(),
+        }
+    }
+
+    /// An error in the folder of another open change is a note, unless it is about a file that was not
+    /// read or an entry outside the layout: then it refuses wherever it is.
+    #[test]
+    fn a_finding_about_an_unread_or_stray_entry_is_never_a_note() {
+        let problem = |rule| Problem::whole(rule, crate::diagnostic::Message::new("x"));
+        let note = |path: &str, rule| is_note(&Finding::new(path, problem(rule)));
+        assert!(note("specs/changes/other/deltas.md", Rule::ArchiveConflict));
+        assert!(!note("specs/orders/spec.md", Rule::ArchiveConflict));
+        for rule in [
+            Rule::StoreLayout,
+            Rule::Link,
+            Rule::TooLarge,
+            Rule::NotUtf8,
+            Rule::TooManyEntries,
+        ] {
+            assert!(!note("specs/changes/other/deltas.md", rule), "{rule:?}");
         }
     }
 

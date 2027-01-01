@@ -40,8 +40,8 @@ mod survey;
 mod tests;
 
 pub use archive::{
-    ArchiveError, ArchivePlan, AtCommit, FilePlan, FolderMove, History, HistoryFailure, LivingFile,
-    LivingKind, Why, archive,
+    ArchiveError, ArchivePlan, AtCommit, ChangeFileName, ChangeFileNameError, FilePlan, FolderMove,
+    History, HistoryFailure, LivingFile, LivingKind, Why, archive,
 };
 pub use finding::{Finding, Problem};
 pub use lint::{LintError, LintOptions, Report, Scope, lint};

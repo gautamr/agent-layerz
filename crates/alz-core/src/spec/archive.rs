@@ -54,7 +54,9 @@ use recorded::Recorded;
 
 pub use file::{LivingFile, LivingKind};
 pub use history::{AtCommit, History, HistoryFailure, Why};
-pub use plan::{ArchiveError, ArchivePlan, FilePlan, FolderMove};
+pub use plan::{
+    ArchiveError, ArchivePlan, ChangeFileName, ChangeFileNameError, FilePlan, FolderMove,
+};
 
 fn unreadable(error: LintError) -> ArchiveError {
     match error {
@@ -229,6 +231,7 @@ impl<S: SpecSource> Reconciled<'_, S> {
             files,
             FolderMove::new(recorded.change_files()),
             after.notes,
+            Vec::new(),
         ))
     }
 }

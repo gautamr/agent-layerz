@@ -824,8 +824,8 @@ fn run_time(store: &Memory) -> std::time::Duration {
     best_of_three(|| drop(found(store)))
 }
 
-/// The time of the rules that compare files, over the models the walk kept. The walk is left out
-/// because the in-memory store lists a folder by scanning all its entries, which is its own cost.
+/// The time of the rules that compare files, over the models the walk kept. The walk is left out,
+/// so the time is that of the rules alone.
 fn rules_time(store: &Memory) -> std::time::Duration {
     let mut source = store.clone();
     let surveyed = survey(&mut source, false).expect("surveyed");

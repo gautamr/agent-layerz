@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 
 use crate::path::SafeRelPath;
+use crate::spec::archive::plan::ChangeFileName;
 use crate::spec::delta_file::read_deltas;
 use crate::spec::design_file::read_design;
 use crate::spec::lines::{Bounded, lines, scan};
@@ -99,13 +100,15 @@ impl<'s, S: SpecSource> Recorded<'s, S> {
     }
 
     /// The text of each file of the change's folder that was read, by file name.
-    pub(super) fn change_files(&self) -> BTreeMap<String, String> {
+    pub(super) fn change_files(&self) -> BTreeMap<ChangeFileName, String> {
         let prefix = format!("specs/changes/{}/", self.change);
         self.files
             .iter()
             .filter_map(
                 |(path, contents)| match (path.strip_prefix(&prefix), contents) {
-                    (Some(name), Contents::Text(text)) => Some((name.to_owned(), text.clone())),
+                    (Some(name), Contents::Text(text)) => ChangeFileName::try_from(name)
+                        .ok()
+                        .map(|name| (name, text.clone())),
                     _ => None,
                 },
             )
