@@ -368,13 +368,13 @@ fn write_failure(failure: WriteFailure) -> Diagnostics {
         .collect()
 }
 
-fn at(path: &str) -> Option<Where> {
-    Some(Where::repository_file(Stripped::from_untrusted(path)))
+fn at(path: &str) -> Where {
+    Where::repository_file(Stripped::from_untrusted(path))
 }
 
 /// What became of one file: restored, or what to do with it.
 fn undone_line(file: &Undone) -> Diagnostic {
-    let path = at(file.path());
+    let path = Some(at(file.path()));
     match file {
         Undone::Restored { .. } | Undone::Removed { .. } => {
             Diagnostic::note(Code::Spec, path, Message::new("restored"))
@@ -412,7 +412,7 @@ fn undone_line(file: &Undone) -> Diagnostic {
 fn left_line(left: &Left) -> Diagnostic {
     Diagnostic::error(
         Code::Spec,
-        at(&left.path),
+        Some(at(&left.path)),
         Message::new("could not be removed: ")
             .then(Stripped::from_untrusted(&left.cause))
             .then("; delete it"),
@@ -452,7 +452,7 @@ mod tests {
     fn text(failure: WriteFailure) -> String {
         write_failure(failure)
             .iter()
-            .map(|diagnostic| format!("{diagnostic}\n"))
+            .map(|diagnostic| diagnostic.to_string() + "\n")
             .collect()
     }
 
