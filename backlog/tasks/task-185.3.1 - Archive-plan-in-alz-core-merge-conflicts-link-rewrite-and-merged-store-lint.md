@@ -1,11 +1,11 @@
 ---
 id: TASK-185.3.1
 title: 'Archive plan in alz-core: merge, conflicts, link rewrite and merged-store lint'
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T12:15:00Z'
+updated_date: '2027-01-01T12:50:00Z'
 labels:
   - area:rust
   - area:spec
@@ -123,3 +123,9 @@ mise run rust:check, the spec_coverage and diagnostic_codes tests, then a code r
 <!-- SECTION:NOTES:BEGIN -->
 Pure plan in crates/alz-core/src/spec/archive/ (entry point archive(source, history, change, day)); typestate check, reconcile, merge, each step runs only when the one before found no error. Choices the spec left open: (1) Recorded prefetches the README and the change's files to learn which contexts' living files to keep, to bound memory; (2) a SPEC307 link is still rewritten to its true repository path, so the merged lint does not report SPEC150 twice; (3) step 4 to 6 findings (SPEC305, SPEC307, after-merge errors) are returned together; (4) Was: lines are stripped from ADDED text as well as MODIFIED; (5) MODIFIED equal to the old content is compared modulo a missing final line feed at end of file; (6) a file without the Requirements/Elements heading always gets a blank line and the heading appended; (7) a non-ASCII second path segment counts as possibly naming changes for SPEC307; (8) the lint has no warnings today, so step 1 warnings are empty. Growth laws (four times the input under eight times the time): blocks, links, contexts and open changes; isolated timings were linear (links 1000:21ms 16000:325ms). The in-memory test store now lists a folder without a walk of all nodes. AC #5 left open: the spec-coverage rows that name this task stay planned, because the command (TASK-185.3.2) is not built. No CHANGELOG line: nothing a user sees changes.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Built in PR #139: the pure archive plan in alz-core (merge, conflicts through the History port, SPEC301 to SPEC307, link rewrite, merged-store lint, escaped patch, typed handoff). Code review blocker (quadratic patch renderer) and security SHOULDs fixed; both re-reviews no blocker. Merged with the owner's approval on 2027-01-01. TASK-185.3.2 wires it to git, the disk and the CLI.
+<!-- SECTION:FINAL_SUMMARY:END -->
