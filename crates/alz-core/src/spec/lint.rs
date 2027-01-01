@@ -96,6 +96,9 @@ fn in_another_change(path: &str, change: &KebabName) -> bool {
     path.strip_prefix("specs/changes/")
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(name, inside)| {
+            // A folder is shown with a trailing slash; a folder named `design.md` is that file's
+            // finding all the same.
+            let inside = inside.strip_suffix('/').unwrap_or(inside);
             name != change.as_str()
                 && !inside.is_empty()
                 && inside != "deltas.md"

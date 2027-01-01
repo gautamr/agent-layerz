@@ -316,12 +316,6 @@ impl ElementId {
     pub const fn prefix(&self) -> &Prefix {
         &self.prefix
     }
-
-    /// The number, as the id spells it.
-    #[must_use]
-    pub const fn number(&self) -> u32 {
-        self.number
-    }
 }
 
 impl TryFrom<&str> for ElementId {

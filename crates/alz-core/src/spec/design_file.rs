@@ -187,27 +187,26 @@ fn read_part(part: &Part<'_, '_>, last: Option<Section>) -> (Found, Option<Secti
     }
 }
 
-/// SPEC185: an element id that appears twice in one change, reported at its second heading; an id
-/// is reported once.
+/// SPEC185: an element id that appears twice in one change, reported at each later heading.
 fn twice(design: &Design) -> Vec<Problem> {
-    let mut seen = BTreeSet::new();
-    let mut reported = BTreeSet::new();
     design
         .elements
         .iter()
-        .filter_map(|(_, element)| {
-            if seen.insert(&element.id) || !reported.insert(&element.id) {
-                None
-            } else {
-                Some(Problem::at(
-                    element.line,
-                    Rule::ElementTwiceInChange,
-                    Message::new(MessagePart::printable(&element.id))
-                        .then(" appears twice in this change"),
-                ))
-            }
-        })
-        .collect()
+        .fold(
+            (BTreeSet::new(), Vec::new()),
+            |(mut seen, mut found), (_, element)| {
+                if !seen.insert(&element.id) {
+                    found.push(Problem::at(
+                        element.line,
+                        Rule::ElementTwiceInChange,
+                        Message::new(MessagePart::printable(&element.id))
+                            .then(" appears twice in this change"),
+                    ));
+                }
+                (seen, found)
+            },
+        )
+        .1
 }
 
 /// Reads the `design.md` of the change `change`.

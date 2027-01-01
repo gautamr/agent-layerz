@@ -88,6 +88,20 @@ fn cited(citations: &[Citation]) -> impl Iterator<Item = (NonZeroU32, &ReqId)> +
         .flat_map(|citation| citation.ids.iter().map(|id| (citation.line, id)))
 }
 
+/// The first id of each citation line that `verdict` faults, with what it says: at most one for a
+/// line, so what is kept does not grow with what one line holds.
+fn offending<'a, T>(
+    citations: &'a [Citation],
+    verdict: impl Fn(&ReqId) -> Option<T> + 'a,
+) -> impl Iterator<Item = (NonZeroU32, &'a ReqId, T)> + 'a {
+    citations.iter().filter_map(move |citation| {
+        citation
+            .ids
+            .iter()
+            .find_map(|id| verdict(id).map(|said| (citation.line, id, said)))
+    })
+}
+
 /// The rules of the living architectures alone: SPEC181, SPEC183 and the citations of SPEC175.
 fn living_architectures(store: &Store, defined: &Definitions) -> Vec<Finding> {
     let contexts = known(store);
@@ -129,16 +143,17 @@ fn living_architectures(store: &Store, defined: &Definitions) -> Vec<Finding> {
         }
         if decided_citations {
             found.extend(
-                cited(&held.citations)
-                    .filter(|(_, id)| !defined.contains_key(*id))
-                    .map(|(line, id)| {
-                        at(
-                            path,
-                            line,
-                            Rule::ElementCitation,
-                            Message::new(req(id)).then(" is not defined by a living spec"),
-                        )
-                    }),
+                offending(&held.citations, |id| {
+                    (!defined.contains_key(id)).then_some(())
+                })
+                .map(|(line, id, ())| {
+                    at(
+                        path,
+                        line,
+                        Rule::ElementCitation,
+                        Message::new(req(id)).then(" is not defined by a living spec"),
+                    )
+                }),
             );
         }
     }
@@ -173,6 +188,17 @@ struct Lookups<'s> {
     living_ids: BTreeSet<&'s ElementId>,
     /// The changes whose design holds each element id.
     held_by: BTreeMap<&'s ElementId, BTreeSet<&'s KebabName>>,
+    /// What the store read completely, asked once for the whole store.
+    complete: Complete,
+}
+
+/// Whether the files that a group of rules needs were all read; each answer walks the store, so it
+/// is computed once and not for each element.
+#[derive(Clone, Copy)]
+struct Complete {
+    specs: bool,
+    architectures: bool,
+    designs: bool,
 }
 
 /// What a change's `deltas.md` says about requirement ids.
@@ -221,6 +247,11 @@ impl<'s> Lookups<'s> {
             by_context: living_by_context(store),
             living_ids: living(store).map(|(_, _, held)| &held.id).collect(),
             held_by,
+            complete: Complete {
+                specs: specs_complete(store),
+                architectures: architectures_complete(store),
+                designs: designs_complete(store),
+            },
         }
     }
 
@@ -255,20 +286,19 @@ impl<'s> Lookups<'s> {
                 let elsewhere = self.living_ids.contains(&held.id)
                     || self.store.archived_elements.contains(&held.id)
                     || self.held_elsewhere(&held.id, change);
-                (architectures_complete(self.store) && designs_complete(self.store) && elsewhere)
-                    .then(|| {
-                        at(
-                            path,
-                            held.line,
-                            Rule::ElementReused,
-                            Message::new(element(&held.id))
-                                .then(" is used already; an id is never reused"),
-                        )
-                    })
+                (self.complete.architectures && self.complete.designs && elsewhere).then(|| {
+                    at(
+                        path,
+                        held.line,
+                        Rule::ElementReused,
+                        Message::new(element(&held.id))
+                            .then(" is used already; an id is never reused"),
+                    )
+                })
             }
             Section::Modified | Section::Removed => context
                 .filter(|context| {
-                    architectures_complete(self.store)
+                    self.complete.architectures
                         && !self
                             .by_context
                             .get(context)
@@ -292,25 +322,24 @@ impl<'s> Lookups<'s> {
     /// SPEC175 of the `Addresses:` lines of one ADDED or MODIFIED element: a requirement that the
     /// change removes, or that no living spec defines and the change does not add.
     fn citations(&self, path: &str, held: &Element, touched: &Touched<'_>) -> Vec<Finding> {
-        cited(&held.citations)
-            .filter_map(|(line, id)| {
-                let message = if touched.removed.contains(id) {
-                    Some(" is removed by this change, and the element outlives it")
-                } else if !self.defined.contains_key(id) && !touched.added.contains(id) {
-                    Some(" is not defined by a living spec or added by this change")
-                } else {
-                    None
-                };
-                message.map(|rest| {
-                    at(
-                        path,
-                        line,
-                        Rule::ElementCitation,
-                        Message::new(req(id)).then(rest),
-                    )
-                })
-            })
-            .collect()
+        offending(&held.citations, |id| {
+            if touched.removed.contains(id) {
+                Some(" is removed by this change, and the element outlives it")
+            } else if !self.defined.contains_key(id) && !touched.added.contains(id) {
+                Some(" is not defined by a living spec or added by this change")
+            } else {
+                None
+            }
+        })
+        .map(|(line, id, rest)| {
+            at(
+                path,
+                line,
+                Rule::ElementCitation,
+                Message::new(req(id)).then(rest),
+            )
+        })
+        .collect()
     }
 
     /// Every rule of one open change's `design.md` that needs other files.
@@ -321,22 +350,23 @@ impl<'s> Lookups<'s> {
             .iter()
             .filter(|_| self.store.complete)
             .flat_map(|touched| {
-                cited(&design.prose)
-                    .filter(|(_, id)| !touched.all.contains(*id))
-                    .map(|(line, id)| {
-                        at(
-                            &path,
-                            line,
-                            Rule::ProseCitation,
-                            Message::new(req(id)).then(" is not a requirement of this change"),
-                        )
-                    })
+                offending(&design.prose, |id| {
+                    (!touched.all.contains(id)).then_some(())
+                })
+                .map(|(line, id, ())| {
+                    at(
+                        &path,
+                        line,
+                        Rule::ProseCitation,
+                        Message::new(req(id)).then(" is not a requirement of this change"),
+                    )
+                })
             });
         let elements = design.elements.iter().flat_map(|(section, held)| {
             let own = self.element(change, &path, *section, held);
             let citations = touched
                 .iter()
-                .filter(|_| specs_complete(self.store) && *section != Section::Removed)
+                .filter(|_| self.complete.specs && *section != Section::Removed)
                 .flat_map(|touched| self.citations(&path, held, touched));
             own.into_iter().chain(citations).collect::<Vec<_>>()
         });
@@ -365,19 +395,30 @@ pub(super) fn compare_designs(store: &Store, defined: &Definitions) -> Vec<Findi
 }
 
 /// The lane of a change, when it can be told: a `deltas.md` that was not read leaves it open unless
-/// the change has a `proposal.md`, which puts it on the full lane whatever `deltas.md` holds.
-fn lane_of(dir: &ChangeDir) -> Option<Lane> {
+/// the change has a `proposal.md`, which puts it on the full lane whatever `deltas.md` holds. A
+/// `deltas.md` that is absent counts only when the walk reached the end, because a walk that
+/// stopped did not look in the folder.
+fn lane_of(dir: &ChangeDir, complete: bool) -> Option<Lane> {
     match (&dir.deltas, dir.has_proposal) {
         (Loaded::Read(deltas), has_proposal) => Some(lane(has_proposal, deltas)),
-        (Loaded::Absent, _) | (Loaded::Unread, true) => Some(Lane::Full),
+        (Loaded::Absent, _) => complete.then_some(Lane::Full),
+        (Loaded::Unread, true) => Some(Lane::Full),
         (Loaded::Unread, false) => None,
     }
 }
 
-/// SPEC136: a change without `proposal.md` that is not on the fast lane, from the spec gate on.
-fn fast_lane(dir: &ChangeDir) -> Option<Finding> {
-    match (&dir.deltas, dir.has_proposal) {
-        (Loaded::Read(deltas), false) if lane(false, deltas) == Lane::Full => Some(Finding::new(
+/// SPEC136: a change without `proposal.md` that is not on the fast lane, from the spec gate on. A
+/// change without `deltas.md` is not on it either, when the walk reached the end to say so.
+fn fast_lane(dir: &ChangeDir, complete: bool) -> Option<Finding> {
+    let breaks = match (&dir.deltas, dir.has_proposal) {
+        (Loaded::Read(deltas), false) => lane(false, deltas) == Lane::Full,
+        (Loaded::Absent, false) => complete,
+        (Loaded::Read(_) | Loaded::Absent | Loaded::Unread, true) | (Loaded::Unread, false) => {
+            false
+        }
+    };
+    breaks.then(|| {
+        Finding::new(
             &(dir.folder.clone() + "deltas.md"),
             Problem::whole(
                 Rule::FastLane,
@@ -385,22 +426,24 @@ fn fast_lane(dir: &ChangeDir) -> Option<Finding> {
                     "the fast lane takes one added or modified requirement and a Board line; write a proposal.md",
                 ),
             ),
-        )),
-        _ => None,
-    }
-}
-
-/// SPEC170: a change that is not on the fast lane and has no `design.md`.
-fn design_missing(dir: &ChangeDir) -> Option<Finding> {
-    (lane_of(dir) == Some(Lane::Full) && dir.design == Loaded::Absent).then(|| {
-        Finding::new(
-            &(dir.folder.clone() + "design.md"),
-            Problem::whole(
-                Rule::DesignMissing,
-                Message::new("the design gate needs design.md"),
-            ),
         )
     })
+}
+
+/// SPEC170: a change that is not on the fast lane and has no `design.md`. A walk that stopped did
+/// not look in every folder, so an absence is known only when it reached the end.
+fn design_missing(dir: &ChangeDir, complete: bool) -> Option<Finding> {
+    (complete && lane_of(dir, complete) == Some(Lane::Full) && dir.design == Loaded::Absent).then(
+        || {
+            Finding::new(
+                &(dir.folder.clone() + "design.md"),
+                Problem::whole(
+                    Rule::DesignMissing,
+                    Message::new("the design gate needs design.md"),
+                ),
+            )
+        },
+    )
 }
 
 /// SPEC173: an ADDED or MODIFIED requirement that no `Addresses:` line of the design names.
@@ -489,9 +532,11 @@ pub(super) fn gate_rules(store: &Store, change: &KebabName, gate: Gate) -> Vec<F
     let Some(dir) = store.changes.get(change) else {
         return Vec::new();
     };
-    let spec = (gate >= Gate::Spec).then(|| fast_lane(dir)).flatten();
+    let spec = (gate >= Gate::Spec)
+        .then(|| fast_lane(dir, store.complete))
+        .flatten();
     let design: Vec<Finding> = if gate >= Gate::Design {
-        design_missing(dir)
+        design_missing(dir, store.complete)
             .into_iter()
             .chain(unaddressed(dir))
             .chain(removed_but_addressed(store, dir))

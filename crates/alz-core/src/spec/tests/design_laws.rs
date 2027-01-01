@@ -2,10 +2,13 @@
 //! time bounds on crafted input.
 
 use super::design::{
-    ARCH_PATH, COMMIT, DELTAS_PATH, DESIGN_PATH, FAST_DELTAS, added, at, fast, one_removal,
-    printed, with_sections,
+    ARCH_PATH, COMMIT, DELTAS_PATH, DESIGN_PATH, FAST_DELTAS, PROPOSAL_PATH, added, at, fast,
+    one_removal, options, printed, with_sections,
 };
 use super::{ARCHITECTURE, Memory, Node, clean, found, found_within};
+use crate::spec::cross::compare;
+use crate::spec::lint;
+use crate::spec::survey::survey;
 use crate::workflow::Gate;
 
 fn rule_of(finding: &str) -> &str {
@@ -272,14 +275,14 @@ fn spec172_names_the_prose_cited_ids_the_change_does_not_touch_and_spec175_the_e
 fn spec175_adds_the_ids_the_change_removes_to_the_ones_no_spec_defines() {
     let store = clean().put(DELTAS_PATH, &one_removal()).put(
         DESIGN_PATH,
-        "# refunds design\n\n## Architecture ADDED\n\n### ARC-ORD-002 Ledger\nRecords.\nAddresses: REQ-ORD-099, REQ-ORD-001, REQ-PAY-001\n",
+        "# refunds design\n\n## Architecture ADDED\n\n### ARC-ORD-002 Ledger\nRecords.\nAddresses: REQ-ORD-001\n",
     );
-    let all = printed(&store, None);
-    assert_eq!(all.len(), 1, "{all:?}");
-    // One finding for the line: the first offender; the line is named once.
-    assert!(
-        all.iter().all(|finding| finding.contains(":7: SPEC175 ")),
-        "{all:?}"
+    // REQ-ORD-001 is defined by a living spec, so only the change's removal of it is the fault.
+    assert_eq!(
+        printed(&store, None),
+        [format!(
+            "error [spec] {DESIGN_PATH}:7: SPEC175 REQ-ORD-001 is removed by this change, and the element outlives it"
+        )]
     );
 }
 
@@ -514,6 +517,21 @@ fn another_open_changes_design_is_read_for_its_element_ids_and_keeps_its_own_fin
             [format!("specs/changes/other/design.md {rule}")]
         );
     }
+    // A folder where `design.md` or `deltas.md` belongs is that file's own finding, shown with a
+    // trailing slash, and it stays in the run of `refunds` like the finding of the file would.
+    for file in ["design.md", "deltas.md"] {
+        let folder = used
+            .clone()
+            .without(&format!("specs/changes/other/{file}"))
+            .put(&format!("specs/changes/other/{file}/x.md"), "x");
+        let all = at(&folder, None);
+        assert!(
+            all.contains(&format!("specs/changes/other/{file}/ SPEC102")),
+            "{file}: {all:?}"
+        );
+        // A design that is not read names no element id; a deltas.md that is not read does not.
+        assert_eq!(has(&all, "SPEC182"), file == "deltas.md", "{file}: {all:?}");
+    }
     // The rest of another change's folder stays out of the run.
     let stray = base.put("specs/changes/other/notes.md", "x");
     assert_eq!(at(&stray, None), Vec::<String>::new());
@@ -688,4 +706,224 @@ fn many_modified_elements_are_looked_up_in_the_living_architecture_in_time_that_
         );
     let all = found_within(&store, 12);
     assert!(!has(&all, "SPEC184"), "{}", all.len());
+}
+
+// ---- a halted walk decides no absence ----
+
+/// The findings of a run limited to `refunds` at the design gate; a run that cannot name the
+/// change, because the walk stopped before it, has none.
+fn at_design_gate_or_nothing(store: &Memory) -> Vec<String> {
+    let mut source = store.clone();
+    lint(&mut source, &options(Some(Gate::Design))).map_or_else(
+        |_| Vec::new(),
+        |report| {
+            report
+                .findings()
+                .iter()
+                .map(|finding| match finding.line() {
+                    Some(line) => {
+                        format!("{}:{} {}", finding.path(), line, finding.rule().as_str())
+                    }
+                    None => format!("{} {}", finding.path(), finding.rule().as_str()),
+                })
+                .collect()
+        },
+    )
+}
+
+/// The runs over stores whose entry limit is crossed near the folder of `refunds`, which holds
+/// `design.md`: with the filler in a change folder listed before it, and with the filler as
+/// entries of `specs/changes/` itself.
+fn crossed_near_the_change() -> Vec<Vec<String>> {
+    (9_985_u32..=10_000)
+        .flat_map(|filler| {
+            [
+                |at: u32| format!("specs/changes/aaa/f{at:05}.md"),
+                |at: u32| format!("specs/changes/f{at:05}.md"),
+            ]
+            .map(|path| {
+                let store = (0..filler).fold(clean(), |store, at| {
+                    store.node(&path(at), Node::File(String::new()))
+                });
+                at_design_gate_or_nothing(&store)
+            })
+        })
+        .collect()
+}
+
+/// SPEC170 reads the absence of `design.md`, SPEC136 the absence of `proposal.md`. A walk that
+/// stopped while it listed the change's folder, or the folder of the changes, never looked there,
+/// so no absence is known (spec §9.6 "Read limits").
+#[test]
+fn a_walk_that_stops_near_a_change_folder_that_holds_design_md_does_not_say_it_is_missing() {
+    let crossed = crossed_near_the_change();
+    assert!(
+        crossed
+            .iter()
+            .any(|all| all.contains(&"specs/ SPEC904".to_owned())),
+        "the entry limit is crossed in the sweep"
+    );
+    for all in &crossed {
+        assert!(!has(all, "SPEC170"), "{all:?}");
+        assert!(!has(all, "SPEC136"), "{all:?}");
+    }
+}
+
+// ---- the findings kept do not grow with what one line holds ----
+
+/// At most one finding per rule per citation line is made, so what is kept does not grow with
+/// the ids one line holds (spec §9.6 "Findings").
+#[test]
+fn one_addresses_line_makes_one_finding_for_each_rule_however_many_ids_it_holds() {
+    let ids = (1_001..=3_000_u32)
+        .map(|n| format!("REQ-ORD-{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut source = with_sections(&format!(
+        "## Risks\nAddresses: {ids}\n\n## Architecture ADDED\n\n### ARC-ORD-002 Ledger\nText.\nAddresses: {ids}\n"
+    ))
+    .put(
+        ARCH_PATH,
+        &format!("# orders architecture\n\n## Elements\n\n### ARC-ORD-001 Order store\nText.\nAddresses: {ids}\n"),
+    );
+    let surveyed = survey(&mut source, false).expect("surveyed");
+    let kept = compare(&surveyed.store);
+    let count = |rule: &str| {
+        kept.iter()
+            .filter(|finding| finding.rule().as_str() == rule)
+            .count()
+    };
+    assert_eq!((count("SPEC172"), count("SPEC175")), (1, 2));
+}
+
+// ---- doubling the input at most triples the time ----
+
+/// The shortest of three runs of `work`, in time.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test of a time bound reads the clock; the rules themselves never do"
+)]
+fn best_of_three(work: impl Fn()) -> std::time::Duration {
+    (0..3)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            work();
+            start.elapsed()
+        })
+        .min()
+        .unwrap_or_default()
+}
+
+/// The time of the whole run over `store`: the walk, the parsers and the rules.
+fn run_time(store: &Memory) -> std::time::Duration {
+    best_of_three(|| drop(found(store)))
+}
+
+/// The time of the rules that compare files, over the models the walk kept. The walk is left out
+/// because the in-memory store lists a folder by scanning all its entries, which is its own cost.
+fn rules_time(store: &Memory) -> std::time::Duration {
+    let mut source = store.clone();
+    let surveyed = survey(&mut source, false).expect("surveyed");
+    best_of_three(|| drop(compare(&surveyed.store)))
+}
+
+/// Builds the case at `size` and at twice `size`, and asks that twice the input costs less than
+/// three times the time: linear work gives about two, a walk of the store for each element four.
+fn doubling_is_linear(
+    build: impl Fn(u32) -> Memory,
+    size: u32,
+    time: impl Fn(&Memory) -> std::time::Duration,
+) {
+    let floor = std::time::Duration::from_millis(15);
+    let small = time(&build(size)).max(floor);
+    let large = time(&build(size.saturating_mul(2)));
+    assert!(
+        large < small * 3,
+        "{size}: {small:?}, twice that: {large:?}"
+    );
+}
+
+/// The B1 shape: many context folders that hold only a `.gitkeep`, one design with many distinct
+/// ADDED elements, and no README.
+fn many_contexts_and_elements(size: u32) -> Memory {
+    let folders = (0..size).fold(clean().without("specs/README.md"), |store, context| {
+        store.node(
+            &format!("specs/ctx-{context}/.gitkeep"),
+            Node::File(String::new()),
+        )
+    });
+    let elements = (0..size.saturating_mul(10)).fold(String::new(), |text, n| {
+        text + &format!(
+            "### ARC-ORD-{} Item\nText.\n\n",
+            number(n.saturating_add(1_000))
+        )
+    });
+    folders.put(
+        DESIGN_PATH,
+        &format!("# refunds design\n\n## Test strategy\nAddresses: REQ-ORD-002\n\n## Architecture ADDED\n\n{elements}"),
+    )
+}
+
+#[test]
+fn doubling_the_context_folders_and_the_elements_of_a_design_at_most_triples_the_time() {
+    doubling_is_linear(many_contexts_and_elements, 1_000, rules_time);
+}
+
+fn many_changes_with_designs(size: u32) -> Memory {
+    (0..size).fold(clean(), |store, change| {
+        let id = number(1_001_u32.saturating_add(change));
+        store
+            .put(
+                &format!("specs/changes/c{change}/design.md"),
+                &format!(
+                    "# c{change} design\n\n## Architecture ADDED\n\n### ARC-ORD-{id} Item\nText.\n"
+                ),
+            )
+            .put(
+                &format!("specs/changes/c{change}/deltas.md"),
+                &super::deltas_of(
+                    [super::added_block(
+                        1_001_u32.saturating_add(change.saturating_mul(2)),
+                    )]
+                    .into_iter(),
+                    "ADDED",
+                )
+                .replace("# change deltas", &format!("# c{change} deltas")),
+            )
+    })
+}
+
+#[test]
+fn doubling_the_open_changes_with_designs_at_most_triples_the_time() {
+    doubling_is_linear(many_changes_with_designs, 750, rules_time);
+}
+
+fn one_line_of_many_ids(size: u32) -> Memory {
+    let ids = (1..=size)
+        .map(|n| format!("REQ-ORD-{}", number(n)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    with_sections(&format!(
+        "## Risks\nAddresses: {ids}\n\n## Architecture ADDED\n\n### ARC-ORD-002 Ledger\nText.\nAddresses: {ids}\n"
+    ))
+}
+
+#[test]
+fn doubling_the_ids_of_one_addresses_line_at_most_triples_the_time() {
+    doubling_is_linear(one_line_of_many_ids, 40_000, run_time);
+}
+
+/// Spec §9.6 "Gates", "Read limits": a `deltas.md` that was not read, in a change without
+/// `proposal.md`, leaves the lane open: neither SPEC136 nor SPEC170 is decided.
+#[test]
+fn spec136_and_spec170_stay_undecided_when_deltas_md_is_unread_and_there_is_no_proposal() {
+    for node in [Node::TooLarge, Node::NotUtf8, Node::Link] {
+        let store = clean()
+            .without(PROPOSAL_PATH)
+            .without(DESIGN_PATH)
+            .node(DELTAS_PATH, node);
+        let all = at(&store, Some(Gate::Design));
+        assert!(!has(&all, "SPEC136"), "{all:?}");
+        assert!(!has(&all, "SPEC170"), "{all:?}");
+    }
 }

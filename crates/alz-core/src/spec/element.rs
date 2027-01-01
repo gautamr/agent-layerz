@@ -138,6 +138,35 @@ fn label_problems(
     }
 }
 
+/// The problem with the text of a block: an element needs text; a removed element holds nothing
+/// but its Based on and Reason lines and blank lines, so any other line and any fence is one.
+fn body_problem(
+    kind: ElementKind,
+    heading: NonZeroU32,
+    body: &[Line<'_>],
+    contents: &[(NonZeroU32, Content<'_>)],
+) -> Option<Problem> {
+    if kind.has_text() {
+        first_where(contents, |content| matches!(content, Content::Text))
+            .is_none()
+            .then(|| form(heading, "an element needs text"))
+    } else {
+        let fenced = body.iter().find(|line| line.fenced).map(|line| line.number);
+        first_where(contents, |content| {
+            matches!(content, Content::Text | Content::Addresses(_))
+        })
+        .into_iter()
+        .chain(fenced)
+        .min()
+        .map(|line| {
+            form(
+                line,
+                "a removed element holds only Based on and Reason lines",
+            )
+        })
+    }
+}
+
 /// The problems and the citations of one block's lines.
 fn check(
     kind: ElementKind,
@@ -202,21 +231,7 @@ fn check(
             "a Reason line belongs only in a removed element",
         ],
     );
-    let body_problem = if kind.has_text() {
-        first_where(&contents, |content| matches!(content, Content::Text))
-            .is_none()
-            .then(|| form(heading, "an element needs text"))
-    } else {
-        first_where(&contents, |content| {
-            matches!(content, Content::Text | Content::Addresses(_))
-        })
-        .map(|line| {
-            form(
-                line,
-                "a removed element holds only Based on and Reason lines",
-            )
-        })
-    };
+    let body_problem = body_problem(kind, heading, body, &contents);
     let (citations, citation_problems): (Vec<_>, Vec<_>) = if kind.has_text() {
         contents
             .iter()

@@ -217,6 +217,21 @@ fn spec136_is_not_raised_for_a_change_with_a_proposal_or_one_on_the_fast_lane() 
     assert_eq!(at(&store, Some(Gate::Design)), Vec::<String>::new());
 }
 
+/// Spec §9.6 "Gates": a change without `proposal.md` whose `deltas.md` is not one added or
+/// modified requirement with a Board line is SPEC136; a change without `deltas.md` is not, and
+/// SPEC135 says so too.
+#[test]
+fn spec136_a_change_without_a_proposal_and_without_deltas_is_not_on_the_fast_lane() {
+    let store = clean().without(PROPOSAL_PATH).without(DELTAS_PATH);
+    assert_eq!(at(&store, Some(Gate::Sources)), at(&store, None));
+    let all = at(&store, Some(Gate::Spec));
+    assert!(all.contains(&format!("{DELTAS_PATH} SPEC136")), "{all:?}");
+    assert!(
+        all.contains(&"specs/changes/refunds/ SPEC135".to_owned()),
+        "{all:?}"
+    );
+}
+
 #[test]
 fn spec136_prints_the_example_message() {
     assert_eq!(
@@ -805,6 +820,13 @@ fn spec180_a_removed_element_holds_based_on_and_one_reason_and_nothing_else() {
             "### ARC-ORD-001 Order store\nReason: gone\n".to_owned(),
             vec![9],
         ),
+        // A fence holds nothing a removed element may hold: any fenced line is a finding.
+        (
+            format!(
+                "### ARC-ORD-001 Order store\nBased on: {COMMIT}\nReason: gone\n```\nhidden\n```\n"
+            ),
+            vec![11],
+        ),
         (
             format!("### ARC-ORD-001 Order store\nBased on: {COMMIT}\nReason: gone\nWas: x\n"),
             vec![11],
@@ -980,17 +1002,16 @@ fn spec185_an_element_id_that_appears_twice_in_one_change_is_a_finding_at_the_la
     let store = with_sections(&format!(
         "## Architecture ADDED\n\n### ARC-ORD-002 Ledger\nRecords.\n\n### ARC-ORD-002 Again\nRecords.\n\n## Architecture MODIFIED\n\n### ARC-ORD-002 Third\nBased on: {COMMIT}\nWas: x\nKeeps.\n"
     ));
-    // An id is reported once, at its second heading, however often it comes again.
+    // Each later heading of the id is reported, so that fixing one copy does not reveal another.
     let all = found(&store);
-    assert!(
-        all.contains(&format!("{DESIGN_PATH}:11 SPEC185")),
-        "{all:?}"
-    );
     assert_eq!(
         all.iter()
             .filter(|found| found.ends_with("SPEC185"))
-            .count(),
-        1
+            .collect::<Vec<_>>(),
+        [
+            &format!("{DESIGN_PATH}:11 SPEC185"),
+            &format!("{DESIGN_PATH}:16 SPEC185")
+        ]
     );
     assert_eq!(
         printed(
