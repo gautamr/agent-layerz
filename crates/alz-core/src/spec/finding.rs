@@ -102,12 +102,29 @@ impl Finding {
     /// <message>`.
     #[must_use]
     pub fn into_diagnostic(self) -> Diagnostic {
+        self.diagnose(Diagnostic::error)
+    }
+
+    /// The finding as a note: what `alz spec archive` found in the folder of another open change,
+    /// which does not refuse the archive (§9.6 "Archive" 6).
+    #[must_use]
+    pub fn into_note(self) -> Diagnostic {
+        self.diagnose(Diagnostic::note)
+    }
+
+    /// The finding as a warning: reported, and the command goes on.
+    #[must_use]
+    pub fn into_warning(self) -> Diagnostic {
+        self.diagnose(Diagnostic::warning)
+    }
+
+    fn diagnose(self, level: fn(Code, Option<Where>, Message) -> Diagnostic) -> Diagnostic {
         let path = Stripped::from_untrusted(&self.path);
         let at = self.problem.line.map_or_else(
             || Where::repository_file(path.clone()),
             |line| Where::repository_line(path.clone(), line),
         );
-        Diagnostic::error(Code::Spec, Some(at), {
+        level(Code::Spec, Some(at), {
             let message = Message::new(self.problem.rule.as_str())
                 .then(" ")
                 .and(self.problem.message);

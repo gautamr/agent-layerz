@@ -64,6 +64,20 @@ pub enum SpecCommand {
     /// Check the spec store of this repository and print each finding as `path:line` with its
     /// rule id; reads only the repository and writes nothing.
     Lint(SpecLintArgs),
+    /// Merge one open change into the living specs and the living architectures, print the diff,
+    /// and move the change to `specs/archive/`; on any finding it changes nothing.
+    Archive(SpecArchiveArgs),
+}
+
+/// The arguments of `alz spec archive` (§10).
+#[derive(Debug, Args)]
+pub struct SpecArchiveArgs {
+    /// The open change of `specs/changes/` to archive.
+    #[arg(value_name = "id", value_parser = parse_change)]
+    pub change: KebabName,
+    /// Make the same checks, print the diff, and write nothing; takes no lock.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// The arguments of `alz spec lint` (§10).
