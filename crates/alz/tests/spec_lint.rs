@@ -78,7 +78,7 @@ mod tests {
         }
     }
 
-    const CLEAN: &str = "spec lint: 7 files read, 0 findings, 1 open clarification marker\n  specs/orders/screens/order-detail.md: 1 open clarification marker\n";
+    const CLEAN: &str = "spec lint: 9 files read, 0 findings, 1 open clarification marker\n  specs/orders/screens/order-detail.md: 1 open clarification marker\n";
 
     /// Spec §9.6 "Findings", §10.1: a store with no finding exits 0, prints no diagnostic and
     /// says how much it read and how many open clarification markers it saw.
@@ -124,7 +124,7 @@ mod tests {
         );
         assert!(
             run.stdout.starts_with(&format!(
-                "spec lint: 7 files read, {} findings, ",
+                "spec lint: 9 files read, {} findings, ",
                 lines.len()
             )),
             "{}",
@@ -371,5 +371,89 @@ mod tests {
             run.stderr
         );
         assert!(!run.stderr.contains("SPEC"), "{}", run.stderr);
+    }
+
+    /// Spec §9.6 "Design", "Gates": the design gate needs the change's `design.md`; the finding is
+    /// `error [spec] <path>: SPEC170 ...` on standard error, and a run before that gate passes.
+    #[test]
+    fn the_design_gate_needs_design_md_and_an_earlier_gate_does_not() {
+        let world = World::new();
+        world
+            .scratch
+            .remove_file("repo/specs/changes/refunds/design.md")
+            .expect("removed");
+        let earlier = world.lint(&["--change", "refunds", "--gate", "spec"]);
+        assert_eq!((earlier.code, earlier.stderr.as_str()), (0, ""));
+        let run = world.lint(&["--change", "refunds", "--gate", "design"]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert_eq!(
+            run.stderr,
+            "error [spec] specs/changes/refunds/design.md: SPEC170 the design gate needs design.md\n"
+        );
+    }
+
+    /// Spec §9.6 "Design": an added requirement that no `Addresses:` line names is SPEC173 at the
+    /// design gate, and a requirement id that breaks the grammar in such a line is SPEC110 at any run.
+    #[test]
+    fn design_md_must_name_each_added_requirement_and_its_addresses_lines_hold_ids() {
+        let world = World::new();
+        world.edit(
+            "specs/changes/refunds/design.md",
+            "Addresses: REQ-ORD-001, REQ-ORD-002",
+            "Addresses: REQ-ORD-001",
+        );
+        world.edit(
+            "specs/changes/refunds/design.md",
+            "The refund total is proved by one test at the service level.\nAddresses: REQ-ORD-002",
+            "The refund total is proved by one test at the service level.",
+        );
+        let plain = world.lint(&["--change", "refunds"]);
+        assert_eq!((plain.code, plain.stderr.as_str()), (0, ""));
+        let run = world.lint(&["--change", "refunds", "--gate", "design"]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert_eq!(
+            run.stderr,
+            "error [spec] specs/changes/refunds/deltas.md:5: SPEC173 REQ-ORD-002 is not addressed by design.md\n"
+        );
+        world.edit(
+            "specs/changes/refunds/design.md",
+            "Addresses: REQ-ORD-001",
+            "Addresses: REQ-ORD-1",
+        );
+        let broken = world.lint(&[]);
+        assert_eq!(broken.code, 1, "{}", broken.stderr);
+        assert!(
+            broken
+                .stderr
+                .contains("error [spec] specs/changes/refunds/design.md:14: SPEC110 "),
+            "{}",
+            broken.stderr
+        );
+    }
+
+    /// Spec §9.6 "Untrusted content", "Findings": a finding names only ids, paths and lines, so the
+    /// text of `design.md` never reaches the output.
+    #[test]
+    fn a_finding_about_design_md_prints_no_text_of_the_file() {
+        let world = World::new();
+        world.edit(
+            "specs/changes/refunds/design.md",
+            "The ledger records each refund against its order.",
+            "SECRET-WORDS-FROM-A-SOURCE",
+        );
+        world.edit(
+            "specs/changes/refunds/design.md",
+            "### ARC-ORD-002 Refund ledger",
+            "### ARC-ORD-002",
+        );
+        let run = world.lint(&[]);
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(run.stderr.contains("SPEC180"), "{}", run.stderr);
+        assert!(
+            !run.stderr.contains("SECRET"),
+            "{}{}",
+            run.stderr,
+            run.stdout
+        );
     }
 }

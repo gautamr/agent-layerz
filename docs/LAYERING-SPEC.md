@@ -4552,10 +4552,10 @@ change sees both.
 
 ### 9.6 Spec rules (lint built; trace, archive and contract planned)
 
-`alz spec lint` is built (TASK-185.2; decision-57, decision-58): the layout, the grammars, the
-lint rules SPEC1xx, the read limits SPEC9xx and the findings below, except the design files and
-their rules of decision-59 (`design.md`, the living `architecture.md`, SPEC136, SPEC170 to SPEC175
-and SPEC180 to SPEC185), which are planned (TASK-185.15). The workflow section (§7.15) is built
+`alz spec lint` is built (TASK-185.2, TASK-185.15; decision-57, decision-58, decision-59): the
+layout, the grammars, the lint rules SPEC1xx, the read limits SPEC9xx and the findings below, the
+design files and their rules of decision-59 included (`design.md`, the living `architecture.md`,
+SPEC136, SPEC170 to SPEC175 and SPEC180 to SPEC185). The workflow section (§7.15) is built
 (TASK-185.6, TASK-185.14), except its hooks and gate records (TASK-185.7, TASK-185.9). `alz spec
 trace`, `alz spec archive` and the contract check are planned (TASK-185.3 to TASK-185.5); where a
 paragraph describes them, nothing of it is built. A product's behaviour is written down as
@@ -4658,7 +4658,7 @@ limits".
 
 Ids are read where the formats define or name one: a requirement heading, the front matter key
 `requirements` of an intake file, a Requirement cell of an intake table, the tag of a scenario and
-the `Covers:` line of a hidden scenario, and (planned, TASK-185.15) an `Addresses:` line of a
+the `Covers:` line of a hidden scenario, and an `Addresses:` line of a
 `design.md` or an `architecture.md`. There a text that starts with `REQ-` and breaks the grammar
 is SPEC110. In any other text, which only trace reads, an id is a match of the grammar whose `REQ-`
 does not follow an ASCII letter, digit, `_` or `-` and whose number is not followed by an ASCII
@@ -4741,7 +4741,7 @@ in its summary, and at the spec gate an open marker in the change's folder is SP
 only requirement blocks and blank lines; and the file holds at least one block (SPEC130). Between
 its first heading and its first section it holds only blank lines and, in a change without
 `proposal.md`, at most one `Board:` line with the grammar of the one in `proposal.md` below, which names the
-change's parent task on the fast lane ("Design"; planned, TASK-185.15). Any other text there is
+change's parent task on the fast lane ("Design"). Any other text there is
 SPEC130, and so is a `Board:` line in the `deltas.md` of a change that has `proposal.md`, because a
 change names its task in one place. Then:
 - an ADDED id is not used yet (SPEC112): not in a living spec, not in an archived change and not in
@@ -4756,7 +4756,7 @@ letter, digit, `-` or `.` (SPEC135). The contexts a change touches are those of 
 its deltas name. A `design.md` follows "Design", below. An archived change keeps
 its files, and lint reads it only for its used ids.
 
-**Design.** (Planned, TASK-185.15; decision-59.) `design.md` is the change's architecture design
+**Design.** (Decision-59.) `design.md` is the change's architecture design
 document: the architect writes it after the spec gate, and the design gate reviews it (§7.15
 "Gates"). A change is on the *fast lane* (gr-spec §6) when its folder has no `proposal.md` and its
 `deltas.md` holds exactly one requirement block, under `## ADDED` or `## MODIFIED`, and names the
@@ -4807,7 +4807,7 @@ the element blocks of `design.md`; an *element's* stands in an ADDED or MODIFIED
   change removes, unless the change's `design.md` modifies or removes that element, so the archive
   never leaves an element that addresses a requirement that is gone (SPEC174).
 
-**Elements.** (Planned, TASK-185.15; decision-59.) An *element* is a lasting part of a context's
+**Elements.** (Decision-59.) An *element* is a lasting part of a context's
 architecture: a component, a store and its data model, an event between contexts, a non-functional
 target, or a decision that holds beyond the change, which links to its decision record. An element
 need not address a requirement. An element id is `ARC-<PREFIX>-<number>`: `ARC-` in upper case, then
@@ -4838,7 +4838,8 @@ architecture, in the `design.md` of an archived change or in the `design.md` of 
 (SPEC182). A MODIFIED or REMOVED element id is an element of the living architecture of its context
 (SPEC184). An element id appears in one change at most once (SPEC185).
 
-**The living architecture.** (Planned, TASK-185.15 and TASK-185.3; decision-59.)
+**The living architecture.** (Decision-59. Lint reads it; `alz spec archive` writes it, planned,
+TASK-185.3.)
 `specs/<context>/architecture.md` is the living architecture of a context: the elements that serve
 its requirements as of the last archived change, so the architecture is current wherever the spec
 is. It changes through the architecture deltas of a change, which `alz spec archive` merges
@@ -4910,8 +4911,8 @@ needs `--change`, adds the rules of that gate of §7.15 and of each gate before 
 - from `spec` on (lint): an open marker in a file of the change's folder (SPEC121), a
   `needs requirement` cell in an intake file of a context the change touches (SPEC146), and a change
   without `proposal.md` whose `deltas.md` is not one ADDED or MODIFIED requirement with a `Board:`
-  line (SPEC136; planned, TASK-185.15);
-- from `design` on (lint; planned, TASK-185.15): a change that is not on the fast lane without
+  line (SPEC136);
+- from `design` on (lint): a change that is not on the fast lane without
   `design.md` (SPEC170), an ADDED or MODIFIED requirement that no `Addresses:` line of the change's
   `design.md` names, in a change that has one (SPEC173), and a requirement the change removes that
   an element of a living architecture still addresses (SPEC174);
@@ -5044,8 +5045,7 @@ several lines gives one finding, because a finding is one (path, line, rule) at 
 that is missing is SPEC101 at `specs/README.md`. `--change <id>` keeps the findings in
 `specs/changes/<id>/`, in `specs/README.md` and at `specs/`, and those of the gate rules, and counts
 only that folder's open markers. It also keeps SPEC102 and SPEC901 to SPEC904 wherever they are,
-except in the files of another open change other than its `deltas.md` and its `design.md` (the
-`design.md` planned, TASK-185.15), because a rule of the change needs the living specs and
+except in the files of another open change other than its `deltas.md` and its `design.md`, because a rule of the change needs the living specs and
 architectures, the other changes' `deltas.md` and `design.md` and the archive, and is undecided
 without them: a file that is not read fails the run through its own finding (§9.6 "Read limits"), so a
 change run never passes having checked nothing; an `<id>` that is not a kebab-case name, one that names no open
@@ -5057,14 +5057,16 @@ error `spec` at the path, `cannot be read: <cause>`, no rule id and exit 1. `.gi
 it is a regular file; a link anywhere in the layout is SPEC901 and any other entry outside it is
 SPEC102. A broken `## ADDED`, `## MODIFIED` or `## REMOVED` block in an archived change is read only
 for the ids it uses (SPEC112). SPEC111, SPEC112, SPEC131, SPEC144, SPEC172 to SPEC175 and SPEC181 to
-SPEC185 are not decided while a file they need was not read. SPEC113 is not decided while
+SPEC185 are not decided while a file they need was not read. SPEC170, and SPEC136 of a change without
+`deltas.md`, read an absence, so a walk that stopped at the entry limit (SPEC904) decides neither: it
+did not look in every folder. SPEC113 is not decided while
 `specs/README.md` has no usable context table. The images of a link count as links (SPEC150), code
 spans are not skipped, and SPEC151 is
 raised whether or not `--scenarios` is given, without looking at the folder; the names `specs` and
 `scenarios` of its target are compared without regard to ASCII case. A link into `.git`, or whose path
 has an empty, `.`, `..` or backslash segment after it is resolved, is SPEC150: no command asks for
 such a path. A list position that is not an id, in the `requirements` of front matter, in a
-`Covers:` line or (planned, TASK-185.15) in an `Addresses:` line, is SPEC110 (an empty `Covers:` is
+`Covers:` line or in an `Addresses:` line, is SPEC110 (an empty `Covers:` is
 SPEC160); a Requirement cell that starts with
 `REQ-` and breaks the id grammar is SPEC110, and any other text that is not one id, `needs
 requirement` or one marker is SPEC143. A living spec without a `## Requirements` heading has no

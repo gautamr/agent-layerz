@@ -3,11 +3,11 @@ id: TASK-185.15
 title: >-
   alz spec lint: design.md, element blocks and the living architecture (SPEC136,
   SPEC170 to SPEC175, SPEC180 to SPEC185)
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-31T09:58:00Z'
-updated_date: '2026-12-31T10:23:00Z'
+updated_date: '2027-01-01T01:46:00Z'
 labels:
   - area:rust
   - area:spec
@@ -28,12 +28,12 @@ decision-59 makes design.md the architecture design document of every change out
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Lint reads design.md and specs/<context>/architecture.md as store files within the read limits, and architecture.md is part of the layout, no longer SPEC102
-- [ ] #2 Each of SPEC136, SPEC170 to SPEC175 and SPEC180 to SPEC185 has a test built from the catalogue example; SPEC136 runs from the spec gate on, and SPEC170, SPEC173 and SPEC174 from the design gate on
-- [ ] #3 A fast-lane deltas.md takes one Board line between its heading and its first section, a Board line there in a change with proposal.md is SPEC130, and a position in an Addresses line that is not an id is SPEC110
-- [ ] #4 A fast-lane change without design.md gets neither SPEC170 nor SPEC173 at any gate, and a change without proposal.md that breaks SPEC136 gets SPEC170 when design.md is missing; law tests prove both
-- [ ] #5 With --change, another open change's design.md is read for its element ids and keeps its SPEC102 and SPEC901 to SPEC904 findings; a file that is not read, or a walk that stops early, leaves undecided every rule §9.6 says needs it; findings print only ids, paths and lines
-- [ ] #6 The coverage rows that name TASK-185.15 are covered, and a security review finds no blocker
+- [x] #1 Lint reads design.md and specs/<context>/architecture.md as store files within the read limits, and architecture.md is part of the layout, no longer SPEC102
+- [x] #2 Each of SPEC136, SPEC170 to SPEC175 and SPEC180 to SPEC185 has a test built from the catalogue example; SPEC136 runs from the spec gate on, and SPEC170, SPEC173 and SPEC174 from the design gate on
+- [x] #3 A fast-lane deltas.md takes one Board line between its heading and its first section, a Board line there in a change with proposal.md is SPEC130, and a position in an Addresses line that is not an id is SPEC110
+- [x] #4 A fast-lane change without design.md gets neither SPEC170 nor SPEC173 at any gate, and a change without proposal.md that breaks SPEC136 gets SPEC170 when design.md is missing; law tests prove both
+- [x] #5 With --change, another open change's design.md is read for its element ids and keeps its SPEC102 and SPEC901 to SPEC904 findings; a file that is not read, or a walk that stops early, leaves undecided every rule §9.6 says needs it; findings print only ids, paths and lines
+- [x] #6 The coverage rows that name TASK-185.15 are covered, and a security review finds no blocker
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -76,4 +76,10 @@ Files: crates/alz-core/src/spec/{ids.rs, names.rs, delta_file.rs, design_file.rs
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-31 (re-review of PR #132): a fenced code block that an element block opens must close inside that same block: before the next line that would be a heading of level 1 to 3 if it stood outside the fence, and before the end of the file. Otherwise it is SPEC180, so no fence hides a later element (LAYERING-SPEC §9.6 "Elements"). Test it with a fence that holds a "### ARC-…" line and one that never closes. SPEC170 fires for a change not on the fast lane: one with proposal.md, or one without it that breaks SPEC136. A fast-lane deltas.md holds at most one Board line.
+
+Implemented in crates/alz-core/src/spec (parts, citation, element, design_file, architecture_file, lane, design_rules; ids, names, lines, survey, delta_file, cross, lint extended). Decisions and limits: SPEC185 is reported once per id, at its second heading; first-only findings for repeated stray lines (Board lines, stray text, stray ARC- headings) bound the output; SPEC136 is not raised when deltas.md is absent (SPEC135 covers it) and the change is then treated as not fast-lane; SPEC173 needs only the change's own deltas and design; SPEC172, 174, 175, 181, 182 and 184 need the whole store walk and the files they compare, otherwise they are undecided. Element fences are bounded: inside an architecture section or Elements section a fence must close before the next heading of level 1 to 3, so no fence hides a later element. Tests: spec/tests/design.rs (one per rule and example message), spec/tests/design_laws.rs (monotone gates, fast-lane laws, citations as sets, undecided cases, other open change and archive reads, linear-time pathological inputs), crates/alz/tests/spec_lint.rs (command level). Tests were written alongside the code in one pass; the first compile was green, so the tests were not seen red first. Checks: mise run rust:check exit 0 (fmt, clippy -D warnings, 97 test binaries ok, 0 failed), mise run alz:check passed, spec_coverage 9 passed, diagnostic_codes 2 passed. Left for the security review (criterion 6).
+
+Security and review round: B1 the three completeness answers are computed once in Lookups::new (Complete), no per-element walk of the store; S1 SPEC170 and SPEC136 of a change without deltas.md need a walk that reached its end, and lane_of leaves an absent deltas.md open otherwise; S2 offending() makes at most one SPEC172 or SPEC175 per citation line; N1 doubling tests (context folders x elements, open changes with designs, one Addresses line with many ids) time the rules over the kept models, and the whole run for the line, because the in-memory test store lists a folder by scanning every entry. Review: a folder named design.md or deltas.md in another change keeps its SPEC102 in a --change run; any fence in a REMOVED element is SPEC180; SPEC136 is also reported for a change with no deltas.md and no proposal.md; SPEC185 is reported at every later heading of an id; twice() folds instead of mutating inside filter_map; ElementId::number removed. For TASK-185.3: archive needs an ElementDelta sum type (Based on, Was and Reason kept; no citations on REMOVED); it is not built here.
+
+Reviews 2026-12-31 to 2027-01-01: security review found B1 (design rules rescanned the store per element: elements × folders), S1 (SPEC170 decided on a halted walk), S2 (one finding per cited id); all fixed in 306758d and 4c0918c and re-reviewed with no blocker. B1 confirmed and its fix measured on a release binary: 4000 contexts × 40000 elements 0.70 s user before, 0.04 s after. Code review: no blocker; its three SHOULD items (folder named design.md or deltas.md in another change, the halted-walk SPEC170 test, fences in a REMOVED element) fixed in the same commits.
 <!-- SECTION:NOTES:END -->

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use crate::diagnostic::{Message, MessagePart};
+use crate::spec::design_rules::{compare_designs, gate_rules as design_gate_rules};
 use crate::spec::finding::{Finding, Problem};
 use crate::spec::model::{Block, Section};
 use crate::spec::names::{ContextName, KebabName, ReqId};
@@ -24,7 +25,7 @@ fn printable(id: &ReqId) -> MessagePart {
 }
 
 /// Where the first definition of each living id is.
-type Definitions = BTreeMap<ReqId, (String, NonZeroU32)>;
+pub(super) type Definitions = BTreeMap<ReqId, (String, NonZeroU32)>;
 
 fn living(store: &Store) -> impl Iterator<Item = (&ContextName, &String, &Block)> + '_ {
     store
@@ -39,7 +40,7 @@ fn living(store: &Store) -> impl Iterator<Item = (&ContextName, &String, &Block)
         })
 }
 
-fn known(store: &Store) -> Option<&Contexts> {
+pub(super) fn known(store: &Store) -> Option<&Contexts> {
     match &store.readme {
         Readme::Read(contexts @ Contexts::Known(_)) => Some(contexts),
         Readme::Read(Contexts::Unknown) | Readme::Missing | Readme::Unread => None,
@@ -47,7 +48,7 @@ fn known(store: &Store) -> Option<&Contexts> {
 }
 
 /// Whether every living spec that exists was read.
-fn specs_complete(store: &Store) -> bool {
+pub(super) fn specs_complete(store: &Store) -> bool {
     store.complete
         && store
             .contexts
@@ -372,7 +373,9 @@ pub(super) fn gate_rules(store: &Store, change: &KebabName, gate: Gate) -> Vec<F
                 )
             })
         });
-    open.chain(needs).collect()
+    open.chain(needs)
+        .chain(design_gate_rules(store, change, gate))
+        .collect()
 }
 
 /// Every rule that compares files, except the gate's.
@@ -383,5 +386,6 @@ pub(super) fn compare(store: &Store) -> Vec<Finding> {
         .chain(living_findings)
         .chain(delta_ids(store, &defined))
         .chain(intake_and_hidden(store, &defined))
+        .chain(compare_designs(store, &defined))
         .collect()
 }

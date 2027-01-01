@@ -10,21 +10,23 @@ use std::num::NonZeroU32;
 
 use crate::diagnostic::Message;
 use crate::path::SafeRelPath;
+use crate::spec::architecture_file::read_architecture;
 use crate::spec::delta_file::{read_deltas, read_proposal};
+use crate::spec::design_file::read_design;
 use crate::spec::finding::{Finding, Problem};
-use crate::spec::ids::{IdText, read_id};
+use crate::spec::ids::{IdText, read_element_id, read_id};
 use crate::spec::intake::{self, Kind};
 use crate::spec::layout::{
     InChange, InContext, InScreens, InSpecs, archive_folder, in_change, in_context, in_screens,
     in_specs, is_image_name, scenario_file, source_file,
 };
-use crate::spec::lines::{Line, lines, unfenced};
+use crate::spec::lines::{Bounded, Line, lines, scan as scan_lines, unfenced};
 use crate::spec::links::{Target, is_hidden, resolve};
 use crate::spec::lint::LintError;
 use crate::spec::markdown::{heading, link_targets};
 use crate::spec::markers::scan as scan_markers;
-use crate::spec::model::{Block, Deltas, IdAt};
-use crate::spec::names::{ContextName, KebabName, ReqId};
+use crate::spec::model::{Architecture, Block, Deltas, Design, IdAt};
+use crate::spec::names::{ContextName, ElementId, KebabName, ReqId};
 use crate::spec::readme::{self, Contexts};
 use crate::spec::rule::Rule;
 use crate::spec::scenario_file;
@@ -58,6 +60,9 @@ pub(super) enum Readme {
 /// A living spec: its path and its blocks.
 pub(super) type SpecBlocks = (String, Vec<Block>);
 
+/// A living architecture: its path and its elements.
+pub(super) type LivingArchitecture = (String, Architecture);
+
 /// An intake file, read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct IntakeFile {
@@ -69,6 +74,7 @@ pub(super) struct IntakeFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ContextDir {
     pub spec: Loaded<SpecBlocks>,
+    pub architecture: Loaded<LivingArchitecture>,
     pub screens: Vec<IntakeFile>,
     pub sources: Vec<IntakeFile>,
     pub images: BTreeSet<String>,
@@ -80,6 +86,9 @@ pub(super) struct ChangeDir {
     /// The folder, ending in `/`.
     pub folder: String,
     pub deltas: Loaded<Deltas>,
+    /// Whether the folder has a `proposal.md`, read or not: it decides the lane.
+    pub has_proposal: bool,
+    pub design: Loaded<Design>,
     /// The paths of the files of the change that were read.
     pub files: Vec<String>,
 }
@@ -100,6 +109,10 @@ pub(super) struct Store {
     pub archived: BTreeSet<ReqId>,
     /// Whether every archived `deltas.md` was read.
     pub archive_complete: bool,
+    /// The element ids that the `design.md` of an archived change uses, REMOVED included.
+    pub archived_elements: BTreeSet<ElementId>,
+    /// Whether every archived `design.md` was read.
+    pub archive_designs_complete: bool,
     /// Whether the walk reached every folder: it did not when the entry limit stopped it
     /// (SPEC904), and then every rule that concludes that something is absent is undecided.
     pub complete: bool,
@@ -139,6 +152,8 @@ pub(super) fn survey(source: &mut impl SpecSource, scenarios: bool) -> Result<Su
                 changes: BTreeMap::new(),
                 archived: BTreeSet::new(),
                 archive_complete: true,
+                archived_elements: BTreeSet::new(),
+                archive_designs_complete: true,
                 complete: true,
                 hidden: Vec::new(),
                 open_markers: BTreeMap::new(),
@@ -508,6 +523,7 @@ impl<S: SpecSource> Survey<'_, S> {
         }
         let mut dir = ContextDir {
             spec: Loaded::Absent,
+            architecture: Loaded::Absent,
             screens: Vec::new(),
             sources: Vec::new(),
             images: BTreeSet::new(),
@@ -527,6 +543,16 @@ impl<S: SpecSource> Survey<'_, S> {
                         self.push_all(&entry_path, read.problems);
                         self.scan(&entry_path, &found, true, false)?;
                         dir.spec = Loaded::Read((entry_path, read.blocks));
+                    }
+                }
+                (InContext::Architecture, kind) => {
+                    dir.architecture = Loaded::Unread;
+                    if let Some(text) = self.file(&entry_path, kind)? {
+                        let scanned = scan_lines(&text, Some(Bounded::ElementsSection));
+                        let read = read_architecture(&scanned);
+                        self.push_all(&entry_path, read.problems);
+                        self.scan(&entry_path, &scanned.lines, true, false)?;
+                        dir.architecture = Loaded::Read((entry_path, read.architecture));
                     }
                 }
                 (InContext::Screens, kind) => self.screens(&entry_path, kind, &mut dir)?,
@@ -648,9 +674,12 @@ impl<S: SpecSource> Survey<'_, S> {
             return Ok(());
         }
         let folder = format!("{path}/");
+        let has_proposal = entries.iter().any(|entry| entry.name == "proposal.md");
         let mut dir = ChangeDir {
             folder: folder.clone(),
             deltas: Loaded::Absent,
+            has_proposal,
+            design: Loaded::Absent,
             files: Vec::new(),
         };
         for entry in &entries {
@@ -664,7 +693,7 @@ impl<S: SpecSource> Survey<'_, S> {
                     dir.deltas = Loaded::Unread;
                     if let Some(text) = self.file(&entry_path, kind)? {
                         let found = lines(&text);
-                        let read = read_deltas(&found, change);
+                        let read = read_deltas(&found, change, has_proposal);
                         self.push_all(&entry_path, read.problems);
                         self.scan(&entry_path, &found, true, false)?;
                         dir.files.push(entry_path);
@@ -680,10 +709,14 @@ impl<S: SpecSource> Survey<'_, S> {
                     }
                 }
                 (InChange::Design, kind) => {
+                    dir.design = Loaded::Unread;
                     if let Some(text) = self.file(&entry_path, kind)? {
-                        let found = lines(&text);
-                        self.scan(&entry_path, &found, true, false)?;
+                        let scanned = scan_lines(&text, Some(Bounded::DesignSections));
+                        let read = read_design(&scanned, change);
+                        self.push_all(&entry_path, read.problems);
+                        self.scan(&entry_path, &scanned.lines, true, false)?;
                         dir.files.push(entry_path);
+                        dir.design = Loaded::Read(read.design);
                     }
                 }
                 (InChange::Keep | InChange::Stray, kind) => self.stray(&entry_path, kind),
@@ -724,7 +757,11 @@ impl<S: SpecSource> Survey<'_, S> {
                         Some(text) => self.used_ids(&text),
                         None => self.out.store.archive_complete = false,
                     },
-                    (InChange::Proposal | InChange::Design, kind) => {
+                    (InChange::Design, kind) => match self.file(&file_path, kind)? {
+                        Some(text) => self.used_elements(&text),
+                        None => self.out.store.archive_designs_complete = false,
+                    },
+                    (InChange::Proposal, kind) => {
                         if !self.listed_file(&file_path, kind) {
                             self.out.store.archive_complete = false;
                         }
@@ -748,6 +785,20 @@ impl<S: SpecSource> Survey<'_, S> {
                 IdText::Broken | IdText::NotAnId => None,
             });
         self.out.store.archived.extend(ids);
+    }
+
+    /// The element ids of the headings of an archived `design.md`, which lint reads for nothing
+    /// else.
+    fn used_elements(&mut self, text: &str) {
+        let scanned = scan_lines(text, Some(Bounded::DesignSections));
+        let ids = unfenced(&scanned.lines)
+            .filter_map(|line| heading(line.text).filter(|found| found.level == 3))
+            .filter_map(|found| found.text.split(' ').next().map(read_element_id))
+            .filter_map(|read| match read {
+                IdText::Id(id) => Some(id),
+                IdText::Broken | IdText::NotAnId => None,
+            });
+        self.out.store.archived_elements.extend(ids);
     }
 
     fn scenarios_folder(&mut self, path: &str, kind: EntryKind) -> Result<(), LintError> {
