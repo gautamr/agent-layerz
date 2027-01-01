@@ -100,6 +100,7 @@ mod tests {
                 .env_clear()
                 .env("PATH", real_path())
                 .envs(self.pairs())
+                .timeout(Duration::from_secs(60))
                 .output()
                 .expect("git runs");
             assert!(
@@ -337,6 +338,7 @@ mod tests {
             .envs(place.pairs())
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_ALLOW_PROTOCOL", "")
+            .timeout(Duration::from_secs(60))
             .output()
             .expect("git runs");
         assert!(!missing.status.success(), "the blob was fetched");
@@ -500,29 +502,54 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(60));
     }
 
-    /// Spec §9.6 "Archive": a call that outlives its deadline is the error git naming the file and
-    /// the commit, and the whole run shares a budget: a run that uses it up is the error git with
-    /// the budget's message.
+    /// Spec §9.6 "Archive": a read that outlives its deadline is the error git naming the file and
+    /// the commit, a preflight that does is the error git naming no file, and the messages are the
+    /// ones of the spec.
     #[test]
-    fn a_call_that_outlives_its_deadline_and_a_spent_budget_are_errors() {
+    fn a_read_and_a_preflight_that_outlive_their_deadline_are_errors_with_their_own_messages() {
         let place = Place::new();
         place.write("repo/specs/orders/spec.md", SPEC);
         let at = place.commit_all(&place.repo());
-        let path = place.stand_in("case \"$1\" in rev-parse) sleep 30;; esac");
-        // Each call may take four seconds, and the budget is long.
+        // Each call may take four seconds.
         let deadlines = Deadlines {
             clone: Duration::from_secs(60),
             other: Duration::from_secs(4),
         };
-        let runner = place.runner(&path, &[], deadlines);
-        // The version check does not run rev-parse, so the runner exists.
+        let slow_read = place.stand_in("case \"$*\" in *cat-file*) sleep 30;; esac");
+        let runner = place.runner(&slow_read, &[], deadlines);
+        let outcome = read(&runner, &place.repo(), &at);
         assert_eq!(
-            read(&runner, &place.repo(), &at),
+            outcome,
             Err(HistoryFailure::TimedOut {
                 file: spec_file(),
                 commit: at.clone()
             })
         );
+        assert_eq!(
+            outcome.expect_err("an error").to_string(),
+            format!(
+                "cannot read specs/orders/spec.md at {at}: git did not finish within 120 seconds",
+                at = at.as_str()
+            )
+        );
+        let slow_preflight = place.stand_in("case \"$1\" in rev-parse) sleep 30;; esac");
+        let runner = place.runner(&slow_preflight, &[], deadlines);
+        let outcome = read(&runner, &place.repo(), &at);
+        assert_eq!(outcome, Err(HistoryFailure::PreflightTimedOut));
+        assert_eq!(
+            outcome.expect_err("an error").to_string(),
+            "cannot read the history of specs/: git did not finish within 120 seconds"
+        );
+    }
+
+    /// Spec §9.6 "Archive": all the calls of the history reads, the preflight included, share a
+    /// budget of 300 seconds; a run that uses it up is the error git with the budget's message.
+    #[test]
+    fn a_spent_budget_is_the_error_git_with_the_budget_message() {
+        let place = Place::new();
+        place.write("repo/specs/orders/spec.md", SPEC);
+        let at = place.commit_all(&place.repo());
+        let path = place.stand_in("case \"$1\" in rev-parse) sleep 30;; esac");
         // The budget is shorter than a call may take, and is spent first.
         let runner = place.runner(&path, &[], Deadlines::STANDARD);
         let started = Instant::now();
@@ -530,7 +557,80 @@ mod tests {
             .with_budget(Duration::from_secs(1))
             .file_at(&at, &spec_file());
         assert_eq!(outcome, Err(HistoryFailure::BudgetSpent));
+        assert_eq!(
+            outcome.expect_err("an error").to_string(),
+            "cannot read the history of specs/: git did not finish within 300 seconds"
+        );
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    /// Spec §9.6 "Archive": the version check of §6 is one call of its own with its own deadline,
+    /// made before the budget of the reads starts: a git that hangs on it is the error of §6 after
+    /// that deadline, and the budget of 300 seconds is not what ends it.
+    #[test]
+    fn the_version_check_has_its_own_deadline_outside_the_history_budget() {
+        let place = Place::new();
+        let path = place.stand_in("case \"$1\" in --version|version) sleep 30;; esac");
+        let deadlines = Deadlines {
+            clone: Duration::from_secs(60),
+            other: Duration::from_secs(2),
+        };
+        let started = Instant::now();
+        let vars: EnvVars = place
+            .pairs()
+            .into_iter()
+            .chain([(OsString::from("PATH"), path)])
+            .collect();
+        let refused =
+            GitRunner::with_launcher(launcher(), &EnvSnapshot::from_vars(vars), deadlines)
+                .expect_err("a git that hangs is refused");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(
+            refused.diagnostic().to_string().starts_with("error [git] "),
+            "{}",
+            refused.diagnostic()
+        );
+    }
+
+    /// Spec §9.6 "Archive": output that did not end after git did (a descendant holds the pipe) may
+    /// be a part of the file, so it is an error of the read, not a short blob; the same for the
+    /// preflight.
+    #[test]
+    fn output_that_does_not_end_after_git_is_an_error_and_not_a_short_file() {
+        let place = Place::new();
+        place.write("repo/specs/orders/spec.md", SPEC);
+        let at = place.commit_all(&place.repo());
+        let held_read = place.stand_in("case \"$*\" in *cat-file*) sleep 6 & ;; esac");
+        let outcome = read(
+            &place.runner(&held_read, &[], Deadlines::STANDARD),
+            &place.repo(),
+            &at,
+        );
+        assert_eq!(
+            outcome,
+            Err(HistoryFailure::Unreadable {
+                file: spec_file(),
+                commit: at.clone()
+            })
+        );
+        assert_eq!(
+            outcome.expect_err("an error").to_string(),
+            format!(
+                "cannot read specs/orders/spec.md at {at}: the output of git could not be read",
+                at = at.as_str()
+            )
+        );
+        let held_preflight = place.stand_in("case \"$1\" in rev-parse) sleep 6 & ;; esac");
+        let outcome = read(
+            &place.runner(&held_preflight, &[], Deadlines::STANDARD),
+            &place.repo(),
+            &at,
+        );
+        assert_eq!(outcome, Err(HistoryFailure::PreflightUnreadable));
     }
 
     fn real_git() -> String {

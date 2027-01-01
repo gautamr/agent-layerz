@@ -69,6 +69,9 @@ pub(super) struct Completed {
     pub stdout: Vec<u8>,
     /// Whether git wrote more than the limit; the rest was read and dropped.
     pub stdout_truncated: bool,
+    /// Whether standard output ended by itself before the grace period passed. A stream that did
+    /// not end (a descendant of git keeps the pipe open) gave only what had come by then.
+    pub stdout_ended: bool,
     pub stderr: Vec<u8>,
 }
 
@@ -174,6 +177,8 @@ fn stream(
 struct Gathered {
     bytes: Vec<u8>,
     truncated: bool,
+    /// Whether the stream ended, and not the time ran out.
+    ended: bool,
 }
 
 /// Everything that arrives on `pieces` until the stream ends or `until` passes. A stream that has
@@ -182,15 +187,18 @@ fn gather(pieces: &Receiver<Piece>, until: Instant) -> Result<Gathered, GitFailu
     let mut gathered = Gathered {
         bytes: Vec::new(),
         truncated: false,
+        ended: false,
     };
     loop {
         match pieces.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok(Piece::Bytes(bytes)) => gathered.bytes.extend_from_slice(&bytes),
             Ok(Piece::Dropped) => gathered.truncated = true,
             Ok(Piece::Failed(error)) => return Err(GitFailure::Io(error)),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+            Err(RecvTimeoutError::Disconnected) => {
+                gathered.ended = true;
                 return Ok(gathered);
             }
+            Err(RecvTimeoutError::Timeout) => return Ok(gathered),
         }
     }
 }
@@ -366,6 +374,7 @@ pub(super) fn run(invocation: Invocation<'_>) -> Result<Completed, GitFailure> {
                 status,
                 stdout: stdout.bytes,
                 stdout_truncated: stdout.truncated,
+                stdout_ended: stdout.ended,
                 stderr: stderr.bytes,
             })
         }

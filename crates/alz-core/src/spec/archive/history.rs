@@ -43,6 +43,21 @@ pub enum HistoryFailure {
     /// The budget of 300 seconds for all the reads of the run is spent.
     #[error("cannot read the history of specs/: git did not finish within 300 seconds")]
     BudgetSpent,
+    /// The preflight outlived its deadline.
+    #[error("cannot read the history of specs/: git did not finish within 120 seconds")]
+    PreflightTimedOut,
+    /// The output of the preflight could not be read: a pipe failed, or the output did not end.
+    #[error("cannot read the history of specs/: the output of git could not be read")]
+    PreflightUnreadable,
+    /// The output of one read could not be read: a pipe failed, or the output did not end after git
+    /// did, so it may be only a part of the file.
+    #[error("cannot read {file} at {commit}: the output of git could not be read", commit = .commit.as_str())]
+    Unreadable {
+        /// The file that was read.
+        file: LivingFile,
+        /// The commit it was read at.
+        commit: CommitId,
+    },
     /// One read outlived its deadline.
     #[error("cannot read {file} at {commit}: git did not finish within 120 seconds", commit = .commit.as_str())]
     TimedOut {

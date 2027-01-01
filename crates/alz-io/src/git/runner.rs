@@ -221,6 +221,11 @@ impl GitRunner {
         })?;
         if done.stdout_truncated {
             Err(GitFailure::OutputTooLarge)
+        } else if !done.stdout_ended {
+            // A blob that was cut short would read as a changed or missing block.
+            Err(GitFailure::Io(io::Error::other(
+                "the output of git did not end after git did",
+            )))
         } else {
             Ok(Answer {
                 code: done.status.code(),

@@ -81,8 +81,7 @@ impl<'a> SpecHistory<'a> {
     fn run(
         &mut self,
         call: &RepositoryCall<'_>,
-        commit: &CommitId,
-        file: &LivingFile,
+        at: Option<(&CommitId, &LivingFile)>,
     ) -> Result<Called, HistoryFailure> {
         let (deadline, by_budget) = self.next_deadline()?;
         match self.runner.run_history(call, deadline) {
@@ -90,24 +89,30 @@ impl<'a> SpecHistory<'a> {
             Err(GitFailure::OutputTooLarge) => Ok(Called::TooLarge),
             Err(GitFailure::Spawn(_)) => Err(HistoryFailure::GitMissing),
             Err(GitFailure::TimedOut { .. }) if by_budget => Err(HistoryFailure::BudgetSpent),
-            Err(
-                GitFailure::TimedOut { .. }
-                | GitFailure::Io(_)
-                | GitFailure::Exited { .. }
-                | GitFailure::Unreadable(_),
-            ) => Err(HistoryFailure::TimedOut {
-                file: file.clone(),
-                commit: commit.clone(),
-            }),
+            Err(GitFailure::TimedOut { .. }) => Err(at.map_or(
+                HistoryFailure::PreflightTimedOut,
+                |(commit, file)| HistoryFailure::TimedOut {
+                    file: file.clone(),
+                    commit: commit.clone(),
+                },
+            )),
+            Err(GitFailure::Io(_) | GitFailure::Exited { .. } | GitFailure::Unreadable(_)) => Err(
+                at.map_or(HistoryFailure::PreflightUnreadable, |(commit, file)| {
+                    HistoryFailure::Unreadable {
+                        file: file.clone(),
+                        commit: commit.clone(),
+                    }
+                }),
+            ),
         }
     }
 
     /// The preflight: `git rev-parse --git-dir` in the root, once, before the first read.
-    fn preflight(&mut self, commit: &CommitId, file: &LivingFile) -> Result<(), HistoryFailure> {
+    fn preflight(&mut self) -> Result<(), HistoryFailure> {
         if self.preflight_passed {
             return Ok(());
         }
-        let called = self.run(&RepositoryCall::GitDir { root: self.root }, commit, file)?;
+        let called = self.run(&RepositoryCall::GitDir { root: self.root }, None)?;
         match called {
             Called::Answered(Answer { code: Some(0), .. }) => {
                 self.preflight_passed = true;
@@ -128,15 +133,14 @@ impl History for SpecHistory<'_> {
         commit: &CommitId,
         file: &LivingFile,
     ) -> Result<AtCommit, HistoryFailure> {
-        self.preflight(commit, file)?;
+        self.preflight()?;
         let called = self.run(
             &RepositoryCall::BlobAt {
                 root: self.root,
                 commit,
                 file,
             },
-            commit,
-            file,
+            Some((commit, file)),
         )?;
         // More than 1 MiB on standard output ended the call: the file is too large there.
         let Called::Answered(answer) = called else {
