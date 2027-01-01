@@ -13,6 +13,9 @@ pub enum ArchiveError {
     /// Another process holds the lock on `specs/`.
     #[error("another alz spec archive is running")]
     Busy,
+    /// `specs/` cannot be opened: it is a link, is not a folder, or the system refuses.
+    #[error("cannot open specs/: {0}")]
+    Open(#[source] io::Error),
     /// The lock on `specs/` cannot be taken, or `specs/` cannot be opened to take it.
     #[error("cannot lock specs/: {0}")]
     Lock(#[source] io::Error),
@@ -67,13 +70,30 @@ impl ArchiveError {
     #[must_use]
     pub fn path(&self) -> &str {
         match self {
-            Self::Busy | Self::Lock(_) => "specs/",
+            Self::Busy | Self::Open(_) | Self::Lock(_) => "specs/",
             Self::Changed { path }
             | Self::Linked { path }
             | Self::Foreign { path }
             | Self::ForeignGroup { path }
             | Self::Read { path, .. }
             | Self::Write { path, .. } => path,
+        }
+    }
+
+    /// The same failure as the error of locking: a run that writes opens `specs/` only to lock it, so
+    /// a failure to open it is a lock that cannot be taken.
+    #[must_use]
+    pub fn while_locking(self) -> Self {
+        match self {
+            Self::Open(source) => Self::Lock(source),
+            kept @ (Self::Busy
+            | Self::Lock(_)
+            | Self::Changed { .. }
+            | Self::Linked { .. }
+            | Self::Foreign { .. }
+            | Self::ForeignGroup { .. }
+            | Self::Read { .. }
+            | Self::Write { .. }) => kept,
         }
     }
 

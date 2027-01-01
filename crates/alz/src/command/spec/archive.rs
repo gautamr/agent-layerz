@@ -17,13 +17,14 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use alz_core::git::VersionRefusal;
 use alz_core::spec::{
     ArchiveError, ArchivePlan, CommitId, Finding, History, HistoryFailure, LivingFile, archive,
 };
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, UtcDay, Where};
 use alz_io::{
-    ArchiveError as StoreError, Deadlines, GitRunner, GitRunnerError, LockedSpecs, RepoRoot,
-    SpecHistory, SpecsFolder, WriteFailure,
+    ArchiveError as StoreError, CHANGED_SINCE_WRITTEN, Deadlines, GitRunner, GitRunnerError, Left,
+    LockedSpecs, RepoRoot, SpecHistory, SpecsFolder, Undone, Unremoved, WriteFailure,
 };
 use clap::CommandFactory;
 use clap::error::ErrorKind;
@@ -52,7 +53,13 @@ pub fn run(
     };
     let Some(day) = today() else {
         return fail(
-            Diagnostic::error(Code::Spec, None, Message::new("cannot read the clock")),
+            Diagnostic::error(
+                Code::Spec,
+                None,
+                Message::new(
+                    "cannot read the date: the clock of the system is before 1970 or too far ahead",
+                ),
+            ),
             stderr,
         );
     };
@@ -67,7 +74,9 @@ pub fn run(
         env: surroundings.env,
     };
     match repository.open_specs() {
-        Err(error) => fail(store_error(&error), stderr),
+        // A run that writes opens the folder only to lock it, and says so.
+        Err(error) if args.dry_run => fail(store_error(&error), stderr),
+        Err(error) => fail(store_error(&error.while_locking()), stderr),
         Ok(None) => run.without_specs(&repository, stdout, stderr),
         Ok(Some(specs)) if args.dry_run => run.dry(&specs, stdout, stderr),
         Ok(Some(specs)) => match specs.lock() {
@@ -118,25 +127,27 @@ struct LazyHistory<'a> {
     history: Option<SpecHistory<'a>>,
 }
 
+impl<'a> LazyHistory<'a> {
+    /// The runner, started on the first call; a git that is refused stays refused for the run.
+    fn runner(&self) -> Result<&'a GitRunner, HistoryFailure> {
+        let cell: &'a OnceCell<Result<GitRunner, GitRunnerError>> = self.runner;
+        cell.get_or_init(|| GitRunner::new(self.env, Deadlines::STANDARD))
+            .as_ref()
+            .map_err(|_refused| HistoryFailure::GitMissing)
+    }
+}
+
 impl History for LazyHistory<'_> {
     fn file_at(
         &mut self,
         commit: &CommitId,
         file: &LivingFile,
     ) -> Result<alz_core::spec::AtCommit, HistoryFailure> {
-        if self.history.is_none() {
-            let runner = self
-                .runner
-                .get_or_init(|| GitRunner::new(self.env, Deadlines::STANDARD))
-                .as_ref()
-                .map_err(|_refused| HistoryFailure::GitMissing)?;
-            self.history = Some(SpecHistory::new(runner, self.root));
-        }
+        let runner = self.runner()?;
+        let root = self.root;
         self.history
-            .as_mut()
-            .map_or(Err(HistoryFailure::GitMissing), |history| {
-                history.file_at(commit, file)
-            })
+            .get_or_insert_with(|| SpecHistory::new(runner, root))
+            .file_at(commit, file)
     }
 }
 
@@ -177,9 +188,11 @@ impl Run<'_> {
             ),
             ArchiveError::History(failure) => fail(
                 // A git that was refused says why, as §6 does; any other failure says what it is.
-                match runner.get() {
-                    Some(Err(refused)) => refused.diagnostic(),
-                    Some(Ok(_)) | None => Diagnostic::error(
+                match (runner.get(), &failure) {
+                    (Some(Err(refused)), _) => refused.diagnostic(),
+                    // A git that cannot be started is the error of §6, as for any command.
+                    (_, HistoryFailure::GitMissing) => VersionRefusal::NotStarted.diagnostic(),
+                    (Some(Ok(_)) | None, _) => Diagnostic::error(
                         Code::Git,
                         None,
                         Message::new(Stripped::from_untrusted(&failure.to_string())),
@@ -247,7 +260,10 @@ impl Run<'_> {
         print_findings(&plan, stderr);
         let change = self.args.change.to_string();
         if show(&plan.patch(), stdout, stderr) != 0 {
-            prepared.abandon();
+            // The folder it made stays only when it cannot be removed, and then it is said.
+            if let Err(error) = prepared.abandon() {
+                fail(store_error(&error), stderr);
+            }
             return 1;
         }
         match prepared.write(&plan) {
@@ -262,15 +278,15 @@ impl Run<'_> {
             ),
             Err(failure) => {
                 emit_diagnostics(&write_failure(failure), stderr);
-                show(
-                    &format!("spec archive: {change} not archived; the change is still open\n"),
-                    stdout,
-                    stderr,
-                )
-                .max(1)
+                show(&not_archived(&change), stdout, stderr).max(1)
             }
         }
     }
+}
+
+/// The summary of a write that failed and was undone.
+fn not_archived(change: &str) -> String {
+    format!("spec archive: {change} not archived; the change is still open\n")
 }
 
 /// `<n> file` or `<n> files`.
@@ -338,37 +354,76 @@ fn store_error(error: &StoreError) -> Diagnostic {
     )
 }
 
-/// What a failed write prints: the error at its path, then what became of each file it wrote.
+/// What a failed write prints: the error at its path, what became of each file it wrote, then
+/// each temporary file or folder it made and could not remove.
 fn write_failure(failure: WriteFailure) -> Diagnostics {
-    let WriteFailure { error, undone } = failure;
+    let WriteFailure {
+        error,
+        undone,
+        left,
+    } = failure;
     std::iter::once(store_error(&error))
-        .chain(undone.into_iter().map(|file| {
-            let at = Some(Where::repository_file(Stripped::from_untrusted(&file.path)));
-            match file.outcome {
-                Ok(()) => Diagnostic::note(Code::Spec, at, Message::new("restored")),
-                Err(cause) if file.created => Diagnostic::error(
-                    Code::Spec,
-                    at,
-                    Message::new("could not be removed: ")
-                        .then(Stripped::from_untrusted(&cause))
-                        .then("; delete it"),
-                ),
-                Err(cause) => Diagnostic::error(
-                    Code::Spec,
-                    at,
-                    Message::new("could not be restored: ")
-                        .then(Stripped::from_untrusted(&cause))
-                        .then("; run git restore -- ")
-                        .then(Stripped::from_untrusted(&file.path)),
-                ),
-            }
-        }))
+        .chain(undone.iter().map(undone_line))
+        .chain(left.iter().map(left_line))
         .collect()
+}
+
+fn at(path: &str) -> Option<Where> {
+    Some(Where::repository_file(Stripped::from_untrusted(path)))
+}
+
+/// What became of one file: restored, or what to do with it.
+fn undone_line(file: &Undone) -> Diagnostic {
+    let path = at(file.path());
+    match file {
+        Undone::Restored { .. } | Undone::Removed { .. } => {
+            Diagnostic::note(Code::Spec, path, Message::new("restored"))
+        }
+        Undone::NotRestored { cause, .. } => Diagnostic::error(
+            Code::Spec,
+            path,
+            Message::new("could not be restored: ")
+                .then(Stripped::from_untrusted(cause))
+                .then("; run git restore -- ")
+                .then(Stripped::from_untrusted(file.path())),
+        ),
+        // Someone else edited a file the run created: it is theirs now, so no advice to delete it.
+        Undone::NotRemoved {
+            cause: Unremoved::Edited,
+            ..
+        } => Diagnostic::error(
+            Code::Spec,
+            path,
+            Message::new("could not be restored: ").then(CHANGED_SINCE_WRITTEN),
+        ),
+        Undone::NotRemoved {
+            cause: Unremoved::Failed(cause),
+            ..
+        } => Diagnostic::error(
+            Code::Spec,
+            path,
+            Message::new("could not be removed: ")
+                .then(Stripped::from_untrusted(cause))
+                .then("; delete it"),
+        ),
+    }
+}
+
+fn left_line(left: &Left) -> Diagnostic {
+    Diagnostic::error(
+        Code::Spec,
+        at(&left.path),
+        Message::new("could not be removed: ")
+            .then(Stripped::from_untrusted(&left.cause))
+            .then("; delete it"),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{UNAVAILABLE, refuse_on_windows};
+    use alz_io::{ArchiveError, CHANGED_SINCE_WRITTEN, Left, Undone, Unremoved, WriteFailure};
+
+    use super::{UNAVAILABLE, refuse_on_windows, write_failure};
 
     /// Spec §9.6 "Archive", §10.1: on Windows the command refuses before it reads anything, with
     /// the error `spec` and exit 69; on any other platform it does not refuse.
@@ -384,5 +439,71 @@ mod tests {
         let mut silent = Vec::new();
         assert_eq!(refuse_on_windows(false, &mut silent), None);
         assert_eq!(silent.len(), 0);
+    }
+
+    #[test]
+    fn a_failed_write_ends_with_the_summary_that_the_change_is_still_open() {
+        assert_eq!(
+            super::not_archived("refunds"),
+            "spec archive: refunds not archived; the change is still open\n"
+        );
+    }
+
+    fn text(failure: WriteFailure) -> String {
+        write_failure(failure)
+            .iter()
+            .map(|diagnostic| format!("{diagnostic}\n"))
+            .collect()
+    }
+
+    /// Spec §9.6 "Archive": after a write that failed, the error is printed at its path, then a line
+    /// for each file: restored; could not be restored with the command that restores it; could not
+    /// be removed with the advice to delete it; and, for a created file that someone edited, could
+    /// not be restored with no advice to delete it. A temporary file or folder that was left is
+    /// told the same way as a file that could not be removed.
+    #[test]
+    fn a_failed_write_prints_the_error_and_a_line_for_each_file_and_each_thing_left() {
+        let failure = WriteFailure {
+            error: ArchiveError::Write {
+                path: "specs/orders/spec.md".to_owned(),
+                source: std::io::Error::other("disk full"),
+            },
+            undone: vec![
+                Undone::Restored {
+                    path: "specs/orders/architecture.md".to_owned(),
+                },
+                Undone::NotRestored {
+                    path: "specs/orders/spec.md".to_owned(),
+                    cause: "permission denied".to_owned(),
+                },
+                Undone::Removed {
+                    path: "specs/returns/spec.md".to_owned(),
+                },
+                Undone::NotRemoved {
+                    path: "specs/returns/architecture.md".to_owned(),
+                    cause: Unremoved::Failed("permission denied".to_owned()),
+                },
+                Undone::NotRemoved {
+                    path: "specs/returns/notes.md".to_owned(),
+                    cause: Unremoved::Edited,
+                },
+            ],
+            left: vec![Left {
+                path: "specs/orders/.alz-1234".to_owned(),
+                cause: "permission denied".to_owned(),
+            }],
+        };
+        assert_eq!(
+            text(failure),
+            format!(
+                "error [spec] specs/orders/spec.md: cannot be written: disk full\n\
+                 note [spec] specs/orders/architecture.md: restored\n\
+                 error [spec] specs/orders/spec.md: could not be restored: permission denied; run git restore -- specs/orders/spec.md\n\
+                 note [spec] specs/returns/spec.md: restored\n\
+                 error [spec] specs/returns/architecture.md: could not be removed: permission denied; delete it\n\
+                 error [spec] specs/returns/notes.md: could not be restored: {CHANGED_SINCE_WRITTEN}\n\
+                 error [spec] specs/orders/.alz-1234: could not be removed: permission denied; delete it\n"
+            )
+        );
     }
 }

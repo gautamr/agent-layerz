@@ -6,6 +6,7 @@
 mod adopt;
 mod archive;
 mod archive_error;
+mod archive_undo;
 mod create;
 mod error;
 mod git_config;
@@ -35,8 +36,9 @@ use crate::resolve::folders::account_folders;
 use crate::sys::same_folder;
 
 pub use adopt::AdoptionBasis;
-pub use archive::{Prepared, Undone, WriteFailure, WriteFaults, WriteStep};
+pub use archive::{Prepared, WriteFaults, WriteStep};
 pub use archive_error::ArchiveError;
+pub use archive_undo::{CHANGED_SINCE_WRITTEN, Left, Undone, Unremoved, WriteFailure};
 pub use error::RepoError;
 pub use git_config::{Changed, GitConfigSeal};
 pub use spec::SpecReader;

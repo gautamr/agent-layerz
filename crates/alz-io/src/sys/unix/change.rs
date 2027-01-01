@@ -151,6 +151,14 @@ pub(crate) fn rename_child(
     fs::renameat(folder, from.as_ref(), folder, to.as_ref()).map_err(Fault::from)
 }
 
+/// Whether a rename refused the no-replace flag itself, and not the names: `EINVAL`, `ENOSYS` and
+/// `EOPNOTSUPP` on Linux, and `ENOTSUP` on a macOS volume that has no `RENAME_EXCL` (on Linux the two
+/// are one number, so the test is on the name only where they differ).
+fn flag_unsupported(error: Errno) -> bool {
+    matches!(error, Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)
+        || (cfg!(target_vendor = "apple") && error == Errno::NOTSUP)
+}
+
 /// Moves the folder `from` to `to`, both in `folder`, and never replaces what is at `to`. The
 /// file system's own refusal to replace is used (`RENAME_NOREPLACE`). A file system that does not
 /// know the flag (`EINVAL`, `ENOSYS`, `EOPNOTSUPP`) is served by a plain rename, which stays free
@@ -168,9 +176,7 @@ pub(crate) fn rename_child_without_replacing(
 ) -> Result<(), Fault> {
     let (from, to) = (from.as_ref(), to.as_ref());
     match fs::renameat_with(folder, from, folder, to, RenameFlags::NOREPLACE) {
-        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
-            fs::renameat(folder, from, folder, to)
-        }
+        Err(error) if flag_unsupported(error) => fs::renameat(folder, from, folder, to),
         other => other,
     }
     .map_err(Fault::from)
@@ -190,9 +196,7 @@ pub(crate) fn move_child_folder_without_replacing(
 ) -> Result<(), Fault> {
     let (from, to) = (from.as_ref(), to.as_ref());
     match fs::renameat_with(from_parent, from, to_parent, to, RenameFlags::NOREPLACE) {
-        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
-            fs::renameat(from_parent, from, to_parent, to)
-        }
+        Err(error) if flag_unsupported(error) => fs::renameat(from_parent, from, to_parent, to),
         other => other,
     }
     .map_err(Fault::from)

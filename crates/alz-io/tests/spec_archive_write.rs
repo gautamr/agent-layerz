@@ -22,7 +22,7 @@ mod tests {
     use alz_core::spec::{
         ArchivePlan, AtCommit, CommitId, History, HistoryFailure, KebabName, LivingFile, archive,
     };
-    use alz_io::{ArchiveError, EnvSnapshot, RepoRoot, WriteStep};
+    use alz_io::{ArchiveError, EnvSnapshot, RepoRoot, Undone, Unremoved, WriteStep};
     use alz_test_support::{Entry, ScratchDir, TreeFile, copy_tree, read_tree, snapshot};
 
     /// A history that no add-only change asks.
@@ -162,13 +162,13 @@ mod tests {
     }
 
     fn lock_and_prepare<'a>(
-        specs: &'a alz_io::LockedSpecs,
+        specs: &'a alz_io::LockedSpecs<'_>,
         plan: &ArchivePlan,
     ) -> Result<alz_io::Prepared<'a>, ArchiveError> {
         specs.prepare(plan)
     }
 
-    fn locked(world: &World) -> alz_io::LockedSpecs {
+    fn locked(world: &World) -> alz_io::LockedSpecs<'_> {
         world
             .repository
             .open_specs()
@@ -245,12 +245,12 @@ mod tests {
             .filter_map(|group| group.parse::<u32>().ok())
             .find(|group| Some(*group) != effective.trim().parse::<u32>().ok());
         let Some(group) = supplementary else {
-            eprintln!("skipped: the user is in no group other than the effective one");
+            skipped("the user is in no group other than the effective one");
             return;
         };
         let path = world.base.join("repo").join(ORDERS);
         if std::os::unix::fs::chown(&path, None, Some(group)).is_err() {
-            eprintln!("skipped: the user may not give a file the group {group}");
+            skipped(&format!("the user may not give a file the group {group}"));
             return;
         }
         world
@@ -266,6 +266,16 @@ mod tests {
         let metadata = std::fs::metadata(&path).expect("metadata");
         assert_eq!(metadata.gid(), group);
         assert_eq!(metadata.permissions().mode() & 0o7777, 0o640);
+    }
+
+    /// A test that cannot run here is skipped on a machine of a person and fails in CI, where the
+    /// environment is the one that the law is proved in.
+    fn skipped(reason: &str) {
+        assert!(
+            EnvSnapshot::capture().vars().get("CI").is_none(),
+            "this test must run in CI, and cannot: {reason}"
+        );
+        eprintln!("skipped: {reason}");
     }
 
     fn id_output(flag: &str) -> String {
@@ -487,31 +497,37 @@ mod tests {
             .repository
             .open_specs()
             .expect_err("a link is refused");
-        assert!(matches!(error, ArchiveError::Lock(_)), "{error:?}");
+        assert!(matches!(error, ArchiveError::Open(_)), "{error:?}");
         assert!(
-            error.to_string().starts_with("cannot lock specs/: "),
+            error.to_string().starts_with("cannot open specs/: "),
             "{error}"
+        );
+        // A run that writes opens it only to lock it, and says so.
+        let locking = error.while_locking();
+        assert!(matches!(locking, ArchiveError::Lock(_)), "{locking:?}");
+        assert!(
+            locking.to_string().starts_with("cannot lock specs/: "),
+            "{locking}"
         );
         world.scratch.remove_file("repo/specs").expect("removed");
         assert!(world.repository.open_specs().expect("opens").is_none());
     }
 
-    fn fail_after_first_file(
-        fault_at: &str,
-    ) -> impl FnMut(WriteStep<'_>) -> io::Result<()> + use<'_> {
+    /// A fault that fails the write once `path` is in place, and changes nothing else.
+    fn fail_after(path: &str) -> impl FnMut(WriteStep<'_>) -> io::Result<()> + use<'_> {
         move |step| match step {
-            WriteStep::AfterFile { path } if path == fault_at => {
+            WriteStep::AfterFile { path: written } if written == path => {
                 Err(io::Error::other("an injected fault"))
             }
             WriteStep::AfterFile { .. }
             | WriteStep::BeforeRename { .. }
-            | WriteStep::BeforeMove => Ok(()),
+            | WriteStep::BeforeMove
+            | WriteStep::BeforeUndo { .. } => Ok(()),
         }
     }
 
-    /// Spec §9.6 "Archive": a write that fails after the first file is undone: every rewritten
-    /// file is back to its bytes, mode and group, every created file and folder is gone, and the
-    /// change is still open.
+    /// Spec §9.6 "Archive": a write that fails is undone: every rewritten file is back to its
+    /// bytes, mode and group, every created file is gone, and the change is still open.
     #[test]
     fn a_failed_write_is_undone_and_the_change_stays_open() {
         let world = World::new();
@@ -532,7 +548,7 @@ mod tests {
         assert_eq!(paths, [ARCHITECTURE, ORDERS, RETURNS]);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut fail_after_first_file(RETURNS))
+            .write_with(&plan, &mut fail_after(RETURNS))
             .expect_err("a fault");
         assert!(
             matches!(&failure.error, ArchiveError::Write { path, .. } if path == RETURNS),
@@ -540,24 +556,77 @@ mod tests {
             failure.error
         );
         assert_eq!(
-            failure
-                .undone
-                .iter()
-                .map(|undone| (undone.path.as_str(), undone.created, undone.outcome.is_ok()))
-                .collect::<Vec<_>>(),
+            failure.undone,
             [
-                (ARCHITECTURE, false, true),
-                (ORDERS, false, true),
-                (RETURNS, true, true)
+                Undone::Restored {
+                    path: ARCHITECTURE.to_owned()
+                },
+                Undone::Restored {
+                    path: ORDERS.to_owned()
+                },
+                Undone::Removed {
+                    path: RETURNS.to_owned()
+                }
             ]
         );
+        assert_eq!(failure.left, []);
         assert_eq!(world.tree(), before, "the whole tree is as it was");
         assert!(world.exists("specs/changes/refunds/deltas.md"));
     }
 
-    /// Spec §9.6 "Archive": a fault after only `specs/archive/` was created removes it, and a file
-    /// that is changed between its check and its rename is refused by the check just before the
-    /// rename, which undoes what was written.
+    /// Spec §9.6 "Archive": a fault right after the first file puts back that one file, and the
+    /// archive folder the run made is removed.
+    #[test]
+    fn a_fault_after_the_first_file_restores_that_file_and_removes_the_archive_folder() {
+        let world = World::new();
+        let plan = world.plan();
+        let before = world.tree();
+        let specs = locked(&world);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut fail_after(ARCHITECTURE))
+            .expect_err("a fault");
+        assert_eq!(
+            failure.undone,
+            [Undone::Restored {
+                path: ARCHITECTURE.to_owned()
+            }]
+        );
+        assert_eq!(world.tree(), before);
+        assert!(!world.exists("specs/archive"));
+    }
+
+    /// Spec §9.6 "Archive": a context folder that is gone since the checks is made, and a failed
+    /// write removes it again with the file it made in it.
+    #[test]
+    fn a_context_folder_that_is_gone_is_made_and_a_failed_write_removes_it_again() {
+        let world = World::new();
+        world.with_a_new_context();
+        let plan = world.plan();
+        world
+            .scratch
+            .remove_tree("repo/specs/returns")
+            .expect("removed");
+        let before = world.tree();
+        let specs = locked(&world);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut fail_after(RETURNS))
+            .expect_err("a fault");
+        assert_eq!(failure.left, []);
+        assert_eq!(world.tree(), before, "no context folder is left behind");
+        assert!(!world.exists("specs/returns"));
+        // Without a fault the folder is made and holds the file.
+        lock_and_prepare(&specs, &plan)
+            .expect("checked again")
+            .write(&plan)
+            .expect("written");
+        assert!(world.text(RETURNS).contains("REQ-RET-001"));
+    }
+
+    /// Spec §9.6 "Archive": a fault after only `specs/archive/` was made removes it, and a file that
+    /// is changed between its check and its rename is refused by the check just before the rename,
+    /// which undoes what was written.
     #[test]
     fn the_archive_folder_it_created_is_removed_and_a_change_before_the_rename_is_refused() {
         let world = World::new();
@@ -568,10 +637,13 @@ mod tests {
             .expect("checked")
             .write_with(&plan, &mut |step: WriteStep<'_>| match step {
                 WriteStep::BeforeRename { .. } => Err(io::Error::other("an injected fault")),
-                WriteStep::AfterFile { .. } | WriteStep::BeforeMove => Ok(()),
+                WriteStep::AfterFile { .. }
+                | WriteStep::BeforeMove
+                | WriteStep::BeforeUndo { .. } => Ok(()),
             })
             .expect_err("a fault");
-        assert_eq!(failure.undone.len(), 0);
+        assert_eq!(failure.undone, []);
+        assert_eq!(failure.left, []);
         assert_eq!(world.tree(), before);
         assert!(!world.exists("specs/archive"));
 
@@ -585,7 +657,8 @@ mod tests {
                 }
                 WriteStep::BeforeRename { .. }
                 | WriteStep::AfterFile { .. }
-                | WriteStep::BeforeMove => Ok(()),
+                | WriteStep::BeforeMove
+                | WriteStep::BeforeUndo { .. } => Ok(()),
             })
             .expect_err("the re-check refuses");
         assert!(
@@ -593,11 +666,21 @@ mod tests {
             "{:?}",
             failure.error
         );
-        // The first file is restored; the edited file is left as it was edited.
+        // The first file is restored; the edited file is left as it was edited; no temporary file
+        // is left in the folder.
         assert_eq!(world.text(ORDERS), "edited\n");
         assert!(!world.text(ARCHITECTURE).contains("ARC-ORD-002"));
         assert!(!world.exists("specs/archive"));
-        assert!(failure.undone.iter().all(|undone| undone.outcome.is_ok()));
+        assert!(failure.undone.iter().all(Undone::is_undone));
+        assert_eq!(
+            world
+                .scratch
+                .list("repo/specs/orders")
+                .iter()
+                .filter(|name| name.starts_with(".alz-"))
+                .count(),
+            0
+        );
     }
 
     /// Spec §9.6 "Archive": a written file that was edited before the undo reaches it is left as it
@@ -617,22 +700,94 @@ mod tests {
                 }
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeRename { .. }
-                | WriteStep::BeforeMove => Ok(()),
+                | WriteStep::BeforeMove
+                | WriteStep::BeforeUndo { .. } => Ok(()),
             })
             .expect_err("a fault");
         assert_eq!(world.text(ARCHITECTURE), "someone else's edit\n");
-        let architecture = failure
-            .undone
-            .iter()
-            .find(|undone| undone.path == ARCHITECTURE)
-            .expect("reported");
         assert_eq!(
-            architecture.outcome,
-            Err("changed since alz spec archive wrote it".to_owned())
+            failure.undone,
+            [
+                Undone::NotRestored {
+                    path: ARCHITECTURE.to_owned(),
+                    cause: "changed since alz spec archive wrote it".to_owned()
+                },
+                Undone::Restored {
+                    path: ORDERS.to_owned()
+                }
+            ]
         );
-        // The other file is restored.
         assert!(!world.text(ORDERS).contains("REQ-ORD-002"));
         assert!(world.exists("specs/changes/refunds/deltas.md"));
+    }
+
+    /// Spec §9.6 "Archive": the undo checks the file again just before it renames the old bytes
+    /// over it, so a file that is edited while the undo stages its temporary file is not
+    /// overwritten, and the temporary file is removed.
+    #[test]
+    fn a_file_edited_while_the_undo_stages_its_rewrite_is_not_overwritten() {
+        let world = World::new();
+        let plan = world.plan();
+        let specs = locked(&world);
+        let orders = world.base.join("repo").join(ORDERS);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::AfterFile { path } if path == ORDERS => {
+                    Err(io::Error::other("an injected fault"))
+                }
+                WriteStep::BeforeUndo { path } if path == ORDERS => {
+                    std::fs::write(&orders, "edited during the undo\n")
+                }
+                WriteStep::AfterFile { .. }
+                | WriteStep::BeforeRename { .. }
+                | WriteStep::BeforeMove
+                | WriteStep::BeforeUndo { .. } => Ok(()),
+            })
+            .expect_err("a fault");
+        assert_eq!(world.text(ORDERS), "edited during the undo\n");
+        assert!(failure.undone.contains(&Undone::NotRestored {
+            path: ORDERS.to_owned(),
+            cause: "changed since alz spec archive wrote it".to_owned()
+        }));
+        assert_eq!(failure.left, []);
+        assert_eq!(
+            world
+                .scratch
+                .list("repo/specs/orders")
+                .iter()
+                .filter(|name| name.starts_with(".alz-"))
+                .count(),
+            0
+        );
+    }
+
+    /// Spec §9.6 "Archive": a file the run created that someone else edited is left as it is and is
+    /// reported as changed since it was written, not as a file to delete.
+    #[test]
+    fn a_created_file_that_was_edited_is_left_and_reported_as_changed() {
+        let world = World::new();
+        world.with_a_new_context();
+        let plan = world.plan();
+        let specs = locked(&world);
+        let created = world.base.join("repo").join(RETURNS);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::BeforeMove => {
+                    std::fs::write(&created, "edited by someone\n")?;
+                    Err(io::Error::other("an injected fault"))
+                }
+                WriteStep::AfterFile { .. }
+                | WriteStep::BeforeRename { .. }
+                | WriteStep::BeforeUndo { .. } => Ok(()),
+            })
+            .expect_err("a fault");
+        assert_eq!(world.text(RETURNS), "edited by someone\n");
+        assert!(failure.undone.contains(&Undone::NotRemoved {
+            path: RETURNS.to_owned(),
+            cause: Unremoved::Edited
+        }));
     }
 
     /// Spec §9.6 "Archive": an archive folder that appears after the check is not replaced: the
@@ -651,7 +806,9 @@ mod tests {
                     std::fs::create_dir_all(&appear)?;
                     std::fs::write(appear.join("theirs.md"), "a file of someone else\n")
                 }
-                WriteStep::BeforeRename { .. } | WriteStep::AfterFile { .. } => Ok(()),
+                WriteStep::BeforeRename { .. }
+                | WriteStep::AfterFile { .. }
+                | WriteStep::BeforeUndo { .. } => Ok(()),
             })
             .expect_err("the move fails");
         assert!(
@@ -671,6 +828,81 @@ mod tests {
                 .get(ORDERS)
                 .map(|file| String::from_utf8_lossy(&file.bytes).into_owned())
                 .expect("a file")
+        );
+    }
+
+    /// Spec §9.6 "Archive": the change's files still hold the bytes it read, and no entry was
+    /// added to its folder: a file added before the checks, or between the checks and the move, is
+    /// refused, and the second undoes what was written.
+    #[test]
+    fn an_entry_added_to_the_changes_folder_refuses_the_run_before_and_before_the_move() {
+        let world = World::new();
+        let plan = world.plan();
+        world.put("specs/changes/refunds/extra.md", "added\n");
+        let before = world.tree();
+        let specs = locked(&world);
+        let refused = lock_and_prepare(&specs, &plan).expect_err("an entry was added");
+        assert!(
+            matches!(&refused, ArchiveError::Changed { path } if path == "specs/changes/refunds/extra.md"),
+            "{refused:?}"
+        );
+        assert_eq!(world.tree(), before);
+        world
+            .scratch
+            .remove_file("repo/specs/changes/refunds/extra.md")
+            .expect("removed");
+
+        let late = world.base.join("repo/specs/changes/refunds/late.md");
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::BeforeMove => std::fs::write(&late, "added late\n"),
+                WriteStep::BeforeRename { .. }
+                | WriteStep::AfterFile { .. }
+                | WriteStep::BeforeUndo { .. } => Ok(()),
+            })
+            .expect_err("the move is refused");
+        assert!(
+            matches!(&failure.error, ArchiveError::Changed { path } if path == "specs/changes/refunds/late.md"),
+            "{:?}",
+            failure.error
+        );
+        assert!(failure.undone.iter().all(Undone::is_undone));
+        assert!(world.exists("specs/changes/refunds/late.md"));
+        assert!(!world.exists("specs/archive"));
+        assert!(!world.text(ORDERS).contains("REQ-ORD-002"));
+    }
+
+    /// Spec §9.6 "Archive": a run that stops after its checks removes the archive folder it made,
+    /// and a dry run (`check`) neither opens nor makes it: a link or a file in its place is still
+    /// refused.
+    #[test]
+    fn a_run_that_stops_after_its_checks_removes_the_archive_folder_and_a_dry_run_makes_none() {
+        let world = World::new();
+        let plan = world.plan();
+        let before = world.tree();
+        let specs = locked(&world);
+        let prepared = lock_and_prepare(&specs, &plan).expect("checked");
+        assert!(world.exists("specs/archive"));
+        prepared.abandon().expect("removed");
+        assert_eq!(world.tree(), before);
+        drop(specs);
+
+        let folder = world
+            .repository
+            .open_specs()
+            .expect("opens")
+            .expect("specs exists");
+        folder.check(&plan).expect("a dry run checks");
+        assert!(!world.exists("specs/archive"));
+        world
+            .scratch
+            .make_link("repo/specs/archive", "../../outside")
+            .expect("linked");
+        let refused = folder.check(&plan).expect_err("a link in its place");
+        assert!(
+            matches!(&refused, ArchiveError::Changed { path } if path == "specs/archive/"),
+            "{refused:?}"
         );
     }
 }

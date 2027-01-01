@@ -149,10 +149,16 @@ mod tests {
         }
 
         fn tree(&self) -> Tree {
-            let specs = self.repo().join("specs");
+            // The whole repository, so that a stray file anywhere shows; git's own folder is the one
+            // thing left out, because git, not alz, keeps it.
+            let repository = self.repo();
             (
-                read_tree(&specs).expect("a tree"),
-                snapshot(&specs).expect("a snapshot"),
+                read_tree(&repository).expect("a tree"),
+                snapshot(&repository)
+                    .expect("a snapshot")
+                    .into_iter()
+                    .filter(|(path, _)| path != ".git" && !path.starts_with(".git/"))
+                    .collect(),
             )
         }
 
@@ -247,6 +253,59 @@ mod tests {
             world
                 .text("specs/orders/spec.md")
                 .contains("### REQ-ORD-002 Refund total")
+        );
+    }
+
+    /// Spec §9.6 "Links", "Archive" 1 and 6: a relative link that names a file outside `specs/` is
+    /// checked by whether the file is there, both in a living spec (step 1) and in a merged block
+    /// (step 6, after the rewrite); the store is lint-clean, so archive does not refuse it, with
+    /// or without `--dry-run`.
+    #[test]
+    fn a_link_to_a_file_outside_specs_is_found_in_a_living_spec_and_in_a_merged_block() {
+        let world = World::new();
+        world
+            .put("docs/api.md", "# The contract\n")
+            .edit(
+                "specs/orders/spec.md",
+                "- Stories: S-1.",
+                "- Stories: S-1. See [the contract](../../docs/api.md).",
+            )
+            .edit(
+                "specs/changes/refunds/deltas.md",
+                "the system shall refund the order total.",
+                "the system shall refund the order total, as [the contract](../../../docs/api.md) says.",
+            );
+        let lint = Command::new(env!("CARGO_BIN_EXE_alz"))
+            .args(["spec", "lint"])
+            .current_dir(world.repo())
+            .env_clear()
+            .envs(world.environment(&real_path()))
+            .timeout(Duration::from_secs(60))
+            .output()
+            .expect("lint runs");
+        assert_eq!(
+            lint.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&lint.stderr)
+        );
+        let before = world.tree();
+        let dry = world.run(&["refunds", "--dry-run"]);
+        assert_eq!(dry.code, 0, "{}", dry.stderr);
+        assert!(
+            dry.stdout
+                .contains("as [the contract](../../docs/api.md) says.\n"),
+            "{}",
+            dry.stdout
+        );
+        assert_eq!(world.tree(), before);
+        let run = world.run(&["refunds"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(run.stderr, "");
+        assert!(
+            world
+                .text("specs/orders/spec.md")
+                .contains("as [the contract](../../docs/api.md) says.")
         );
     }
 
@@ -493,10 +552,9 @@ mod tests {
             "{}",
             no_git.stderr
         );
-        assert!(
-            no_git.stderr.starts_with("error [git] "),
-            "{}",
-            no_git.stderr
+        assert_eq!(
+            no_git.stderr,
+            "error [git] alz needs git 2.30 or later; found none\n"
         );
         assert_eq!(world.tree(), before);
 
@@ -539,22 +597,64 @@ mod tests {
         world.edit(
             "specs/changes/refunds/deltas.md",
             "refund the order total.",
-            "refund the order total \\ \u{202E}now.",
+            "refund the order total \\ \u{7}now.",
         );
+        let before = world.tree();
         let run = world.run(&["refunds", "--dry-run"]);
-        // The lint may refuse the character itself; either way nothing raw reaches standard output.
+        assert_eq!(run.code, 0, "{}", run.stderr);
         assert!(
-            !run.stdout.contains('\u{202E}')
+            !run.stdout.contains('\u{7}')
                 && !run.stdout.contains('\u{1b}')
                 && !run.stdout.contains('\r'),
             "{:?}",
             run.stdout
         );
         assert!(
-            run.code != 0 || run.stdout.contains("\\u{202E}"),
+            run.stdout.lines().any(|line| line
+                == "+When a refund is approved, the system shall refund the order total \\\\ \\u{0007}now."),
             "{:?}",
             run.stdout
         );
+        assert_eq!(world.tree(), before);
+    }
+
+    /// Spec §9.6 "Archive": `specs/` that is a link is refused, and each run says what it was doing:
+    /// a run that writes says it cannot lock `specs/`, and a dry run, which takes no lock, says it
+    /// cannot open it. Neither writes anything.
+    #[test]
+    fn specs_that_is_a_link_is_refused_and_the_message_names_what_the_run_was_doing() {
+        let world = World::new();
+        world
+            .scratch
+            .rename("repo/specs", "repo/real-specs")
+            .expect("moved");
+        world
+            .scratch
+            .make_link("repo/specs", "real-specs")
+            .expect("linked");
+        let before = world.tree();
+        let real = world.run(&["refunds"]);
+        assert_eq!(
+            (real.code, real.stdout.as_str()),
+            (1, ""),
+            "{}",
+            real.stderr
+        );
+        assert!(
+            real.stderr
+                .starts_with("error [spec] specs/: cannot lock specs/: "),
+            "{}",
+            real.stderr
+        );
+        let dry = world.run(&["refunds", "--dry-run"]);
+        assert_eq!((dry.code, dry.stdout.as_str()), (1, ""), "{}", dry.stderr);
+        assert!(
+            dry.stderr
+                .starts_with("error [spec] specs/: cannot open specs/: "),
+            "{}",
+            dry.stderr
+        );
+        assert_eq!(world.tree(), before);
     }
 
     /// Spec §9.6 "Archive": a rewritten file keeps its permission bits, so a private file stays

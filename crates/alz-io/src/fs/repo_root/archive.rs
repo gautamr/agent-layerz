@@ -11,17 +11,19 @@ use std::io::{self, Write};
 
 use alz_core::spec::{ArchivePlan, FilePlan};
 
+use crate::fs::repo_root::archive_undo::{Done, Ledger, WriteFailure, remove_archive_folder, undo};
+
 use crate::fs::read_below::read_at_most;
 use crate::fs::read_error::ReadError;
 use crate::fs::repo_root::archive_error::ArchiveError;
 use crate::fs::repo_root::probe::{Below, step_into};
 use crate::fs::repo_root::write::temporary_name;
 use crate::sys::{
-    FaultKind, FileFacts, FileId, FilePermissions, FolderPermissions, Handle, Wait, child_status,
-    create_child_file, create_child_file_as, create_child_folder, duplicate, effective_groups,
-    file_facts, into_file, link_child, move_child_folder_without_replacing, open_child_file,
-    remove_child_folder, rename_child, set_file_group, set_file_permissions, status_of,
-    unlink_child,
+    EntryKind, FaultKind, FileFacts, FileId, FilePermissions, FolderPermissions, Handle, Wait,
+    child_status, create_child_file, create_child_file_as, create_child_folder, duplicate,
+    effective_groups, file_facts, into_file, link_child, list_folder,
+    move_child_folder_without_replacing, open_child_file, rename_child, set_file_group,
+    set_file_permissions, status_of, unlink_child,
 };
 
 /// The most bytes of a file of the store that are read: 1 MiB (spec §9.6 "Read limits").
@@ -48,9 +50,9 @@ pub(super) struct Verified {
 }
 
 /// A regular file as it was opened: one `fstat` and the bytes read through the same open file.
-struct Opened {
-    facts: FileFacts,
-    bytes: Vec<u8>,
+pub(super) struct Opened {
+    pub(super) facts: FileFacts,
+    pub(super) bytes: Vec<u8>,
 }
 
 fn kept_path(change: &str, name: &str) -> String {
@@ -59,7 +61,11 @@ fn kept_path(change: &str, name: &str) -> String {
 
 /// Opens the regular file `name` in `folder` without following a link and reads it. A file that is
 /// not there is `None`; a link, a folder, a pipe or a file over 1 MiB is not what the run read.
-fn open_regular(folder: &Handle, name: &str, path: &str) -> Result<Option<Opened>, ArchiveError> {
+pub(super) fn open_regular(
+    folder: &Handle,
+    name: &str,
+    path: &str,
+) -> Result<Option<Opened>, ArchiveError> {
     let handle = match open_child_file(folder, name, Wait::Never) {
         Ok(handle) => handle,
         Err(fault) => {
@@ -77,7 +83,7 @@ fn open_regular(folder: &Handle, name: &str, path: &str) -> Result<Option<Opened
         }
     };
     let facts = file_facts(&handle).map_err(|fault| ArchiveError::read(path, fault))?;
-    if facts.kind() != crate::sys::EntryKind::RegularFile {
+    if facts.kind() != EntryKind::RegularFile {
         return Err(ArchiveError::changed(path));
     }
     let copy = duplicate(&handle).map_err(|source| ArchiveError::read(path, source))?;
@@ -174,6 +180,54 @@ fn required_folder(parent: &Handle, name: &str, path: &str) -> Result<Handle, Ar
     }
 }
 
+/// The files of the change's folder are exactly the files the run read, with the bytes it read: no
+/// file is missing, none is changed and no entry was added since (spec §9.6 "Archive": the change's
+/// files still hold the bytes it read).
+fn check_change_folder(changes: &Handle, plan: &ArchivePlan) -> Result<(), ArchiveError> {
+    let change = plan.change().as_str();
+    let change_path = format!("specs/changes/{change}/");
+    let folder = required_folder(changes, change, &change_path)?;
+    plan.folder().files().iter().try_for_each(|(name, bytes)| {
+        let path = kept_path(change, name.as_str());
+        match open_regular(&folder, name.as_str(), &path)? {
+            Some(opened) if opened.bytes == bytes.as_bytes() => Ok(()),
+            Some(_) | None => Err(ArchiveError::changed(&path)),
+        }
+    })?;
+    let listed = list_folder(&folder).map_err(|fault| ArchiveError::read(&change_path, fault))?;
+    for entry in listed {
+        let entry = entry.map_err(|fault| ArchiveError::read(&change_path, fault))?;
+        let name = entry.name().to_string_lossy();
+        let known = plan
+            .folder()
+            .files()
+            .keys()
+            .any(|kept| kept.as_str() == name);
+        if !known && name != "." && name != ".." {
+            return Err(ArchiveError::changed(&kept_path(change, &name)));
+        }
+    }
+    Ok(())
+}
+
+/// Nothing is at `specs/archive/<name>/`. Only `lstat` looks: the folder `archive` is not opened, so
+/// a dry run neither opens nor creates it, and a link or a file in its place is not what the run read.
+fn check_archive_target(specs: &Handle, target: &str) -> Result<(), ArchiveError> {
+    let target_path = format!("specs/archive/{target}/");
+    match child_status(specs, "archive") {
+        Err(fault) if fault.kind() == FaultKind::Missing => Ok(()),
+        Err(fault) => Err(ArchiveError::read("specs/archive/", fault)),
+        Ok(status) if status.kind() == EntryKind::Folder => {
+            match child_status(specs, format!("archive/{target}")) {
+                Ok(_) => Err(ArchiveError::changed(&target_path)),
+                Err(fault) if fault.kind() == FaultKind::Missing => Ok(()),
+                Err(fault) => Err(ArchiveError::read(&target_path, fault)),
+            }
+        }
+        Ok(_) => Err(ArchiveError::changed("specs/archive/")),
+    }
+}
+
 /// The checks before the first write (spec §9.6 "Archive"): each file to rewrite, each file to
 /// create, each file of the change's folder and the archive folder.
 pub(super) fn verify(specs: &Handle, plan: &ArchivePlan) -> Result<Verified, ArchiveError> {
@@ -183,29 +237,47 @@ pub(super) fn verify(specs: &Handle, plan: &ArchivePlan) -> Result<Verified, Arc
         .map(|file| check_file(specs, file))
         .collect::<Result<Vec<_>, _>>()?;
     let changes = required_folder(specs, "changes", "specs/changes/")?;
-    let change = plan.change().as_str();
-    let change_path = format!("specs/changes/{change}/");
-    let folder = required_folder(&changes, change, &change_path)?;
-    plan.folder().files().iter().try_for_each(|(name, bytes)| {
-        let path = kept_path(change, name.as_str());
-        match open_regular(&folder, name.as_str(), &path)? {
-            Some(opened) if opened.bytes == bytes.as_bytes() => Ok(()),
-            Some(_) | None => Err(ArchiveError::changed(&path)),
-        }
-    })?;
-    let target_path = format!("specs/archive/{}/", plan.target().as_str());
-    match step_into(specs, "archive")
-        .map_err(|source| ArchiveError::read("specs/archive/", source))?
-    {
-        Below::Folder(archive) => match child_status(&archive, plan.target().as_str()) {
-            Ok(_) => Err(ArchiveError::changed(&target_path)),
-            Err(fault) if fault.kind() == FaultKind::Missing => Ok(()),
-            Err(fault) => Err(ArchiveError::read(&target_path, fault)),
-        },
-        Below::Stop(alz_core::render::write_plan::Observed::Absent) => Ok(()),
-        Below::Stop(_) => Err(ArchiveError::changed("specs/archive/")),
-    }?;
+    check_change_folder(&changes, plan)?;
+    check_archive_target(specs, plan.target().as_str())?;
     Ok(Verified { expected, changes })
+}
+
+/// Opens `specs/archive/`, or makes it. A folder this run made and cannot open again is removed.
+fn open_or_make_archive(specs: &Handle) -> Result<(Handle, bool), ArchiveError> {
+    let read = |source: io::Error| ArchiveError::read("specs/archive/", source);
+    match step_into(specs, "archive").map_err(read)? {
+        Below::Folder(handle) => Ok((handle, false)),
+        Below::Stop(alz_core::render::write_plan::Observed::Absent) => {
+            let created =
+                match create_child_folder(specs, "archive", FolderPermissions::PlatformDefault) {
+                    Ok(()) => true,
+                    Err(fault) if fault.kind() == FaultKind::Exists => false,
+                    Err(fault) => return Err(ArchiveError::write("specs/archive/", fault)),
+                };
+            let reopened =
+                step_into(specs, "archive")
+                    .map_err(read)
+                    .and_then(|below| match below {
+                        Below::Folder(handle) => Ok(handle),
+                        Below::Stop(_) => Err(ArchiveError::changed("specs/archive/")),
+                    });
+            match reopened {
+                Ok(handle) => Ok((handle, created)),
+                Err(error) if created => Err(match remove_archive_folder(specs) {
+                    None => error,
+                    Some(left) => ArchiveError::write(
+                        "specs/archive/",
+                        io::Error::other(format!(
+                            "{error}; the folder it made could not be removed: {}",
+                            left.cause
+                        )),
+                    ),
+                }),
+                Err(error) => Err(error),
+            }
+        }
+        Below::Stop(_) => Err(ArchiveError::changed("specs/archive/")),
+    }
 }
 
 /// The checks, then `specs/archive/` opened or created: from here on the run has written.
@@ -214,23 +286,7 @@ pub(super) fn prepare<'l>(
     plan: &ArchivePlan,
 ) -> Result<Prepared<'l>, ArchiveError> {
     let Verified { expected, changes } = verify(specs, plan)?;
-    let read = |source: io::Error| ArchiveError::read("specs/archive/", source);
-    let (archive, created_archive) = match step_into(specs, "archive").map_err(read)? {
-        Below::Folder(handle) => (handle, false),
-        Below::Stop(alz_core::render::write_plan::Observed::Absent) => {
-            let created =
-                match create_child_folder(specs, "archive", FolderPermissions::PlatformDefault) {
-                    Ok(()) => true,
-                    Err(fault) if fault.kind() == FaultKind::Exists => false,
-                    Err(fault) => return Err(ArchiveError::write("specs/archive/", fault)),
-                };
-            match step_into(specs, "archive").map_err(read)? {
-                Below::Folder(handle) => (handle, created),
-                Below::Stop(_) => return Err(ArchiveError::changed("specs/archive/")),
-            }
-        }
-        Below::Stop(_) => return Err(ArchiveError::changed("specs/archive/")),
-    };
+    let (archive, created_archive) = open_or_make_archive(specs)?;
     Ok(Prepared {
         specs,
         expected,
@@ -256,6 +312,11 @@ pub enum WriteStep<'a> {
     },
     /// Every file is in place and the folder is about to move.
     BeforeMove,
+    /// The undo is about to put back or remove a file, after it looked at it once.
+    BeforeUndo {
+        /// The path of the file, from the repository root.
+        path: &'a str,
+    },
 }
 
 /// The seam of the write step: called at each [`WriteStep`]. An error fails the write, as a failure
@@ -284,49 +345,6 @@ impl WriteFaults for NoFaults {
     }
 }
 
-/// What the write did, so that a failure can be undone.
-#[derive(Debug)]
-enum Done {
-    /// A context folder the run created.
-    ContextFolder { name: String },
-    /// `specs/archive/`, which the run created.
-    ArchiveFolder,
-    /// A file the run rewrote: the file at `index` of the plan, its folder, the file that was
-    /// written (from its temporary file) and the facts of the file it replaced.
-    Rewrote {
-        index: usize,
-        folder: Handle,
-        written: FileId,
-        replaced: FileFacts,
-    },
-    /// A file the run created.
-    Created {
-        index: usize,
-        folder: Handle,
-        written: FileId,
-    },
-}
-
-/// What happened to a file when the write was undone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Undone {
-    /// The path of the file, from the repository root.
-    pub path: String,
-    /// Whether the run had created the file, and not rewritten it.
-    pub created: bool,
-    /// Whether the file is as it was, or the cause it is not.
-    pub outcome: Result<(), String>,
-}
-
-/// A write that failed: the error, and what was undone after it.
-#[derive(Debug)]
-pub struct WriteFailure {
-    /// The first error.
-    pub error: ArchiveError,
-    /// Each file that had been written, in path order, and whether it was restored.
-    pub undone: Vec<Undone>,
-}
-
 /// A run that has passed its checks and has `specs/archive/` open, and whose write is next.
 #[derive(Debug)]
 pub struct Prepared<'l> {
@@ -337,8 +355,6 @@ pub struct Prepared<'l> {
     created_archive: bool,
 }
 
-const CHANGED_SINCE_WRITTEN: &str = "changed since alz spec archive wrote it";
-
 /// Writes `bytes` to the open new file and syncs it.
 fn write_and_sync(handle: &Handle, bytes: &[u8]) -> io::Result<()> {
     let mut file = into_file(duplicate(handle)?);
@@ -346,28 +362,18 @@ fn write_and_sync(handle: &Handle, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Removes the temporary file `name`, on a best-effort basis: the error that is reported is the
-/// first one.
-fn discard(folder: &Handle, name: &str) {
-    match unlink_child(folder, name) {
-        Ok(()) | Err(_) => {}
-    }
-}
-
-/// A temporary file in `folder` that holds `bytes`, with the group and the permission bits of the
-/// file it replaces (first the group, then the bits, so a shared file stays shared with its group
-/// only). It is given back with the file's identity, which a rename keeps.
-fn stage_rewrite(
-    folder: &Handle,
-    temporary: &str,
+/// Fills the temporary file `handle` with `bytes` and gives it the group and the permission bits of
+/// the file it replaces (first the group, then the bits, so a shared file stays shared with its
+/// group only). It gives back the file's identity, which a rename keeps.
+pub(super) fn stage_rewrite(
+    handle: &Handle,
     bytes: &[u8],
     replaced: &FileFacts,
 ) -> io::Result<FileId> {
-    let handle = create_child_file(folder, temporary)?;
-    write_and_sync(&handle, bytes)?;
-    set_file_group(&handle, replaced.group())?;
-    set_file_permissions(&handle, replaced.kept_permissions())?;
-    Ok(status_of(&handle)?.id())
+    write_and_sync(handle, bytes)?;
+    set_file_group(handle, replaced.group())?;
+    set_file_permissions(handle, replaced.kept_permissions())?;
+    Ok(status_of(handle)?.id())
 }
 
 impl Prepared<'_> {
@@ -391,41 +397,55 @@ impl Prepared<'_> {
         plan: &ArchivePlan,
         faults: &mut impl WriteFaults,
     ) -> Result<(), WriteFailure> {
-        let mut done = Vec::new();
+        let mut ledger = Ledger::default();
         if self.created_archive {
-            done.push(Done::ArchiveFolder);
+            ledger.done.push(Done::ArchiveFolder);
         }
-        match self.run(plan, faults, &mut done) {
+        match self.run(plan, faults, &mut ledger) {
             Ok(()) => Ok(()),
-            Err(error) => Err(WriteFailure {
-                error,
-                undone: self.undo(plan, done),
-            }),
+            Err(error) => {
+                let (undone, left) = undo(self.specs, ledger, faults);
+                Err(WriteFailure {
+                    error,
+                    undone,
+                    left,
+                })
+            }
         }
     }
 
     /// Removes `specs/archive/` when this run created it, which it did not fill: a run that stops
     /// after the checks and before the write, such as one whose diff cannot be printed.
-    pub fn abandon(self) {
-        if self.created_archive {
-            remove_empty(self.specs, "archive");
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveError::Write`] when the folder it made cannot be removed.
+    pub fn abandon(self) -> Result<(), ArchiveError> {
+        match self
+            .created_archive
+            .then(|| remove_archive_folder(self.specs))
+        {
+            Some(Some(left)) => Err(ArchiveError::write(
+                &left.path,
+                io::Error::other(left.cause),
+            )),
+            Some(None) | None => Ok(()),
         }
     }
 
     /// The files, then the move. The steps are effects, so they are a loop.
-    fn run(
+    fn run<'p>(
         &self,
-        plan: &ArchivePlan,
+        plan: &'p ArchivePlan,
         faults: &mut impl WriteFaults,
-        done: &mut Vec<Done>,
+        ledger: &mut Ledger<'p>,
     ) -> Result<(), ArchiveError> {
-        for (index, (file, expected)) in plan.files().iter().zip(&self.expected).enumerate() {
+        for (file, expected) in plan.files().iter().zip(&self.expected) {
             let path = file.file().path_text();
-            let step = match expected {
-                Expected::Rewrite(facts) => self.rewrite(plan, index, facts, faults)?,
-                Expected::Create => self.create(plan, index, faults, done)?,
-            };
-            done.push(step);
+            match expected {
+                Expected::Rewrite(facts) => self.rewrite(file, facts, faults, ledger)?,
+                Expected::Create => self.create(file, faults, ledger)?,
+            }
             faults
                 .at(WriteStep::AfterFile { path: &path })
                 .map_err(|source| ArchiveError::write(&path, source))?;
@@ -435,6 +455,8 @@ impl Prepared<'_> {
         faults
             .at(WriteStep::BeforeMove)
             .map_err(|source| ArchiveError::write(&change_path, source))?;
+        // A file or folder that was added to the change's folder since the checks would move with it.
+        check_change_folder(&self.changes, plan)?;
         move_child_folder_without_replacing(
             &self.changes,
             change,
@@ -444,25 +466,24 @@ impl Prepared<'_> {
         .map_err(|fault| ArchiveError::write(&change_path, fault))
     }
 
-    /// The file at `index` of the plan as a temporary file renamed over the old one, after the
-    /// check that the old one is still the one the run checked.
-    fn rewrite(
+    /// The file as a temporary file renamed over the old one, after the check that the old one is
+    /// still the one the run checked. The temporary file is removed when anything fails after it was
+    /// made; a name that was taken already is not this run's to remove.
+    fn rewrite<'p>(
         &self,
-        plan: &ArchivePlan,
-        index: usize,
+        file: &'p FilePlan,
         replaced: &FileFacts,
         faults: &mut impl WriteFaults,
-    ) -> Result<Done, ArchiveError> {
-        let file = plan
-            .files()
-            .get(index)
-            .ok_or_else(|| ArchiveError::changed(""))?;
+        ledger: &mut Ledger<'p>,
+    ) -> Result<(), ArchiveError> {
         let path = file.file().path_text();
         let name = file.file().kind().file_name();
         let folder = context_folder(self.specs, file.file().context().as_str(), &path)?
             .ok_or_else(|| ArchiveError::changed(&path))?;
         let temporary = temporary_name();
-        let staged = stage_rewrite(&folder, &temporary, file.after().as_bytes(), replaced)
+        let handle = create_child_file(&folder, &temporary)
+            .map_err(|fault| ArchiveError::write(&path, fault))?;
+        let staged = stage_rewrite(&handle, file.after().as_bytes(), replaced)
             .map_err(|source| ArchiveError::write(&path, source))
             .and_then(|written| {
                 faults
@@ -480,67 +501,77 @@ impl Prepared<'_> {
                 Ok(written)
             });
         match staged {
-            Ok(written) => Ok(Done::Rewrote {
-                index,
-                folder,
-                written,
-                replaced: *replaced,
-            }),
+            Ok(written) => {
+                ledger.done.push(Done::Rewrote {
+                    file,
+                    folder,
+                    written,
+                    replaced: *replaced,
+                });
+                Ok(())
+            }
             Err(error) => {
-                discard(&folder, &temporary);
+                let left = format!("specs/{}/{temporary}", file.file().context().as_str());
+                ledger.discard(&folder, &temporary, &left);
                 Err(error)
             }
         }
     }
 
-    /// The file at `index` of the plan as a temporary file linked to its name, which fails when
-    /// anything is there. A context folder that is missing is made first.
-    fn create(
+    /// The file as a temporary file linked to its name, which fails when anything is there. A
+    /// context folder that is missing is made first.
+    fn create<'p>(
         &self,
-        plan: &ArchivePlan,
-        index: usize,
+        file: &'p FilePlan,
         faults: &mut impl WriteFaults,
-        done: &mut Vec<Done>,
-    ) -> Result<Done, ArchiveError> {
-        let file = plan
-            .files()
-            .get(index)
-            .ok_or_else(|| ArchiveError::changed(""))?;
+        ledger: &mut Ledger<'p>,
+    ) -> Result<(), ArchiveError> {
         let path = file.file().path_text();
         let name = file.file().kind().file_name();
         let context = file.file().context().as_str();
-        let folder = self.ensure_context(context, &path, done)?;
+        let folder = self.ensure_context(context, &path, ledger)?;
         let temporary = temporary_name();
-        let linked = create_child_file_as(
+        let temporary_path = format!("specs/{context}/{temporary}");
+        let handle = create_child_file_as(
             &folder,
             temporary.as_str(),
             FilePermissions::Umasked(CREATED_FILE_BITS),
         )
-        .map_err(io::Error::from)
-        .and_then(|handle| {
-            write_and_sync(&handle, file.after().as_bytes())?;
-            Ok(status_of(&handle)?.id())
-        })
-        .map_err(|source| ArchiveError::write(&path, source))
-        .and_then(|written| {
-            faults
-                .at(WriteStep::BeforeRename { path: &path })
-                .map_err(|source| ArchiveError::write(&path, source))?;
-            link_child(&folder, temporary.as_str(), &folder, name).map_err(|fault| {
-                if fault.kind() == FaultKind::Exists {
-                    ArchiveError::changed(&path)
-                } else {
-                    ArchiveError::write(&path, fault)
-                }
-            })?;
-            Ok(written)
-        });
-        discard(&folder, &temporary);
-        linked.map(|written| Done::Created {
-            index,
-            folder,
-            written,
-        })
+        .map_err(|fault| ArchiveError::write(&path, fault))?;
+        let linked = write_and_sync(&handle, file.after().as_bytes())
+            .and_then(|()| Ok(status_of(&handle)?.id()))
+            .map_err(|source| ArchiveError::write(&path, source))
+            .and_then(|written| {
+                faults
+                    .at(WriteStep::BeforeRename { path: &path })
+                    .map_err(|source| ArchiveError::write(&path, source))?;
+                link_child(&folder, temporary.as_str(), &folder, name).map_err(|fault| {
+                    if fault.kind() == FaultKind::Exists {
+                        ArchiveError::changed(&path)
+                    } else {
+                        ArchiveError::write(&path, fault)
+                    }
+                })?;
+                Ok(written)
+            });
+        match linked {
+            Ok(written) => {
+                // The file is in place under its own name; the temporary name has to go too. The
+                // file is recorded first, so a failure to remove the name still undoes it.
+                let unlinked = unlink_child(&folder, &temporary)
+                    .map_err(|fault| ArchiveError::write(&temporary_path, fault));
+                ledger.done.push(Done::Created {
+                    file,
+                    folder,
+                    written,
+                });
+                unlinked
+            }
+            Err(error) => {
+                ledger.discard(&folder, &temporary, &temporary_path);
+                Err(error)
+            }
+        }
     }
 
     /// The folder of `context` in `specs/`, made when it is missing.
@@ -548,64 +579,17 @@ impl Prepared<'_> {
         &self,
         context: &str,
         path: &str,
-        done: &mut Vec<Done>,
+        ledger: &mut Ledger<'_>,
     ) -> Result<Handle, ArchiveError> {
         if let Some(folder) = context_folder(self.specs, context, path)? {
             return Ok(folder);
         }
         create_child_folder(self.specs, context, FolderPermissions::PlatformDefault)
             .map_err(|fault| ArchiveError::write(path, fault))?;
-        done.push(Done::ContextFolder {
+        ledger.done.push(Done::ContextFolder {
             name: context.to_owned(),
         });
         required_folder(self.specs, context, path)
-    }
-
-    /// Undoes what was written, last first (spec §9.6 "Archive"): a rewritten file is written back
-    /// from the bytes the run read, a created file is unlinked, each only while the name still
-    /// holds what archive wrote, and the folders the run created are removed when empty. The files
-    /// are reported in path order.
-    fn undo(&self, plan: &ArchivePlan, done: Vec<Done>) -> Vec<Undone> {
-        let mut undone: Vec<Undone> = done
-            .into_iter()
-            .rev()
-            .filter_map(|step| match step {
-                Done::Rewrote {
-                    index,
-                    folder,
-                    written,
-                    replaced,
-                } => plan
-                    .files()
-                    .get(index)
-                    .map(|file| restore(file, &folder, written, &replaced)),
-                Done::Created {
-                    index,
-                    folder,
-                    written,
-                } => plan
-                    .files()
-                    .get(index)
-                    .map(|file| remove_created(file, &folder, written)),
-                Done::ContextFolder { name } => {
-                    remove_empty(self.specs, &name);
-                    None
-                }
-                Done::ArchiveFolder => {
-                    remove_empty(self.specs, "archive");
-                    None
-                }
-            })
-            .collect();
-        undone.reverse();
-        undone
-    }
-}
-
-/// Removes the folder `name` in `specs/` when it is empty; any other outcome leaves it.
-fn remove_empty(specs: &Handle, name: &str) {
-    match remove_child_folder(specs, name) {
-        Ok(()) | Err(_) => {}
     }
 }
 
@@ -627,74 +611,6 @@ fn recheck(
         Err(ArchiveError::changed(path))
     } else {
         Ok(())
-    }
-}
-
-/// Whether the name still holds the file archive wrote: the same file, with the bytes it wrote.
-fn still_written(
-    folder: &Handle,
-    name: &str,
-    path: &str,
-    written: FileId,
-    bytes: &str,
-) -> Result<bool, ArchiveError> {
-    Ok(open_regular(folder, name, path)
-        .or_else(|error| match error {
-            ArchiveError::Changed { .. } => Ok(None),
-            ArchiveError::Busy
-            | ArchiveError::Lock(_)
-            | ArchiveError::Linked { .. }
-            | ArchiveError::Foreign { .. }
-            | ArchiveError::ForeignGroup { .. }
-            | ArchiveError::Read { .. }
-            | ArchiveError::Write { .. } => Err(error),
-        })?
-        .is_some_and(|now| now.facts.id() == written && now.bytes == bytes.as_bytes()))
-}
-
-/// Writes the old bytes of a rewritten file back, the same way, while the name still holds what
-/// archive wrote.
-fn restore(file: &FilePlan, folder: &Handle, written: FileId, replaced: &FileFacts) -> Undone {
-    let path = file.file().path_text();
-    let name = file.file().kind().file_name();
-    let outcome = match still_written(folder, name, &path, written, file.after()) {
-        Ok(true) => {
-            let temporary = temporary_name();
-            let put_back = stage_rewrite(
-                folder,
-                &temporary,
-                file.before().unwrap_or_default().as_bytes(),
-                replaced,
-            )
-            .and_then(|_| rename_child(folder, temporary.as_str(), name).map_err(io::Error::from));
-            if put_back.is_err() {
-                discard(folder, &temporary);
-            }
-            put_back.map_err(|source| source.to_string())
-        }
-        Ok(false) => Err(CHANGED_SINCE_WRITTEN.to_owned()),
-        Err(error) => Err(error.to_string()),
-    };
-    Undone {
-        path,
-        created: false,
-        outcome,
-    }
-}
-
-/// Unlinks a created file while the name still holds what archive wrote.
-fn remove_created(file: &FilePlan, folder: &Handle, written: FileId) -> Undone {
-    let path = file.file().path_text();
-    let name = file.file().kind().file_name();
-    let outcome = match still_written(folder, name, &path, written, file.after()) {
-        Ok(true) => unlink_child(folder, name).map_err(|fault| fault.to_string()),
-        Ok(false) => Err(CHANGED_SINCE_WRITTEN.to_owned()),
-        Err(error) => Err(error.to_string()),
-    };
-    Undone {
-        path,
-        created: true,
-        outcome,
     }
 }
 
