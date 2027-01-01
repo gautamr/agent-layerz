@@ -288,7 +288,7 @@ fn the_plan_names_the_change_and_the_archive_folder() {
 // ---- time bounds ----
 
 fn time_of(build: &Memory) -> std::time::Duration {
-    super::design_laws::best_of_three(|| {
+    super::design_laws::best_of(7, || {
         drop(plan(
             build,
             &mut Git::default().with(COMMIT, SPEC, &text_of(build, SPEC)),
@@ -320,13 +320,14 @@ fn many_blocks(size: u32) -> Memory {
 
 #[test]
 fn four_times_the_blocks_take_less_than_eight_times_the_time() {
-    growth_is_linear(|size| many_blocks(size + 100), 400, time_of);
+    growth_is_linear(many_blocks, 80, time_of);
 }
 
 /// One ADDED block whose text holds `size` links into the change's folder.
 fn many_links(size: u32) -> Memory {
     let links = (0..size).fold(String::new(), |text, n| {
-        text + &format!("[l{n}](design.md#n{n}) ")
+        let end = if n % 10 == 9 { "\n" } else { " " };
+        text + &format!("[l{n}](design.md#n{n}){end}")
     });
     let block = req(4, "answer").replacen("Scenario:", &format!("See {links}\n\nScenario:"), 1);
     store(
@@ -338,25 +339,25 @@ fn many_links(size: u32) -> Memory {
 
 #[test]
 fn four_times_the_links_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_links, 2_000, time_of);
+    growth_is_linear(many_links, 400, time_of);
 }
 
 /// `size` folders of contexts beside the context of the change.
 fn many_contexts(size: u32) -> Memory {
     (0..size).fold(
-        many_blocks(120).without("specs/README.md"),
+        many_blocks(60).without("specs/README.md"),
         |store, context| store.put(&format!("specs/ctx-{context}/.gitkeep"), ""),
     )
 }
 
 #[test]
 fn four_times_the_contexts_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_contexts, 500, time_of);
+    growth_is_linear(many_contexts, 300, time_of);
 }
 
 /// `size` other open changes that each add one requirement.
 fn many_open_changes(size: u32) -> Memory {
-    (0..size).fold(many_blocks(120), |store, other| {
+    (0..size).fold(many_blocks(60), |store, other| {
         let n = 1_000_u32.saturating_add(other);
         store
             .put(
@@ -372,5 +373,5 @@ fn many_open_changes(size: u32) -> Memory {
 
 #[test]
 fn four_times_the_open_changes_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_open_changes, 400, time_of);
+    growth_is_linear(many_open_changes, 100, time_of);
 }

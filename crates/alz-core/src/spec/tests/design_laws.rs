@@ -799,12 +799,17 @@ fn one_addresses_line_makes_one_finding_for_each_rule_however_many_ids_it_holds(
 // ---- doubling the input at most triples the time ----
 
 /// The shortest of three runs of `work`, in time.
+pub(super) fn best_of_three(work: impl Fn()) -> std::time::Duration {
+    best_of(3, work)
+}
+
+/// The shortest of `runs` runs of `work`, in time.
 #[expect(
     clippy::disallowed_methods,
     reason = "a test of a time bound reads the clock; the rules themselves never do"
 )]
-pub(super) fn best_of_three(work: impl Fn()) -> std::time::Duration {
-    (0..3)
+pub(super) fn best_of(runs: u32, work: impl Fn()) -> std::time::Duration {
+    (0..runs)
         .map(|_| {
             let start = std::time::Instant::now();
             work();
