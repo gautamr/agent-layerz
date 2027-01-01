@@ -471,7 +471,16 @@ proptest! {
     /// manifest with the values appended.
     #[test]
     fn the_manifest_edit_keeps_every_byte_outside_the_added_lines(
-        held in proptest::collection::vec("[a-z]{1,6}", 0..3),
+        // Held names are written plain into the input manifest, so none may be a word YAML reads as
+        // a boolean or null; the edit itself quotes such a wanted name (manifest_edit::scalar).
+        held in proptest::collection::vec(
+            proptest::strategy::Strategy::prop_filter(
+                "[a-z]{1,6}",
+                "a plain YAML name that reads back as text",
+                |dir: &String| !matches!(dir.as_str(), "true" | "false" | "null"),
+            ),
+            0..3,
+        ),
         wanted in proptest::collection::vec("[a-z]{1,6}", 1..4),
         comment in "[a-z ]{0,8}",
     ) {
