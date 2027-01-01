@@ -1,11 +1,11 @@
 ---
 id: TASK-185.3.2
 title: 'alz spec archive command: git read, write protocol, CLI, invariant and docs'
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T06:50:00Z'
+updated_date: '2027-01-01T12:47:00Z'
 labels:
   - area:rust
   - area:cli

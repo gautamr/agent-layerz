@@ -47,8 +47,8 @@ pub use fs::{
     RepositoryPaths, SpecReader, TempEntry, WalkError,
 };
 pub use git::{
-    Deadlines, GitFailure, GitRunner, GitRunnerError, KeyWrite, Launcher, PlaceChecks, ReadScope,
-    RepositoryGit, SetupResult, Stopped, run_if_requested,
+    Deadlines, GitFailure, GitRunner, GitRunnerError, HISTORY_BUDGET, KeyWrite, Launcher,
+    PlaceChecks, ReadScope, RepositoryGit, SetupResult, SpecHistory, Stopped, run_if_requested,
 };
 pub use memory_key::{KeyRefusal, migration_key};
 pub use memory_mode::read_settings_file;
