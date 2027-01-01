@@ -7,12 +7,13 @@ status: To Do
 assignee:
   - '@release-engineer'
 created_date: '2026-12-25T15:17:00Z'
-updated_date: '2026-12-31T09:59:00Z'
+updated_date: '2027-01-01T06:00:00Z'
 labels:
   - area:release
 dependencies:
   - TASK-185.2
   - TASK-185.3
+  - TASK-185.3.2
   - TASK-185.4
   - TASK-185.5
   - TASK-185.6
