@@ -90,7 +90,7 @@ impl LockedSpecs<'_> {
     /// # Errors
     ///
     /// The [`ArchiveError`] of the first check that fails, or of opening or creating the folder.
-    pub fn prepare(&self, plan: &ArchivePlan) -> Result<Prepared<'_>, ArchiveError> {
+    pub fn prepare<'a>(&'a self, plan: &'a ArchivePlan) -> Result<Prepared<'a>, ArchiveError> {
         prepare(&self.folder.handle, plan)
     }
 }

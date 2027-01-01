@@ -34,7 +34,8 @@ pub struct SpecReader<'a> {
     root: &'a Handle,
     inside_specs: bool,
     /// The repository root, which a reader below `specs/` asks only whether a path outside `specs/`
-    /// is there (`look`): a link of the store may name a file of the repository (§9.6 "Links").
+    /// is there (`look`): a link of the store may name a file or a folder of the repository (§9.6
+    /// "Links"). The folders on the way are opened and no link is followed, and no file is opened.
     repository: Option<&'a Handle>,
 }
 
@@ -191,8 +192,14 @@ impl SpecSource for SpecReader<'_> {
             (None, Some(repository)) => (repository, path.segments().collect()),
             (None, None) => return Ok(Presence::Absent),
         };
+        // No component is left only for the `specs/` folder itself, which a reader below it holds
+        // locked and opened: a link to it (`../`, `./`) names a folder that is there.
         let Some((name, parents)) = segments.split_last() else {
-            return Ok(Presence::Absent);
+            return Ok(if self.inside_specs {
+                Presence::Present
+            } else {
+                Presence::Absent
+            });
         };
         // A name longer than the file system allows names nothing; asking would only fail with
         // an error that ends the run.

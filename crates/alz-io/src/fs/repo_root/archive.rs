@@ -11,7 +11,9 @@ use std::io::{self, Write};
 
 use alz_core::spec::{ArchivePlan, FilePlan};
 
-use crate::fs::repo_root::archive_undo::{Done, Ledger, WriteFailure, remove_archive_folder, undo};
+use crate::fs::repo_root::archive_undo::{
+    Done, Ledger, Left, WriteFailure, remove_archive_folder, undo,
+};
 
 use crate::fs::read_below::read_at_most;
 use crate::fs::read_error::ReadError;
@@ -19,11 +21,11 @@ use crate::fs::repo_root::archive_error::ArchiveError;
 use crate::fs::repo_root::probe::{Below, step_into};
 use crate::fs::repo_root::write::temporary_name;
 use crate::sys::{
-    EntryKind, FaultKind, FileFacts, FileId, FilePermissions, FolderPermissions, Handle, Wait,
-    child_status, create_child_file, create_child_file_as, create_child_folder, duplicate,
-    effective_groups, file_facts, into_file, link_child, list_folder,
+    EntryKind, FaultKind, FileFacts, FileId, FilePermissions, FolderPermissions, Handle,
+    ListedEntry, Wait, child_status, create_child_file, create_child_file_as, create_child_folder,
+    duplicate, effective_groups, file_facts, into_file, link_child, list_folder,
     move_child_folder_without_replacing, open_child_file, rename_child, set_file_group,
-    set_file_permissions, status_of, unlink_child,
+    set_file_permissions, status_of,
 };
 
 /// The most bytes of a file of the store that are read: 1 MiB (spec §9.6 "Read limits").
@@ -203,11 +205,33 @@ fn check_change_folder(changes: &Handle, plan: &ArchivePlan) -> Result<(), Archi
             .files()
             .keys()
             .any(|kept| kept.as_str() == name);
-        if !known && name != "." && name != ".." {
+        if !known && name != "." && name != ".." && !is_keep(&folder, &entry, &name, &change_path)?
+        {
             return Err(ArchiveError::changed(&kept_path(change, &name)));
         }
     }
     Ok(())
+}
+
+/// Whether the entry is a `.gitkeep` that is a regular file, which every folder of the store ignores
+/// and lint does too (§9.6 "Layout"): it is not one of the change's files, and it moves with the
+/// folder. A listing that does not say what the entry is is asked with `lstat`.
+fn is_keep(
+    folder: &Handle,
+    entry: &ListedEntry,
+    name: &str,
+    change_path: &str,
+) -> Result<bool, ArchiveError> {
+    if name != ".gitkeep" {
+        return Ok(false);
+    }
+    let kind = match entry.kind() {
+        Some(kind) => kind,
+        None => child_status(folder, name)
+            .map_err(|fault| ArchiveError::read(change_path, fault))?
+            .kind(),
+    };
+    Ok(kind == EntryKind::RegularFile)
 }
 
 /// Nothing is at `specs/archive/<name>/`. Only `lstat` looks: the folder `archive` is not opened, so
@@ -283,11 +307,12 @@ fn open_or_make_archive(specs: &Handle) -> Result<(Handle, bool), ArchiveError> 
 /// The checks, then `specs/archive/` opened or created: from here on the run has written.
 pub(super) fn prepare<'l>(
     specs: &'l Handle,
-    plan: &ArchivePlan,
+    plan: &'l ArchivePlan,
 ) -> Result<Prepared<'l>, ArchiveError> {
     let Verified { expected, changes } = verify(specs, plan)?;
     let (archive, created_archive) = open_or_make_archive(specs)?;
     Ok(Prepared {
+        plan,
         specs,
         expected,
         changes,
@@ -348,6 +373,8 @@ impl WriteFaults for NoFaults {
 /// A run that has passed its checks and has `specs/archive/` open, and whose write is next.
 #[derive(Debug)]
 pub struct Prepared<'l> {
+    /// The plan the checks were made for, and the only plan this run writes.
+    plan: &'l ArchivePlan,
     specs: &'l Handle,
     expected: Vec<Expected>,
     changes: Handle,
@@ -377,13 +404,15 @@ pub(super) fn stage_rewrite(
 }
 
 impl Prepared<'_> {
-    /// Writes the plan: each file in path order, then the folder. A failure undoes what was written.
+    /// Writes the plan that was checked: each file in path order, then the folder. A failure undoes
+    /// what was written. A temporary file that could not be removed after its file was linked is
+    /// given back: the run is complete, and the file is the person's to delete.
     ///
     /// # Errors
     ///
     /// [`WriteFailure`]: the first error, and what was undone.
-    pub fn write(self, plan: &ArchivePlan) -> Result<(), WriteFailure> {
-        self.write_with(plan, &mut NoFaults)
+    pub fn write(self) -> Result<Vec<Left>, WriteFailure> {
+        self.write_with(&mut NoFaults)
     }
 
     /// [`write`](Self::write) with a seam at each step, so that a test can fail the write or change
@@ -392,17 +421,14 @@ impl Prepared<'_> {
     /// # Errors
     ///
     /// [`WriteFailure`]: the first error, and what was undone.
-    pub fn write_with(
-        self,
-        plan: &ArchivePlan,
-        faults: &mut impl WriteFaults,
-    ) -> Result<(), WriteFailure> {
+    pub fn write_with(self, faults: &mut impl WriteFaults) -> Result<Vec<Left>, WriteFailure> {
+        let plan = self.plan;
         let mut ledger = Ledger::default();
         if self.created_archive {
             ledger.done.push(Done::ArchiveFolder);
         }
         match self.run(plan, faults, &mut ledger) {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(ledger.left),
             Err(error) => {
                 let (undone, left) = undo(self.specs, ledger, faults);
                 Err(WriteFailure {
@@ -556,16 +582,16 @@ impl Prepared<'_> {
             });
         match linked {
             Ok(written) => {
-                // The file is in place under its own name; the temporary name has to go too. The
-                // file is recorded first, so a failure to remove the name still undoes it.
-                let unlinked = unlink_child(&folder, &temporary)
-                    .map_err(|fault| ArchiveError::write(&temporary_path, fault));
+                // The file is in place under its own name; the temporary name has to go too. A name
+                // that cannot be removed is reported with the others that are left, and is not the
+                // error of the run: the file it names is the one that was written.
+                ledger.discard(&folder, &temporary, &temporary_path);
                 ledger.done.push(Done::Created {
                     file,
                     folder,
                     written,
                 });
-                unlinked
+                Ok(())
             }
             Err(error) => {
                 ledger.discard(&folder, &temporary, &temporary_path);

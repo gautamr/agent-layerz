@@ -351,3 +351,33 @@ impl From<io::Error> for NotUndone {
         Self::failed(error)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alz_test_support::ScratchDir;
+
+    use super::{Ledger, Left};
+    use crate::sys::open_folder_path;
+
+    /// Spec §9.6 "Archive": a temporary file that its run made and cannot remove is given back as
+    /// left behind, with its path and the cause, and a temporary file that is removed is not. This is
+    /// the case of the temporary name of a created file, whose file is already in place.
+    #[test]
+    fn a_temporary_name_that_cannot_be_removed_is_recorded_as_left_and_one_that_is_removed_is_not()
+    {
+        let scratch = ScratchDir::new().expect("a scratch directory");
+        scratch.write(".alz-1-1.tmp", "x").expect("written");
+        let folder = open_folder_path(&scratch.real_path().expect("a real path")).expect("opened");
+        let mut ledger = Ledger::default();
+        ledger.discard(&folder, ".alz-1-1.tmp", "specs/orders/.alz-1-1.tmp");
+        assert_eq!(ledger.left, []);
+        assert!(!scratch.exists(".alz-1-1.tmp"));
+        // A name that is not there cannot be removed: the run that says it is a file it made has it
+        // wrong, and says so.
+        ledger.discard(&folder, ".alz-1-2.tmp", "specs/orders/.alz-1-2.tmp");
+        assert_eq!(ledger.left.len(), 1);
+        let left: &Left = ledger.left.first().expect("one");
+        assert_eq!(left.path, "specs/orders/.alz-1-2.tmp");
+        assert_ne!(left.cause, "");
+    }
+}

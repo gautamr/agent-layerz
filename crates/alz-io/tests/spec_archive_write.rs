@@ -163,7 +163,7 @@ mod tests {
 
     fn lock_and_prepare<'a>(
         specs: &'a alz_io::LockedSpecs<'_>,
-        plan: &ArchivePlan,
+        plan: &'a ArchivePlan,
     ) -> Result<alz_io::Prepared<'a>, ArchiveError> {
         specs.prepare(plan)
     }
@@ -187,7 +187,7 @@ mod tests {
         let plan = world.plan();
         let specs = locked(&world);
         let prepared = lock_and_prepare(&specs, &plan).expect("checked");
-        prepared.write(&plan).expect("written");
+        prepared.write().expect("written");
         for file in plan.files() {
             assert_eq!(
                 world.text(&file.file().path_text()),
@@ -226,7 +226,7 @@ mod tests {
         let specs = locked(&world);
         lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write(&plan)
+            .write()
             .expect("written");
         let mode =
             |path: &str| world.scratch.mode(format!("repo/{path}")).expect("a mode") & 0o7777;
@@ -261,7 +261,7 @@ mod tests {
         let specs = locked(&world);
         lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write(&plan)
+            .write()
             .expect("written");
         let metadata = std::fs::metadata(&path).expect("metadata");
         assert_eq!(metadata.gid(), group);
@@ -278,11 +278,23 @@ mod tests {
         eprintln!("skipped: {reason}");
     }
 
+    /// What `id <flag>` prints, given ten seconds to finish, after which it is ended and the test
+    /// fails, so that a process that blocks does not hang the run.
     fn id_output(flag: &str) -> String {
-        let output = std::process::Command::new("id")
+        let mut child = std::process::Command::new("id")
             .arg(flag)
-            .output()
-            .expect("id runs");
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("id starts");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().expect("id is polled").is_none() {
+            if std::time::Instant::now() >= deadline {
+                child.kill().expect("id is ended");
+                panic!("id did not finish within ten seconds");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().expect("id output");
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
@@ -427,7 +439,7 @@ mod tests {
             .expect("linked");
         lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write(&plan)
+            .write()
             .expect("written");
         assert_eq!(world.scratch.list("outside/decoy/orders").len(), 0);
         let moved = world
@@ -548,7 +560,7 @@ mod tests {
         assert_eq!(paths, [ARCHITECTURE, ORDERS, RETURNS]);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut fail_after(RETURNS))
+            .write_with(&mut fail_after(RETURNS))
             .expect_err("a fault");
         assert!(
             matches!(&failure.error, ArchiveError::Write { path, .. } if path == RETURNS),
@@ -584,7 +596,7 @@ mod tests {
         let specs = locked(&world);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut fail_after(ARCHITECTURE))
+            .write_with(&mut fail_after(ARCHITECTURE))
             .expect_err("a fault");
         assert_eq!(
             failure.undone,
@@ -611,7 +623,7 @@ mod tests {
         let specs = locked(&world);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut fail_after(RETURNS))
+            .write_with(&mut fail_after(RETURNS))
             .expect_err("a fault");
         assert_eq!(failure.left, []);
         assert_eq!(world.tree(), before, "no context folder is left behind");
@@ -619,7 +631,7 @@ mod tests {
         // Without a fault the folder is made and holds the file.
         lock_and_prepare(&specs, &plan)
             .expect("checked again")
-            .write(&plan)
+            .write()
             .expect("written");
         assert!(world.text(RETURNS).contains("REQ-RET-001"));
     }
@@ -635,7 +647,7 @@ mod tests {
         let specs = locked(&world);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::BeforeRename { .. } => Err(io::Error::other("an injected fault")),
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeMove
@@ -651,7 +663,7 @@ mod tests {
         let edit = world.base.join("repo").join(ORDERS);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::BeforeRename { path } if path == ORDERS => {
                     std::fs::write(&edit, "edited\n")
                 }
@@ -693,7 +705,7 @@ mod tests {
         let first = world.base.join("repo").join(ARCHITECTURE);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::AfterFile { path } if path == ORDERS => {
                     std::fs::write(&first, "someone else's edit\n")?;
                     Err(io::Error::other("an injected fault"))
@@ -732,7 +744,7 @@ mod tests {
         let orders = world.base.join("repo").join(ORDERS);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::AfterFile { path } if path == ORDERS => {
                     Err(io::Error::other("an injected fault"))
                 }
@@ -762,6 +774,47 @@ mod tests {
         );
     }
 
+    /// Spec §9.6 "Archive": the undo checks the identity of the file and not only its bytes: a file
+    /// that was replaced by another file (a new inode) holding the very same bytes is not the one
+    /// archive wrote, so it is not overwritten and is reported as changed.
+    #[test]
+    fn a_written_file_replaced_by_another_file_with_the_same_bytes_is_not_restored() {
+        let world = World::new();
+        let plan = world.plan();
+        let specs = locked(&world);
+        let orders = world.base.join("repo").join(ORDERS);
+        let sibling = world.base.join("repo/specs/orders/replacement.tmp");
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&mut |step: WriteStep<'_>| match step {
+                WriteStep::AfterFile { path } if path == ORDERS => {
+                    Err(io::Error::other("an injected fault"))
+                }
+                WriteStep::BeforeUndo { path } if path == ORDERS => {
+                    let bytes = std::fs::read(&orders)?;
+                    std::fs::write(&sibling, bytes)?;
+                    world.scratch.rename(
+                        "repo/specs/orders/replacement.tmp",
+                        format!("repo/{ORDERS}"),
+                    )
+                }
+                WriteStep::AfterFile { .. }
+                | WriteStep::BeforeRename { .. }
+                | WriteStep::BeforeMove
+                | WriteStep::BeforeUndo { .. } => Ok(()),
+            })
+            .expect_err("a fault");
+        assert!(
+            world.text(ORDERS).contains("REQ-ORD-002"),
+            "the merged file stays"
+        );
+        assert!(failure.undone.contains(&Undone::NotRestored {
+            path: ORDERS.to_owned(),
+            cause: "changed since alz spec archive wrote it".to_owned()
+        }));
+        assert_eq!(failure.left, []);
+    }
+
     /// Spec §9.6 "Archive": a file the run created that someone else edited is left as it is and is
     /// reported as changed since it was written, not as a file to delete.
     #[test]
@@ -773,7 +826,7 @@ mod tests {
         let created = world.base.join("repo").join(RETURNS);
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::BeforeMove => {
                     std::fs::write(&created, "edited by someone\n")?;
                     Err(io::Error::other("an injected fault"))
@@ -801,7 +854,7 @@ mod tests {
         let appear = world.base.join("repo/specs/archive").join(name_of(&plan));
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::BeforeMove => {
                     std::fs::create_dir_all(&appear)?;
                     std::fs::write(appear.join("theirs.md"), "a file of someone else\n")
@@ -855,7 +908,7 @@ mod tests {
         let late = world.base.join("repo/specs/changes/refunds/late.md");
         let failure = lock_and_prepare(&specs, &plan)
             .expect("checked")
-            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+            .write_with(&mut |step: WriteStep<'_>| match step {
                 WriteStep::BeforeMove => std::fs::write(&late, "added late\n"),
                 WriteStep::BeforeRename { .. }
                 | WriteStep::AfterFile { .. }

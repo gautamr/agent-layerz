@@ -258,8 +258,9 @@ mod tests {
 
     /// Spec §9.6 "Links", "Archive" 1 and 6: a relative link that names a file outside `specs/` is
     /// checked by whether the file is there, both in a living spec (step 1) and in a merged block
-    /// (step 6, after the rewrite); the store is lint-clean, so archive does not refuse it, with
-    /// or without `--dry-run`.
+    /// (step 6, after the rewrite), and a link that names the `specs/` folder itself (`../` from a
+    /// context, `./` in `specs/README.md`, `../../` from a change) is present, as it is for lint; the
+    /// store is lint-clean, so archive does not refuse it, with or without `--dry-run`.
     #[test]
     fn a_link_to_a_file_outside_specs_is_found_in_a_living_spec_and_in_a_merged_block() {
         let world = World::new();
@@ -268,12 +269,17 @@ mod tests {
             .edit(
                 "specs/orders/spec.md",
                 "- Stories: S-1.",
-                "- Stories: S-1. See [the contract](../../docs/api.md).",
+                "- Stories: S-1. See [the contract](../../docs/api.md) and [the store](../).",
+            )
+            .edit(
+                "specs/README.md",
+                "Open questions go to: Q-register.",
+                "Open questions go to: Q-register. The [contexts](./) are below.",
             )
             .edit(
                 "specs/changes/refunds/deltas.md",
                 "the system shall refund the order total.",
-                "the system shall refund the order total, as [the contract](../../../docs/api.md) says.",
+                "the system shall refund the order total, as [the contract](../../../docs/api.md) and [the store](../../) says.",
             );
         let lint = Command::new(env!("CARGO_BIN_EXE_alz"))
             .args(["spec", "lint"])
@@ -294,7 +300,7 @@ mod tests {
         assert_eq!(dry.code, 0, "{}", dry.stderr);
         assert!(
             dry.stdout
-                .contains("as [the contract](../../docs/api.md) says.\n"),
+                .contains("as [the contract](../../docs/api.md) and [the store](../) says.\n"),
             "{}",
             dry.stdout
         );
@@ -305,8 +311,114 @@ mod tests {
         assert!(
             world
                 .text("specs/orders/spec.md")
-                .contains("as [the contract](../../docs/api.md) says.")
+                .contains("as [the contract](../../docs/api.md) and [the store](../) says.")
         );
+    }
+
+    /// Spec §9.6 "Archive" 1: a regular `.gitkeep` in the change folder, which lint ignores, does not
+    /// refuse the change, and it moves with the folder.
+    #[test]
+    fn a_gitkeep_in_the_change_folder_is_ignored_and_moves_with_the_folder() {
+        let world = World::new();
+        world.put("specs/changes/refunds/.gitkeep", "");
+        let before = world.tree();
+        let dry = world.run(&["refunds", "--dry-run"]);
+        assert_eq!(dry.code, 0, "{}", dry.stderr);
+        assert_eq!(world.tree(), before);
+        let run = world.run(&["refunds"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(!world.exists("specs/changes/refunds"));
+        let day = day_of(&run);
+        assert!(world.exists(&format!("specs/archive/{day}-refunds/.gitkeep")));
+        assert_eq!(
+            world.text(&format!("specs/archive/{day}-refunds/.gitkeep")),
+            ""
+        );
+    }
+
+    /// Spec §9.6 "Archive": a write that fails is undone and the change is still open. With a
+    /// `specs/archive/` that exists and is read-only, the files are written and the move then fails:
+    /// the diff and rename lines are on standard output, the error and a line for each file written
+    /// are on standard error, `not archived; the change is still open` ends standard output, the
+    /// exit code is 1, and the whole tree is as it was.
+    #[test]
+    fn a_failed_write_prints_the_diff_the_error_and_the_notes_and_leaves_the_tree_as_it_was() {
+        let world = World::new();
+        world.scratch.make_dir("repo/specs/archive").expect("made");
+        world
+            .scratch
+            .set_mode("repo/specs/archive", 0o555)
+            .expect("made read-only");
+        // A user who can create files in a read-only folder (root) cannot make this write fail.
+        let is_root = world.scratch.write("repo/specs/archive/.probe", "").is_ok();
+        world
+            .scratch
+            .set_mode("repo/specs/archive", 0o755)
+            .expect("writable again");
+        if is_root {
+            world
+                .scratch
+                .remove_file("repo/specs/archive/.probe")
+                .expect("removed");
+            return;
+        }
+        // The tree as the run finds it is the tree of a writable folder; only the mode differs
+        // while the run is on, and it is put back before the tree is compared.
+        let before = world.tree();
+        world
+            .scratch
+            .set_mode("repo/specs/archive", 0o555)
+            .expect("made read-only");
+        let run = world.run(&["refunds"]);
+        // The folder is made writable again before anything can fail, so the scratch directory is
+        // removed whatever the assertions say.
+        world
+            .scratch
+            .set_mode("repo/specs/archive", 0o755)
+            .expect("permissions restored");
+        assert_eq!(run.code, 1, "{}", run.stderr);
+        assert!(
+            run.stdout
+                .starts_with("--- a/specs/orders/architecture.md\n"),
+            "{}",
+            run.stdout
+        );
+        assert!(
+            run.stdout
+                .contains("\nrename from specs/changes/refunds/\nrename to specs/archive/"),
+            "{}",
+            run.stdout
+        );
+        assert!(
+            run.stdout
+                .ends_with("spec archive: refunds not archived; the change is still open\n"),
+            "{}",
+            run.stdout
+        );
+        let lines: Vec<&str> = run.stderr.lines().collect();
+        assert_eq!(lines.len(), 3, "{}", run.stderr);
+        assert!(
+            lines
+                .first()
+                .is_some_and(|line| line.starts_with("error [spec] specs/")
+                    && line.contains(": cannot be written: ")),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(
+            lines.get(1..),
+            Some(
+                [
+                    "note [spec] specs/orders/architecture.md: restored",
+                    "note [spec] specs/orders/spec.md: restored",
+                ]
+                .as_slice()
+            ),
+            "{}",
+            run.stderr
+        );
+        assert!(world.tree() == before, "the tree changed");
+        assert!(world.exists("specs/changes/refunds/deltas.md"));
     }
 
     /// Spec §9.6 "Archive": `--dry-run` prints the same diff, says nothing was written, and leaves

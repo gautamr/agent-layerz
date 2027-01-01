@@ -34,12 +34,9 @@ pub enum HistoryFailure {
     /// The folder is not one that git takes as a repository.
     #[error("cannot read the history of specs/: git does not take this folder as a repository")]
     NotARepository,
-    /// Git cannot be started.
-    #[error("git cannot be started")]
+    /// Git cannot be started: the message of §6, which is what the command prints.
+    #[error("alz needs git 2.30 or later; found none")]
     GitMissing,
-    /// Git is older than 2.30.
-    #[error("git is older than 2.30")]
-    GitTooOld,
     /// The budget of 300 seconds for all the reads of the run is spent.
     #[error("cannot read the history of specs/: git did not finish within 300 seconds")]
     BudgetSpent,
@@ -79,4 +76,21 @@ pub trait History {
     /// [`HistoryFailure`] when the history cannot be read at all.
     fn file_at(&mut self, commit: &CommitId, file: &LivingFile)
     -> Result<AtCommit, HistoryFailure>;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::git::VersionRefusal;
+
+    use super::HistoryFailure;
+
+    /// Spec §9.6 "Archive": a git that cannot be started is the error `git` of §6, and the history
+    /// failure says the same words, so it is the same message whichever of the two reports it.
+    #[test]
+    fn a_git_that_cannot_be_started_says_what_section_6_says() {
+        assert_eq!(
+            VersionRefusal::NotStarted.diagnostic().to_string(),
+            format!("error [git] {}", HistoryFailure::GitMissing),
+        );
+    }
 }

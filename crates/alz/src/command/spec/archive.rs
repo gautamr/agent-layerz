@@ -17,7 +17,6 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use alz_core::git::VersionRefusal;
 use alz_core::spec::{
     ArchiveError, ArchivePlan, CommitId, Finding, History, HistoryFailure, LivingFile, archive,
 };
@@ -51,17 +50,9 @@ pub fn run(
         Ok(repository) => repository,
         Err(diagnostic) => return emit_diagnostics(&Diagnostics::new().with(diagnostic), stderr),
     };
-    let Some(day) = today() else {
-        return fail(
-            Diagnostic::error(
-                Code::Spec,
-                None,
-                Message::new(
-                    "cannot read the date: the clock of the system is before 1970 or too far ahead",
-                ),
-            ),
-            stderr,
-        );
+    let day = match day_or_error(today()) {
+        Ok(day) => day,
+        Err(diagnostic) => return fail(diagnostic, stderr),
     };
     let root = match pipeline::working_directory(surroundings) {
         Ok(directory) => Path::new(directory.as_str()),
@@ -99,6 +90,19 @@ fn refuse_on_windows(is_windows: bool, stderr: &mut impl Write) -> Option<u8> {
             stderr,
         );
         UNAVAILABLE
+    })
+}
+
+/// The day of the run, or the error `spec` of a clock that gives none (spec §9.6 "Archive").
+fn day_or_error(day: Option<UtcDay>) -> Result<UtcDay, Diagnostic> {
+    day.ok_or_else(|| {
+        Diagnostic::error(
+            Code::Spec,
+            None,
+            Message::new(
+                "cannot read the date: the clock of the system is before 1970 or too far ahead",
+            ),
+        )
     })
 }
 
@@ -188,11 +192,9 @@ impl Run<'_> {
             ),
             ArchiveError::History(failure) => fail(
                 // A git that was refused says why, as §6 does; any other failure says what it is.
-                match (runner.get(), &failure) {
-                    (Some(Err(refused)), _) => refused.diagnostic(),
-                    // A git that cannot be started is the error of §6, as for any command.
-                    (_, HistoryFailure::GitMissing) => VersionRefusal::NotStarted.diagnostic(),
-                    (Some(Ok(_)) | None, _) => Diagnostic::error(
+                match runner.get() {
+                    Some(Err(refused)) => refused.diagnostic(),
+                    Some(Ok(_)) | None => Diagnostic::error(
                         Code::Git,
                         None,
                         Message::new(Stripped::from_untrusted(&failure.to_string())),
@@ -266,16 +268,20 @@ impl Run<'_> {
             }
             return 1;
         }
-        match prepared.write(&plan) {
-            Ok(()) => show(
-                &format!(
-                    "spec archive: {change} archived to specs/archive/{}/; {} changed\n",
-                    plan.target().as_str(),
-                    files(plan.files_changed()),
-                ),
-                stdout,
-                stderr,
-            ),
+        match prepared.write() {
+            Ok(left) => {
+                // The run is complete; a temporary name it could not remove is the person's to delete.
+                emit_diagnostics(&left_warnings(&left), stderr);
+                show(
+                    &format!(
+                        "spec archive: {change} archived to specs/archive/{}/; {} changed\n",
+                        plan.target().as_str(),
+                        files(plan.files_changed()),
+                    ),
+                    stdout,
+                    stderr,
+                )
+            }
             Err(failure) => {
                 emit_diagnostics(&write_failure(failure), stderr);
                 show(&not_archived(&change), stdout, stderr).max(1)
@@ -364,7 +370,7 @@ fn write_failure(failure: WriteFailure) -> Diagnostics {
     } = failure;
     std::iter::once(store_error(&error))
         .chain(undone.iter().map(undone_line))
-        .chain(left.iter().map(left_line))
+        .chain(left.iter().map(|left| left_line(left, Diagnostic::error)))
         .collect()
 }
 
@@ -409,8 +415,16 @@ fn undone_line(file: &Undone) -> Diagnostic {
     }
 }
 
-fn left_line(left: &Left) -> Diagnostic {
-    Diagnostic::error(
+/// What is left after a run that was complete: each a warning, as the archive is there.
+fn left_warnings(left: &[Left]) -> Diagnostics {
+    left.iter()
+        .map(|left| left_line(left, Diagnostic::warning))
+        .collect()
+}
+
+/// A temporary file or folder that a run made and could not remove, at the level `level` gives.
+fn left_line(left: &Left, level: fn(Code, Option<Where>, Message) -> Diagnostic) -> Diagnostic {
+    level(
         Code::Spec,
         Some(at(&left.path)),
         Message::new("could not be removed: ")
@@ -423,7 +437,9 @@ fn left_line(left: &Left) -> Diagnostic {
 mod tests {
     use alz_io::{ArchiveError, CHANGED_SINCE_WRITTEN, Left, Undone, Unremoved, WriteFailure};
 
-    use super::{UNAVAILABLE, refuse_on_windows, write_failure};
+    use alz_core::UtcDay;
+
+    use super::{UNAVAILABLE, day_or_error, left_warnings, refuse_on_windows, write_failure};
 
     /// Spec §9.6 "Archive", §10.1: on Windows the command refuses before it reads anything, with
     /// the error `spec` and exit 69; on any other platform it does not refuse.
@@ -439,6 +455,35 @@ mod tests {
         let mut silent = Vec::new();
         assert_eq!(refuse_on_windows(false, &mut silent), None);
         assert_eq!(silent.len(), 0);
+    }
+
+    /// Spec §9.6 "Archive": a clock that gives no date is the error `spec` `cannot read the date: the
+    /// clock of the system is before 1970 or too far ahead`; one that gives a day gives it back.
+    #[test]
+    fn a_clock_that_gives_no_date_is_the_error_spec_with_its_message() {
+        let day = UtcDay::from_unix_seconds(0).expect("a day");
+        assert_eq!(day_or_error(Some(day)).expect("the day"), day);
+        assert_eq!(
+            day_or_error(None).expect_err("no day").to_string(),
+            "error [spec] cannot read the date: the clock of the system is before 1970 or too far ahead"
+        );
+    }
+
+    /// Spec §9.6 "Archive": a temporary file that a complete run could not remove is a warning at its
+    /// path, with the advice to delete it, and the run still exits 0.
+    #[test]
+    fn a_temporary_file_left_by_a_complete_run_is_a_warning_to_delete_it() {
+        let left = [Left {
+            path: "specs/orders/.alz-1-1.tmp".to_owned(),
+            cause: "permission denied".to_owned(),
+        }];
+        assert_eq!(
+            left_warnings(&left)
+                .iter()
+                .map(|diagnostic| diagnostic.to_string() + "\n")
+                .collect::<String>(),
+            "warning [spec] specs/orders/.alz-1-1.tmp: could not be removed: permission denied; delete it\n"
+        );
     }
 
     #[test]
