@@ -24,5 +24,9 @@ pub use read_below::ReadFile;
 pub use read_error::ReadError;
 pub use read_only_dir::ReadOnlyDir;
 pub(crate) use real_dir::open_real_dir;
-pub use repo_root::{AdoptionBasis, Applied, Changed, GitConfigSeal, RepoError, RepoRoot};
+pub use repo_root::{
+    AdoptionBasis, Applied, ArchiveError, CHANGED_SINCE_WRITTEN, Changed, GitConfigSeal, Left,
+    LockedSpecs, Prepared, RepoError, RepoRoot, SpecReader, SpecsFolder, Undone, Unremoved,
+    WriteFailure, WriteFaults, WriteStep,
+};
 pub use walk_error::WalkError;

@@ -1,0 +1,16 @@
+name: personal
+kind: personal
+visibility: public
+version: 1.0.0
+workflow:
+  gates:
+    spec: { agents: [domain-expert], owner: true }
+    design: { agents: [architect], checks: [architect-review], owner: true }
+    plan: { agents: [engineering-manager], owner: true, coverage: { tasks: 100 } }
+    verify:
+      agents: [qa-engineer]
+      coverage: { tests: 100, journeys: 100 }
+  hidden_scenarios:
+    readers: [qa-engineer]
+  edits: warn
+  locked: [gates.spec.owner, gates.design.owner, gates.plan.owner, hidden_scenarios]

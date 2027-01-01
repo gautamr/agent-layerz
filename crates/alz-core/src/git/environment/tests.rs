@@ -5,7 +5,8 @@ use proptest::prelude::{Just, Strategy, prop_assert, prop_assert_eq, prop_oneof,
 use proptest::sample::select;
 
 use super::{
-    CloneTransport, GitOperation, RepositoryMessages, child_environment, repository_environment,
+    CloneTransport, GitOperation, RepositoryMessages, child_environment, history_environment,
+    repository_environment,
 };
 use crate::env::EnvVars;
 
@@ -424,5 +425,31 @@ fn a_repository_call_never_prompts_and_reads_messages_in_the_c_locale_only_when_
     assert_eq!(
         read,
         repository_environment(&read, RepositoryMessages::ReadByAlz)
+    );
+}
+
+/// Spec §9.6 "Archive" (the history read): no replace ref, no lazy fetch and no transport, on top
+/// of the environment of the identity calls, whatever the parent had.
+#[test]
+fn a_history_call_allows_no_replace_object_no_lazy_fetch_and_no_transport() {
+    let inherited = vars(&[
+        ("GIT_NO_REPLACE_OBJECTS", "0"),
+        ("GIT_NO_LAZY_FETCH", "0"),
+        ("GIT_ALLOW_PROTOCOL", "https:ssh:file"),
+        ("GIT_DIR", "/elsewhere"),
+        ("GIT_INDEX_FILE", "/elsewhere/index"),
+        ("KEPT", "y"),
+    ]);
+    let child = history_environment(&inherited, RepositoryMessages::Ignored);
+    assert_eq!(child.get("GIT_NO_REPLACE_OBJECTS"), Some(OsStr::new("1")));
+    assert_eq!(child.get("GIT_NO_LAZY_FETCH"), Some(OsStr::new("1")));
+    assert_eq!(child.get("GIT_ALLOW_PROTOCOL"), Some(OsStr::new("")));
+    assert_eq!(child.get("GIT_TERMINAL_PROMPT"), Some(OsStr::new("0")));
+    assert!(child.get("GIT_DIR").is_none());
+    assert!(child.get("GIT_INDEX_FILE").is_none());
+    assert_eq!(child.get("KEPT"), Some(OsStr::new("y")));
+    assert_eq!(
+        child,
+        history_environment(&child, RepositoryMessages::Ignored)
     );
 }

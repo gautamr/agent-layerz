@@ -8,7 +8,7 @@ use rustix::fs::{self, AtFlags, FileType, Mode, Stat};
 
 use crate::sys::unix::fault::Fault;
 use crate::sys::unix::handle::Handle;
-use crate::sys::{EntryKind, FileId, Status};
+use crate::sys::{EntryKind, FileFacts, FileId, Status};
 
 /// The kind of entry a file type is.
 pub(super) const fn entry_kind(file_type: FileType) -> Option<EntryKind> {
@@ -42,6 +42,27 @@ fn status_from(stat: &Stat) -> Status {
 pub(crate) fn status_of(handle: &Handle) -> Result<Status, Fault> {
     fs::fstat(handle)
         .map(|stat| status_from(&stat))
+        .map_err(Fault::from)
+}
+
+/// What one `fstat` of the open handle says about the file: the facts a rewrite decides on.
+///
+/// # Errors
+///
+/// The failure of the system.
+pub(crate) fn file_facts(handle: &Handle) -> Result<FileFacts, Fault> {
+    fs::fstat(handle)
+        .map(|stat| {
+            FileFacts::new(
+                entry_kind(FileType::from_raw_mode(stat.st_mode)).unwrap_or(EntryKind::Other),
+                // `st_nlink` is `u16` on macOS and `u64` on Linux: widen to `i128`, which both fit.
+                u64::try_from(i128::from(stat.st_nlink)).unwrap_or(u64::MAX),
+                stat.st_uid,
+                stat.st_gid,
+                super::change::mode_bits(Mode::from_raw_mode(stat.st_mode)),
+                FileId::new(i128::from(stat.st_dev), i128::from(stat.st_ino)),
+            )
+        })
         .map_err(Fault::from)
 }
 

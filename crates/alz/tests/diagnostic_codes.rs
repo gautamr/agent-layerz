@@ -272,6 +272,21 @@ mod tests {
                 ],
             ),
             build(
+                "workflow",
+                "error",
+                &[
+                    ("repo/layer.yaml", TWO_LAYERS),
+                    (
+                        "repo/.layer-a/layer.yaml",
+                        "name: base\nkind: personal\nvisibility: private\nworkflow:\n  gates:\n    spec: { owner: true }\n",
+                    ),
+                    (
+                        "repo/.layer/layer.yaml",
+                        "name: shop-api\nkind: repo\nvisibility: private\nworkflow:\n  gates:\n    spec: { owner: false }\n",
+                    ),
+                ],
+            ),
+            build(
                 "permissions",
                 "error",
                 &[("repo/.layer/permissions.yaml", "bogus: [x]\n")],
@@ -526,6 +541,12 @@ mod tests {
                     "repo/layer.yaml",
                     "stack:\n  - source: path:./.layer\ntargets: [claude]\n",
                 )],
+            ),
+            running(
+                "spec",
+                "error",
+                &["spec", "lint"],
+                &[("repo/specs/README.md", "# Specs\n")],
             ),
             running(
                 "adopt",

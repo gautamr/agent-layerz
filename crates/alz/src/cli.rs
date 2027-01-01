@@ -8,6 +8,9 @@ use alz_core::account::AccountFamily;
 use alz_core::explain::ItemType;
 use alz_core::layer::Visibility;
 use alz_core::memory::migrate::PlanDigest;
+use alz_core::spec::KebabName;
+use alz_core::workflow::Gate;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
@@ -43,6 +46,67 @@ pub enum Command {
     Account(AccountArgs),
     /// Work with the project memory store.
     Memory(MemoryArgs),
+    /// Check and work with the spec store.
+    Spec(SpecArgs),
+}
+
+/// The arguments of `alz spec` (§10).
+#[derive(Debug, Args)]
+pub struct SpecArgs {
+    /// What to do with the spec store.
+    #[command(subcommand)]
+    pub command: SpecCommand,
+}
+
+/// The subcommands of `alz spec` that this binary implements (§10).
+#[derive(Debug, Subcommand)]
+pub enum SpecCommand {
+    /// Check the spec store of this repository and print each finding as `path:line` with its
+    /// rule id; reads only the repository and writes nothing.
+    Lint(SpecLintArgs),
+    /// Merge one open change into the living specs and the living architectures, print the diff,
+    /// and move the change to `specs/archive/`; on any finding it changes nothing.
+    Archive(SpecArchiveArgs),
+}
+
+/// The arguments of `alz spec archive` (§10).
+#[derive(Debug, Args)]
+pub struct SpecArchiveArgs {
+    /// The open change of `specs/changes/` to archive.
+    #[arg(value_name = "id", value_parser = parse_change)]
+    pub change: KebabName,
+    /// Make the same checks, print the diff, and write nothing; takes no lock.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+/// The arguments of `alz spec lint` (§10).
+#[derive(Debug, Args)]
+pub struct SpecLintArgs {
+    /// Limit the run to one open change of `specs/changes/`.
+    #[arg(long, value_name = "id", value_parser = parse_change)]
+    pub change: Option<KebabName>,
+    /// Apply the rules of this gate and of every earlier gate (the design gate has none of its own
+    /// yet); needs `--change`.
+    #[arg(long, value_name = "gate", value_parser = gate_parser(), requires = "change")]
+    pub gate: Option<Gate>,
+    /// Also list and read the hidden scenarios of `specs/scenarios/`.
+    #[arg(long)]
+    pub scenarios: bool,
+}
+
+/// `<gate>`: one of the ids of the gates of §7.15. The possible values (shown in `--help`, in the
+/// usage error and in shell completion) come from [`Gate::ALL`], and the id is read back through
+/// [`Gate::from_id`], so the command takes exactly the gates the workflow section has.
+fn gate_parser() -> impl TypedValueParser<Value = Gate> {
+    PossibleValuesParser::new(Gate::ALL.map(Gate::id))
+        .try_map(|id| Gate::from_id(&id).ok_or_else(|| format!("{id} is not a gate")))
+}
+
+/// `<id>`: a kebab-case change id.
+fn parse_change(text: &str) -> Result<KebabName, String> {
+    KebabName::try_from(text)
+        .map_err(|_invalid| "a change id is lower-case letters and digits joined by '-'".to_owned())
 }
 
 /// The arguments of `alz memory` (§10).

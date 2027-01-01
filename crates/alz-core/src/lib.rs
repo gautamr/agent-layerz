@@ -8,6 +8,7 @@ pub mod account;
 pub mod adapter_model;
 pub mod adopt;
 pub mod cache;
+mod calendar;
 mod diagnostic;
 pub mod docs_check;
 pub mod doctor;
@@ -32,13 +33,16 @@ pub mod render;
 pub mod scaffold;
 pub mod schema;
 pub mod secret;
+pub mod spec;
 pub mod stack;
 pub mod target;
 mod untrusted_text;
+pub mod workflow;
 pub mod yaml;
 
 pub use diagnostic::{
     Code, Diagnostic, Diagnostics, Level, Message, MessagePart, Place, Position, Printable, Where,
 };
 
+pub use calendar::UtcDay;
 pub use untrusted_text::{Escaped, Quoted, QuotedKey, Stripped, has_control_or_format};

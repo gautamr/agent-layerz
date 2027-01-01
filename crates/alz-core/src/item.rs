@@ -38,6 +38,7 @@ pub use instruction::{
     InstructionModeError,
 };
 pub use list_edit::{EditSegment, EditSign, WrittenEdit};
+pub(crate) use list_edit::{refine_edit, written_edit};
 pub use mcp::{McpItems, McpRefusal, McpServer, McpServerId, Transport};
 pub use model::{BlankModelName, ConcreteModel, ModelAlias, ModelItems, Models};
 pub use native_keys::{KeyRule, KeyRules, Looseness, Loosening, NativeKey, Step, Strictness};

@@ -3,7 +3,8 @@
 //!
 //! `AGENTS.md` is the header, then one `## <Kind>: <name>` heading for each run of blocks of one
 //! layer with the blocks under it, then the Project memory section when the manifest sets `memory`
-//! (§7.14), then the Commits section of the commit identity rule (§7.12): the named identity that
+//! (§7.14), then the Workflow section when a layer sets a key of the workflow's gates part (§7.15
+//! "Rendering"), then the Commits section of the commit identity rule (§7.12): the named identity that
 //! won, or the rule that each person commits under their own. The text is composed from the merged
 //! model and the project store alone, and the same inputs give the same bytes. Both budgets count the whole text, the Commits section included.
 
@@ -11,11 +12,12 @@ use crate::diagnostic::{Code, Diagnostic, Diagnostics, Message};
 use crate::identity::CommitIdentity;
 use crate::layer::LayerName;
 use crate::memory::MemoryStore;
-use crate::merge::{CommitRule, InstructionBlock, Merged, Traced};
+use crate::merge::{CommitRule, InstructionBlock, Merged, Origin, Traced};
 use crate::render::header::{SourceRef, Sources, html_header};
 use crate::render::sources::refs_of;
 use crate::render::tree::OutputPath;
 use crate::stack::Budgets;
+use crate::workflow::EffectiveWorkflow;
 
 /// The path of the composed instructions.
 const AGENTS_MD: &str = "AGENTS.md";
@@ -46,11 +48,14 @@ impl AgentsMd {
     /// or `-->`, which would end the header's comment (§4.3).
     pub fn compose(merged: &Merged, store: Option<&MemoryStore>) -> Result<Self, Diagnostics> {
         let rule = merged.commit_rule();
-        let origins = merged
-            .instructions()
-            .iter()
-            .map(|block| block.value().origin())
-            .chain(rule.origin());
+        let origins = distinct(
+            merged
+                .instructions()
+                .iter()
+                .map(|block| block.value().origin())
+                .chain(merged.workflow().contributors())
+                .chain(rule.origin()),
+        );
         refs_of(origins).map(|refs| {
             let mut refs = refs.into_iter();
             let sources = refs.next().map_or_else(
@@ -60,11 +65,13 @@ impl AgentsMd {
             let header = html_header(&sources);
             let blocks = blocks_text(merged.instructions());
             let memory = store.map(memory_section);
+            let workflow = workflow_section(merged.workflow());
             let section = commits_section(&rule);
             Self(finish(
                 std::iter::once(header)
                     .chain(blocks)
                     .chain(memory)
+                    .chain(workflow)
                     .chain(section),
             ))
         })
@@ -114,6 +121,17 @@ impl AgentsMd {
     }
 }
 
+/// The origins with each one once, at its first place: one layer's `layer.yaml` may be the
+/// origin of both the workflow and the commit identity, and the header names it once.
+fn distinct<'a>(origins: impl IntoIterator<Item = &'a Origin>) -> Vec<&'a Origin> {
+    origins.into_iter().fold(Vec::new(), |mut kept, origin| {
+        if !kept.contains(&origin) {
+            kept.push(origin);
+        }
+        kept
+    })
+}
+
 /// The parts joined by blank lines, ending with one line feed.
 fn finish(parts: impl IntoIterator<Item = String>) -> String {
     format!(
@@ -158,6 +176,11 @@ fn memory_section(store: &MemoryStore) -> String {
         ),
     ]
     .join("\n")
+}
+
+/// The Workflow section (§7.15 "Rendering"), `None` when no layer sets a key of the gates part.
+fn workflow_section(workflow: &EffectiveWorkflow) -> Option<String> {
+    workflow.section()
 }
 
 /// The Commits section of `rule` (§7.12), `None` when no layer declares a commit identity.

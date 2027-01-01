@@ -57,7 +57,10 @@ run `mise run alz:build`. Never edit generated files.
   with no link at all (each folder and each note with `O_NOFOLLOW`). It never writes, renames or
   deletes anything in an account folder.
 - Builds are deterministic: same inputs, byte-identical output.
-- Never overwrite a file the tool did not generate. Security only gets stricter down the stack.
+- Never overwrite a file the tool did not generate, with one exception: `alz spec archive` rewrites
+  `spec.md` and `architecture.md` files inside `specs/`, creates them for a context that has none, and
+  moves change folders there; it refuses on any finding and prints the diff first (LAYERING-SPEC
+  §4.3, §9.6 "Archive"). Security only gets stricter down the stack.
 
 ## Work
 - Work is tracked in Backlog.md in `backlog/`. At the start of a session run

@@ -9,11 +9,12 @@ use crate::layer::visibility::Visibility;
 use crate::schema::{
     Checked, SchemaError, SchemaErrors, require, text_list, unknown_fields, zip, zip3,
 };
+use crate::workflow::WorkflowDeclaration;
 use crate::yaml::Node;
 use crate::yaml::fields::{KeyPath, Section};
 
 /// The fields a layer's `layer.yaml` knows.
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "name",
     "kind",
     "visibility",
@@ -24,6 +25,7 @@ const FIELDS: [&str; 10] = [
     "forbid_patterns",
     "commit_identity",
     "account",
+    "workflow",
 ];
 
 /// What a layer says about itself.
@@ -39,6 +41,7 @@ pub struct LayerMeta {
     forbid_patterns: Vec<ForbidPatternText>,
     commit_identity: Option<CommitIdentityDeclaration>,
     account: Option<AccountDeclaration>,
+    workflow: Option<WorkflowDeclaration>,
 }
 
 /// The text at `field` as a free-text type, `None` when the field is absent.
@@ -93,14 +96,16 @@ fn described(section: &Section<'_>) -> Checked<Described> {
     )
 }
 
-/// The two declarations that only some layers may make (the merge decides who).
+/// The declarations that only some layers may make (the merge decides who), and the workflow
+/// section, which any layer may set.
 fn declarations(
     section: &Section<'_>,
 ) -> Checked<(
     Option<CommitIdentityDeclaration>,
     Option<AccountDeclaration>,
+    Option<WorkflowDeclaration>,
 )> {
-    zip(
+    zip3(
         optional(
             section,
             "commit_identity",
@@ -111,6 +116,7 @@ fn declarations(
             .written_node("account")
             .map(|node| AccountDeclaration::from_node(node, section.field_path("account")))
             .transpose(),
+        optional(section, "workflow", WorkflowDeclaration::from_node),
     )
 }
 
@@ -138,7 +144,7 @@ impl LayerMeta {
             |(
                 ((), (name, kind, visibility)),
                 ((version, description), (provides_slots, requires_slots, forbid_patterns)),
-                (commit_identity, account),
+                (commit_identity, account, workflow),
             )| Self {
                 name,
                 kind,
@@ -150,6 +156,7 @@ impl LayerMeta {
                 forbid_patterns,
                 commit_identity,
                 account,
+                workflow,
             },
         )
     }
@@ -222,6 +229,12 @@ impl LayerMeta {
     #[must_use]
     pub const fn account(&self) -> Option<&AccountDeclaration> {
         self.account.as_ref()
+    }
+
+    /// The workflow section the layer sets, if any (§7.15).
+    #[must_use]
+    pub const fn workflow(&self) -> Option<&WorkflowDeclaration> {
+        self.workflow.as_ref()
     }
 }
 

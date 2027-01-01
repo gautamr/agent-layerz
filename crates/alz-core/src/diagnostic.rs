@@ -209,6 +209,10 @@ pub enum Code {
     /// `alz memory use` refuses: no repository, no usable manifest or no `memory.id` (§7.14
     /// "Memory mode").
     MemoryUse,
+    /// The workflow section of a layer's `layer.yaml` merged across the stack: a looser value that
+    /// no override lists, a change to a locked key (errors), and each override and unused override
+    /// entry (warnings) (§7.15).
+    Workflow,
     /// A `block_reads_outside` floor together with `memory`, a warning (§7.14, §8.1).
     ClaudeMemory,
     /// An agent tool with a scope, which Claude cannot keep, a warning (§8.1).
@@ -231,6 +235,9 @@ pub enum Code {
     /// or folder it cannot read, or a manifest without `docs` for `alz check docs` (§9.5,
     /// §10.3).
     Docs,
+    /// A finding of a spec command (§9.6 "Findings"), or a spec store file or folder it cannot
+    /// read.
+    Spec,
 }
 
 impl Code {
@@ -310,6 +317,7 @@ impl Code {
             Self::MemoryMigrate => "memory-migrate",
             Self::MemoryUse => "memory-use",
             Self::ClaudeAgent => "claude-agent",
+            Self::Workflow => "workflow",
             Self::ClaudeMemory => "claude-memory",
             Self::ToolScope => "tool-scope",
             Self::HookOnFail => "hook-on-fail",
@@ -318,6 +326,7 @@ impl Code {
             Self::Adopt => "adopt",
             Self::Claude => "claude",
             Self::Docs => "docs",
+            Self::Spec => "spec",
         }
     }
 }
@@ -379,8 +388,8 @@ pub enum Place {
     },
     /// A file of the repository, such as `layer.yaml` or `layer.lock`, as a path from its root.
     RepositoryFile(Stripped),
-    /// A file of the repository at a line, printed `<path>:<line>` (the findings of the docs check,
-    /// §9.5 "Findings").
+    /// A file of the repository at a line, printed `<path>:<line>` (the findings of the docs and
+    /// spec checks, §9.5 and §9.6 "Findings").
     RepositoryLine {
         /// The file's path from the repository root.
         path: Stripped,

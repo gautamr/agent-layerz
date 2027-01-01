@@ -49,6 +49,7 @@ use crate::merge::settings::SettingsState;
 use crate::merge::skills::{MergedSkills, SkillState, SlotDemand};
 use crate::stack::{Manifest, ResolvedLayer, ResolvedStack};
 use crate::target::Registry;
+use crate::workflow::{self, EffectiveWorkflow};
 use alz_adapter::TargetId;
 
 /// What a kind needs to absorb one layer: the layer, where it lies in the stack and where the layer
@@ -128,6 +129,7 @@ pub struct Merged {
     each_person: Option<Origin>,
     account: Declarations<AccountDeclaration>,
     memory_clients: Vec<LayerName>,
+    workflow: EffectiveWorkflow,
 }
 
 impl Merged {
@@ -244,6 +246,13 @@ impl Merged {
         &self.memory_clients
     }
 
+    /// The workflow of the stack (§7.15): each setting with the layer that set it, the locks and
+    /// the overrides. It is the default workflow when no layer sets the section.
+    #[must_use]
+    pub const fn workflow(&self) -> &EffectiveWorkflow {
+        &self.workflow
+    }
+
     /// The slots that no layer filled, when `strict_slots` is false: each needs a stub skill
     /// that says "not defined for this repo", and who asked for it first (§7.3).
     #[must_use]
@@ -306,6 +315,7 @@ struct Accumulator {
     each_person: Option<Origin>,
     account: DeclarerState<AccountDeclaration>,
     memory_clients: Vec<LayerName>,
+    workflow: EffectiveWorkflow,
     diagnostics: Diagnostics,
 }
 
@@ -362,6 +372,7 @@ impl Accumulator {
             each_person,
             account,
             memory_clients,
+            workflow: self.workflow,
             diagnostics: self
                 .diagnostics
                 .merge(found_instructions)
@@ -374,6 +385,16 @@ impl Accumulator {
                 .merge(found_mcp)
                 .merge(found_models)
                 .merge(found_passthrough),
+        }
+    }
+
+    /// The state with the stack's workflow (§7.15), which `workflow::of_stack` folds apart from
+    /// the other kinds because it reads the layers' `layer.yaml` alone.
+    fn with_workflow(self, (workflow, found): (EffectiveWorkflow, Diagnostics)) -> Self {
+        Self {
+            workflow,
+            diagnostics: self.diagnostics.merge(found),
+            ..self
         }
     }
 
@@ -414,6 +435,7 @@ impl Accumulator {
                 each_person: self.each_person,
                 account,
                 memory_clients: self.memory_clients,
+                workflow: self.workflow,
             },
             self.diagnostics
                 .merge(found_slots)
@@ -450,6 +472,7 @@ pub fn merge(
         .fold(Accumulator::default(), |state, context| {
             state.absorb(&context)
         })
+        .with_workflow(workflow::of_stack(stack))
         .finish(manifest)
 }
 

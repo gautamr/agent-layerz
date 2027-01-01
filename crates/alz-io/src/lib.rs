@@ -42,13 +42,14 @@ pub use account::{
 pub use account_names::{blocked_folders, claude_account_folders};
 pub use env::{EnvSnapshot, WorkingDirectory};
 pub use fs::{
-    AdoptionBasis, Applied, CacheDir, CacheError, CacheTrust, CacheView, Changed, Dir,
-    GitConfigSeal, IndexError, Published, ReadError, ReadFile, ReadOnlyDir, RepoError, RepoRoot,
-    RepositoryPaths, TempEntry, WalkError,
+    AdoptionBasis, Applied, ArchiveError, CHANGED_SINCE_WRITTEN, CacheDir, CacheError, CacheTrust,
+    CacheView, Changed, Dir, GitConfigSeal, IndexError, Left, LockedSpecs, Prepared, Published,
+    ReadError, ReadFile, ReadOnlyDir, RepoError, RepoRoot, RepositoryPaths, SpecReader,
+    SpecsFolder, TempEntry, Undone, Unremoved, WalkError, WriteFailure, WriteFaults, WriteStep,
 };
 pub use git::{
-    Deadlines, GitFailure, GitRunner, GitRunnerError, KeyWrite, Launcher, PlaceChecks, ReadScope,
-    RepositoryGit, SetupResult, Stopped, run_if_requested,
+    Deadlines, GitFailure, GitRunner, GitRunnerError, HISTORY_BUDGET, KeyWrite, Launcher,
+    PlaceChecks, ReadScope, RepositoryGit, SetupResult, SpecHistory, Stopped, run_if_requested,
 };
 pub use memory_key::{KeyRefusal, migration_key};
 pub use memory_mode::read_settings_file;

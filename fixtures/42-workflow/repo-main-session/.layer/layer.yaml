@@ -1,0 +1,5 @@
+name: repo-main-session
+kind: repo
+visibility: private
+workflow:
+  hidden_scenarios: { main_session: true }

@@ -6,9 +6,9 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::sys::Wait;
 use crate::sys::windows::fault::Fault;
 use crate::sys::windows::handle::Handle;
+use crate::sys::{FilePermissions, Wait};
 
 /// The root folder: refused.
 ///
@@ -58,6 +58,15 @@ pub(crate) fn open_child_file(
 pub(crate) fn create_child_file(
     parent: &Handle,
     _name: impl AsRef<OsStr>,
+) -> Result<Handle, Fault> {
+    match *parent {}
+}
+
+/// A new file `name` in `parent` with the given permissions: unreachable, there is no handle.
+pub(crate) fn create_child_file_as(
+    parent: &Handle,
+    _name: impl AsRef<OsStr>,
+    _permissions: FilePermissions,
 ) -> Result<Handle, Fault> {
     match *parent {}
 }

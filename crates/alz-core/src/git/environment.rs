@@ -199,5 +199,21 @@ pub fn repository_environment(env: &EnvVars, messages: RepositoryMessages) -> En
     }
 }
 
+/// The whole environment of a git call that reads the history for `alz spec archive` (spec §9.6
+/// "Archive", "The history is read through the git runner"): [`repository_environment`], and
+/// `GIT_NO_REPLACE_OBJECTS=1` so no replace ref swaps an old file, `GIT_NO_LAZY_FETCH=1` so a
+/// partial clone fetches nothing (git from 2.45), and `GIT_ALLOW_PROTOCOL` set and empty, which
+/// allows no transport at all, so that an older git cannot fetch either (target-facts §22).
+///
+/// The result is a function of its arguments only, and applying it to its own result gives that
+/// result.
+#[must_use]
+pub fn history_environment(env: &EnvVars, messages: RepositoryMessages) -> EnvVars {
+    repository_environment(env, messages)
+        .with("GIT_NO_REPLACE_OBJECTS", "1")
+        .with("GIT_NO_LAZY_FETCH", "1")
+        .with(ALLOW_PROTOCOL, "")
+}
+
 #[cfg(test)]
 mod tests;

@@ -11,3 +11,8 @@ pub(crate) const fn effective_user() -> Option<u32> {
 pub(crate) const fn is_effective_user(_owner: u32) -> bool {
     false
 }
+
+/// The groups of the user: none are known on Windows yet.
+pub(crate) const fn effective_groups() -> Vec<u32> {
+    Vec::new()
+}

@@ -4,12 +4,17 @@
 //! outside the root.
 
 mod adopt;
+mod archive;
+mod archive_error;
+mod archive_undo;
 mod create;
 mod docs;
 mod error;
 mod git_config;
 mod list;
 mod probe;
+mod spec;
+mod specs_folder;
 mod write;
 
 use std::collections::BTreeSet;
@@ -32,8 +37,13 @@ use crate::resolve::folders::account_folders;
 use crate::sys::same_folder;
 
 pub use adopt::AdoptionBasis;
+pub use archive::{Prepared, WriteFaults, WriteStep};
+pub use archive_error::ArchiveError;
+pub use archive_undo::{CHANGED_SINCE_WRITTEN, Left, Undone, Unremoved, WriteFailure};
 pub use error::RepoError;
 pub use git_config::{Changed, GitConfigSeal};
+pub use spec::SpecReader;
+pub use specs_folder::{LockedSpecs, SpecsFolder};
 pub use write::Applied;
 
 /// A repository's root folder, opened by the component walk. It reads and writes below itself
@@ -66,6 +76,13 @@ impl RepoRoot {
     /// The errors of [`Dir::open`].
     pub fn at(env: &EnvSnapshot, directory: &AbsolutePath) -> Result<Self, WalkError> {
         Self::open(directory, &account_folders(env))
+    }
+
+    /// The spec store of this repository (spec §9.6), read without following a link, at most 1 MiB
+    /// a file. Nothing is written.
+    #[must_use]
+    pub fn spec_reader(&self) -> SpecReader<'_> {
+        SpecReader::new(self.root.handle())
     }
 
     /// What is at `path`, looked at without following a link: nothing, a regular file, a link or
