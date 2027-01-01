@@ -803,7 +803,7 @@ fn one_addresses_line_makes_one_finding_for_each_rule_however_many_ids_it_holds(
     clippy::disallowed_methods,
     reason = "a test of a time bound reads the clock; the rules themselves never do"
 )]
-fn best_of_three(work: impl Fn()) -> std::time::Duration {
+pub(super) fn best_of_three(work: impl Fn()) -> std::time::Duration {
     (0..3)
         .map(|_| {
             let start = std::time::Instant::now();
@@ -831,7 +831,7 @@ fn rules_time(store: &Memory) -> std::time::Duration {
 /// less than eight times the time: linear work gives about four, a walk of the store for each
 /// element sixteen. The wide gap keeps a loaded machine running tests side by side from failing a
 /// linear run.
-fn growth_is_linear(
+pub(super) fn growth_is_linear(
     build: impl Fn(u32) -> Memory,
     size: u32,
     time: impl Fn(&Memory) -> std::time::Duration,
