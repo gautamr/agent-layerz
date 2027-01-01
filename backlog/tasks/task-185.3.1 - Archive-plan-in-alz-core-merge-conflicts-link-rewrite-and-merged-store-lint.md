@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T07:29:00Z'
+updated_date: '2027-01-01T11:47:00Z'
 labels:
   - area:rust
   - area:spec
@@ -26,14 +26,14 @@ TASK-185.3 is split in two (owner, 2027-01-01; decision-60). This part is the pu
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The archive plan merges the ADDED, MODIFIED and REMOVED requirements and elements of one change into spec.md and architecture.md bytes exactly as LAYERING-SPEC §9.6 "Archive" step 4 gives them, creating either file for a context that has none, with byte-identical output for the same inputs (unit and law tests in alz-core)
-- [ ] #2 It refuses with a rule id and no plan on any lint or design-gate error, a block that changed after its Based on commit (SPEC301, SPEC304, compared line by line without line ends and trailing blank lines, a block missing at the commit counting as changed), a file the history port cannot give (SPEC302), an existing archive folder (SPEC303) or a merged file that does not read back as planned (SPEC305), and returns only the findings of the first step that found errors; each rule has a test built from its catalogue example
-- [ ] #3 Relative link targets of the blocks it moves are rewritten to name the same repository path from specs/<context>/, and each error of the merged store, linted in memory, refuses with its own rule id and the words after the merge at a path and line that exist now, while errors in the folders of other open changes become notes (law tests)
-- [ ] #4 Law tests prove: merge then lint is clean outside the folders of other open changes, every byte outside the touched spans stays, removed ids stay recorded for lint, a modified element keeps its untouched citations, the history port is asked once per file and commit, and the work grows linearly with the store
+- [x] #1 The archive plan merges the ADDED, MODIFIED and REMOVED requirements and elements of one change into spec.md and architecture.md bytes exactly as LAYERING-SPEC §9.6 "Archive" step 4 gives them, creating either file for a context that has none, with byte-identical output for the same inputs (unit and law tests in alz-core)
+- [x] #2 It refuses with a rule id and no plan on any lint or design-gate error, a block that changed after its Based on commit (SPEC301, SPEC304, compared line by line without line ends and trailing blank lines, a block missing at the commit counting as changed), a file the history port cannot give (SPEC302), an existing archive folder (SPEC303) or a merged file that does not read back as planned (SPEC305), and returns only the findings of the first step that found errors; each rule has a test built from its catalogue example
+- [x] #3 Relative link targets of the blocks it moves are rewritten to name the same repository path from specs/<context>/, and each error of the merged store, linted in memory, refuses with its own rule id and the words after the merge at a path and line that exist now, while errors in the folders of other open changes become notes (law tests)
+- [x] #4 Law tests prove: merge then lint is clean outside the folders of other open changes, every byte outside the touched spans stays, removed ids stay recorded for lint, a modified element keeps its untouched citations, the history port is asked once per file and commit, and the work grows linearly with the store
 - [ ] #5 alz-core stays free of I/O (its clippy bans pass), and the spec-coverage rows that name TASK-185.3.1 are covered
-- [ ] #6 The planned archive folder holds every file of the change byte for byte, so its REMOVED blocks and its Board line stay (law tests)
-- [ ] #7 SPEC306 refuses a change that needs more than 64 distinct (file, commit) history reads before the history port is asked, SPEC307 refuses a merged block that links into another open change, and a link into the change's own folder is rewritten to its archive path (rule and law tests)
-- [ ] #8 The merge applies the MODIFIED and REMOVED edits before it places the ADDED blocks, and SPEC305 checks the block order, each block's content and the fenced state of untouched lines (law tests: a REMOVED or MODIFIED last block with an ADDED one, a MODIFIED equal to the old content leaving the file byte-identical, a fence left open at the end of an ADDED block)
+- [x] #6 The planned archive folder holds every file of the change byte for byte, so its REMOVED blocks and its Board line stay (law tests)
+- [x] #7 SPEC306 refuses a change that needs more than 64 distinct (file, commit) history reads before the history port is asked, SPEC307 refuses a merged block that links into another open change, and a link into the change's own folder is rewritten to its archive path (rule and law tests)
+- [x] #8 The merge applies the MODIFIED and REMOVED edits before it places the ADDED blocks, and SPEC305 checks the block order, each block's content and the fenced state of untouched lines (law tests: a REMOVED or MODIFIED last block with an ADDED one, a MODIFIED equal to the old content leaving the file byte-identical, a fence left open at the end of an ADDED block)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -117,3 +117,9 @@ Every file of specs/ is untrusted. T1 path traversal: every path is built from K
 ### Checks
 mise run rust:check, the spec_coverage and diagnostic_codes tests, then a code review in a fresh context. Criteria: #1 laws 1, 3, 7, 10, 12, 13 and 15; #2 laws 4, 8 and 19; #3 laws 2, 9, 16 and 17 and the after-merge tests; #4 laws 2, 3, 5 to 8 and 11; #5 the clippy bans and the coverage rows; #6 laws 5 and 6; #7 laws 9 and 18; #8 laws 12 to 14.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Pure plan in crates/alz-core/src/spec/archive/ (entry point archive(source, history, change, day)); typestate check, reconcile, merge, each step runs only when the one before found no error. Choices the spec left open: (1) Recorded prefetches the README and the change's files to learn which contexts' living files to keep, to bound memory; (2) a SPEC307 link is still rewritten to its true repository path, so the merged lint does not report SPEC150 twice; (3) step 4 to 6 findings (SPEC305, SPEC307, after-merge errors) are returned together; (4) Was: lines are stripped from ADDED text as well as MODIFIED; (5) MODIFIED equal to the old content is compared modulo a missing final line feed at end of file; (6) a file without the Requirements/Elements heading always gets a blank line and the heading appended; (7) a non-ASCII second path segment counts as possibly naming changes for SPEC307; (8) the lint has no warnings today, so step 1 warnings are empty. Growth laws (four times the input under eight times the time): blocks, links, contexts and open changes; isolated timings were linear (links 1000:21ms 16000:325ms). The in-memory test store now lists a folder without a walk of all nodes. AC #5 left open: the spec-coverage rows that name this task stay planned, because the command (TASK-185.3.2) is not built. No CHANGELOG line: nothing a user sees changes.
+<!-- SECTION:NOTES:END -->
