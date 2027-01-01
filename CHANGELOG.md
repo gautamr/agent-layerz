@@ -6,6 +6,15 @@ All notable changes to agent-layerz are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
+A minor release that adds the spec-driven workflow's first commands and the documentation check:
+`alz spec lint`, `alz spec archive`, `alz check docs`, the `workflow` and `docs` sections of
+`layer.yaml`, and Debian and Fedora packages. `alz-core` and `alz-io` move to 0.6.0 with it;
+`alz-adapter` and `alz-target-claude` are unchanged. It is an interim release: `alz spec trace`,
+the contract delta check and the workflow hooks come in a later release, so the SPEC2xx and SPEC4xx
+rules are not checked yet. A `layer.yaml` that sets `workflow` or `docs` needs this release.
+
 ### Added
 
 - `alz check docs` checks a repository whose `layer.yaml` has `docs.role: repo` against the documentation rules DOC101 to DOC108 and DOC901 to DOC904, prints each finding as `error [docs] <path>:<line>: <rule> <message>` in a fixed order, honours `docs.allow` (an entry that keeps no finding back is a warning), never follows a link and writes nothing. It is a separate command for now: plain `alz check` does not run it yet, and the hub role's rules come later (decision-55, TASK-180.3).
@@ -22,6 +31,12 @@ All notable changes to agent-layerz are recorded here. The format follows
   before publishing. Install with `sudo apt install ./alz_<version>_amd64.deb` or
   `sudo dnf install ./alz-<version>-1.x86_64.rpm`; there is no repository, so they do not update
   themselves (decision-54, TASK-179).
+
+- The rules of `alz spec lint` that check the store itself, by id: SPEC101 and SPEC102 block a store whose `specs/README.md` context table is missing or malformed or that holds an entry outside the layout; SPEC110 to SPEC113 a requirement id that breaks the grammar, is defined twice, is already used by an ADDED block or belongs to another context; SPEC114 to SPEC117 a sentence in none of the EARS shapes, an unmeasurable word, a requirement without a scenario and a scenario that is not well formed; SPEC120 and SPEC121 a clarification marker that is malformed, or still open at the spec gate; SPEC130 to SPEC135 a `deltas.md` outside its grammar, a MODIFIED or REMOVED id the living spec lacks, a missing `Based on:`, `Was:` or `Reason:`, an id twice in one change and a change without its files; SPEC140 to SPEC147 intake files with broken front matter, tables, sources, mappings, statuses or state images, an id no spec defines, and `needs requirement` left at the spec gate; SPEC150 and SPEC151 a relative link that does not resolve or that points into the hidden scenarios; SPEC160 a hidden scenario without its parts (`--scenarios`) (spec §9.6, TASK-185.2, decision-57).
+- The design rules of `alz spec lint`: SPEC136 blocks a change without `proposal.md` whose `deltas.md` is not one ADDED or MODIFIED requirement with a `Board:` line naming its parent task; SPEC170 a change not on that fast lane that has no `design.md` at the design gate; SPEC171 a `design.md` outside its grammar; SPEC172 to SPEC175 an `Addresses:` line that names a requirement the change does not touch or that no spec defines, a requirement the design does not address and a removed requirement an element still addresses; SPEC180 to SPEC185 an architecture element outside its grammar, an element id defined twice, already used, of the wrong context, missing from the living architecture or twice in one change (spec §9.6, TASK-185.15, decision-59).
+- The rules of `alz spec archive`, which refuses and changes nothing on any of them: SPEC301 a MODIFIED or REMOVED requirement that changed after its `Based on` commit, and SPEC304 the same for an architecture element; SPEC302 a `Based on` commit at which git cannot give the file (a shallow clone included); SPEC303 an archive folder of the same name; SPEC305 a merged file that does not read back as planned; SPEC306 a change that needs more than 64 git reads; SPEC307 a link in a merged block into `specs/changes/` (spec §9.6, TASK-185.3, decision-60).
+- The read limits of every spec command: SPEC901 blocks a link, which is never followed; SPEC902 a file larger than 1 MiB; SPEC903 a file that is not valid UTF-8; SPEC904 a store of more than 10000 entries (spec §9.6, TASK-185.2).
+- The rules of `alz check docs` for `docs.role: repo`: DOC101 blocks a Backlog.md board in the repository; DOC102 a doc that names a task by a history id; DOC103 a line that narrates a move or a review; DOC104 a changelog or history heading; DOC105 an evidence or audit folder; DOC106 a raw source such as a PDF; DOC107 a doc without front matter; DOC108 front matter that is not closed, lacks a required key or holds an invalid value; DOC901 a link, DOC902 a file larger than 1 MiB, DOC903 a file that is not valid UTF-8 and DOC904 a file or folder that cannot be read. The hub role's rules come later (spec §9.5, TASK-180.3, decision-55).
 
 ## [0.6.0] - 2026-12-03
 
@@ -387,7 +402,8 @@ input is the content of the repository being built, as the spec's threat model s
 
   The lock format does not change. These are part of the minor version bump at the cutover.
 
-[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gautamr/agent-layerz/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.7.0
 [0.6.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.6.0
 [0.5.0]: https://github.com/gautamr/agent-layerz/tree/17b653689d898cc9b01c668f61f11b790ed460e1
 [0.4.0]: https://github.com/gautamr/agent-layerz/releases/tag/v0.4.0

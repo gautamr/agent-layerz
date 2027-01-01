@@ -529,7 +529,7 @@ docs:
 An `allow` entry keeps the listed rules back for a file or for everything under a folder, and is a
 warning when it keeps nothing back. The `hub` role's own rules (the sources folder) are not built
 yet, so `alz check docs` passes a hub without reading anything. The rule ids and what each blocks
-are in [§9.5 of the spec](docs/LAYERING-SPEC.md). The check arrives with the release after 0.6.0.
+are in [§9.5 of the spec](docs/LAYERING-SPEC.md). `alz check docs` needs agent-layerz 0.7.0.
 
 ### Commit identity
 
@@ -579,7 +579,7 @@ refuse to commit, and `alz init` would write it into their `.git/config`.
 
 ✅ works today · 🔜 planned · 🙋 help wanted
 
-The latest release is 0.6.0. The version is 0.x: formats can still change between minor
+The latest release is 0.7.0. The version is 0.x: formats can still change between minor
 versions. The full design, merge rules and acceptance tests are in
 [docs/LAYERING-SPEC.md](docs/LAYERING-SPEC.md).
 
@@ -618,7 +618,7 @@ to write one.
 | Autonomy | Autonomy levels mapped onto each agent's permission modes | 🔜 |
 | Install | Release binaries, mise, crates.io and from source | ✅ |
 | Install | Homebrew tap | 🔜 |
-| Install | `.deb` and `.rpm` packages for Debian, Ubuntu, Fedora and RHEL, x86_64 and arm64, attached to each release (with the next release) | 🔜 |
+| Install | `.deb` and `.rpm` packages for Debian, Ubuntu, Fedora and RHEL, x86_64 and arm64, attached to each release (from 0.7.0) | ✅ |
 | Install | Native Windows through Scoop and mise (meanwhile, the Linux binary in WSL2; TASK-175) | 🔜 |
 
 ### Limits today
@@ -669,7 +669,7 @@ brew install gautamr/tap/alz
 
 ### Debian, Ubuntu, Fedora and RHEL
 
-🔜 With the next release. Each GitHub release will carry a package for each architecture,
+Each GitHub release from 0.7.0 carries a package for each architecture,
 `x86_64` (`amd64`) and `arm64` (`aarch64`), built from the same static binary as the archives. The
 package needs no other package and has no install script; it recommends `git`, which `alz` uses to
 fetch layers. Download the file for your machine from the
