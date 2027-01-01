@@ -9,6 +9,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
+    use alz_core::workflow::Gate;
     #[cfg(unix)]
     use alz_test_support::running_as_root;
     use alz_test_support::{ScratchDir, copy_tree, read_tree};
@@ -217,6 +218,7 @@ mod tests {
         for arguments in [
             &["--gate", "spec"][..],
             &["--change", "refunds", "--gate", "nonsense"],
+            &["--change", "refunds", "--gate", "Design"],
             &["--change", "Not_Kebab"],
             &["--change", "no-such-change"],
             &["--bogus"],
@@ -234,6 +236,39 @@ mod tests {
                 run.stderr
             );
         }
+    }
+
+    /// Spec §9.6 "Gates", §7.15 "Gates": `--gate` takes exactly the ids of the eight gates, one
+    /// type for the workflow section, spec lint and the command, and the usage error for any other
+    /// text lists all eight.
+    #[test]
+    fn gate_takes_exactly_the_eight_gates_of_the_workflow_and_a_usage_error_lists_them() {
+        let world = World::new();
+        for gate in Gate::ALL {
+            let run = world.lint(&["--change", "refunds", "--gate", gate.id()]);
+            assert_eq!(run.code, 0, "{}: {}", gate.id(), run.stderr);
+        }
+        let refused = world.lint(&["--change", "refunds", "--gate", "deploy"]);
+        assert_eq!((refused.code, refused.stdout.as_str()), (2, ""));
+        let help = world.lint(&["--help"]);
+        assert_eq!(help.code, 0, "{}", help.stderr);
+        let gate_help = help
+            .stdout
+            .lines()
+            .skip_while(|line| !line.contains("--gate"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for gate in Gate::ALL {
+            assert!(
+                gate_help.contains(gate.id()),
+                "{}: {}",
+                gate.id(),
+                help.stdout
+            );
+        }
+        let listed = Gate::ALL.map(Gate::id).join(", ");
+        assert!(refused.stderr.contains(&listed), "{}", refused.stderr);
+        assert!(refused.stderr.contains("design"), "{}", refused.stderr);
     }
 
     /// Spec §9.6 "Untrusted content": a link in the store is reported (SPEC901) and never

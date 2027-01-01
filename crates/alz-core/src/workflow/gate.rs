@@ -2,30 +2,33 @@
 //! ids and order are fixed: a layer configures a gate and cannot add, remove or reorder one, so the
 //! gates are an enum and never a list read from a file.
 
-/// One of the seven gates of a change, in the order a change passes them.
+/// One of the eight gates of a change, in the order a change passes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Gate {
     /// Gate 1, Sources ready.
     Sources,
     /// Gate 2, Spec ready.
     Spec,
-    /// Gate 3, Contract ready.
+    /// Gate 3, Design ready.
+    Design,
+    /// Gate 4, Contract ready.
     Contract,
-    /// Gate 4, Plan ready.
+    /// Gate 5, Plan ready.
     Plan,
-    /// Gate 5, Build.
+    /// Gate 6, Build.
     Build,
-    /// Gate 6, Verified.
+    /// Gate 7, Verified.
     Verify,
-    /// Gate 7, Released.
+    /// Gate 8, Released.
     Release,
 }
 
 impl Gate {
     /// Every gate, in order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Sources,
         Self::Spec,
+        Self::Design,
         Self::Contract,
         Self::Plan,
         Self::Build,
@@ -39,6 +42,7 @@ impl Gate {
         match self {
             Self::Sources => "sources",
             Self::Spec => "spec",
+            Self::Design => "design",
             Self::Contract => "contract",
             Self::Plan => "plan",
             Self::Build => "build",
@@ -53,6 +57,7 @@ impl Gate {
         match self {
             Self::Sources => "Sources ready",
             Self::Spec => "Spec ready",
+            Self::Design => "Design ready",
             Self::Contract => "Contract ready",
             Self::Plan => "Plan ready",
             Self::Build => "Build",
@@ -61,24 +66,25 @@ impl Gate {
         }
     }
 
-    /// The gate's number, from 1 to 7.
+    /// The gate's number, from 1 to 8.
     #[must_use]
     pub const fn number(self) -> u8 {
         match self {
             Self::Sources => 1,
             Self::Spec => 2,
-            Self::Contract => 3,
-            Self::Plan => 4,
-            Self::Build => 5,
-            Self::Verify => 6,
-            Self::Release => 7,
+            Self::Design => 3,
+            Self::Contract => 4,
+            Self::Plan => 5,
+            Self::Build => 6,
+            Self::Verify => 7,
+            Self::Release => 8,
         }
     }
 
     /// Whether the gate needs the owner's approval when no layer says (§7.15 "Defaults").
     #[must_use]
     pub const fn owner_default(self) -> bool {
-        matches!(self, Self::Spec | Self::Plan)
+        matches!(self, Self::Spec | Self::Design | Self::Plan)
     }
 
     /// The coverage measures the gate takes, in the order they are listed.
@@ -87,7 +93,12 @@ impl Gate {
         match self {
             Self::Plan => &[Measure::Tasks],
             Self::Verify => &Measure::ALL,
-            Self::Sources | Self::Spec | Self::Contract | Self::Build | Self::Release => &[],
+            Self::Sources
+            | Self::Spec
+            | Self::Design
+            | Self::Contract
+            | Self::Build
+            | Self::Release => &[],
         }
     }
 

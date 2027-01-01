@@ -24,11 +24,12 @@ A change passes these gates in order. A gate passes only when each agent of its 
 
 1. Sources ready (`sources`): agents none; checks none; owner approval not needed
 2. Spec ready (`spec`): agents `domain-expert`; checks none; owner approval required
-3. Contract ready (`contract`): agents `api-architect`; checks `api-review`; owner approval not needed
-4. Plan ready (`plan`): agents `engineering-manager`; checks none; owner approval required; coverage: tasks 100%
-5. Build (`build`): agents `backend-engineer`, `frontend-engineer`; checks none; owner approval not needed
-6. Verified (`verify`): agents `qa-engineer`; checks none; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 40%, scenarios 100%
-7. Released (`release`): agents none; checks none; owner approval not needed
+3. Design ready (`design`): agents `architect`; checks `architect-review`; owner approval required
+4. Contract ready (`contract`): agents `api-architect`; checks `api-review`; owner approval not needed
+5. Plan ready (`plan`): agents `engineering-manager`; checks none; owner approval required; coverage: tasks 100%
+6. Build (`build`): agents `backend-engineer`, `frontend-engineer`; checks none; owner approval not needed
+7. Verified (`verify`): agents `qa-engineer`; checks none; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 40%, scenarios 100%
+8. Released (`release`): agents none; checks none; owner approval not needed
 
 - Hidden scenarios (`specs/scenarios/`): agents that may read them: `qa-engineer`; the main session may not read them.
-- Code edits under a task whose change has not passed the spec gate: refused.
+- Code edits under a task whose change has not passed the design gate: refused.

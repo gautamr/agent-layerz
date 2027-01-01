@@ -32,7 +32,7 @@ pub fn run(
     let options = LintOptions {
         scope: args.change.clone().map(|change| Scope {
             change,
-            gate: args.gate.map(Into::into),
+            gate: args.gate,
         }),
         scenarios: args.scenarios,
     };

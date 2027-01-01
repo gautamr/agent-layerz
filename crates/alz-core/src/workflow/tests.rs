@@ -6,7 +6,9 @@ use crate::diagnostic::Diagnostics;
 use crate::layer::{LayerMeta, LayerName};
 use crate::merge::Origin;
 use crate::stack::Manifest;
-use crate::workflow::{EffectiveWorkflow, Gate, Measure, Setting, WorkflowDeclaration};
+use crate::workflow::{
+    EffectiveWorkflow, Gate, GateDeclaration, Measure, Setting, WorkflowDeclaration,
+};
 use crate::yaml::{Node, YamlText, parse};
 
 const HEAD: &str = "name: personal\nkind: personal\nvisibility: public\n";
@@ -88,7 +90,11 @@ fn agents(state: &EffectiveWorkflow, gate: Gate) -> Vec<&str> {
 
 const EVERY_FIELD: &str = "gates:
   sources:  { agents: [designer, domain-expert] }
-  spec:     { agents: [domain-expert], checks: [spec-review], owner: true }
+  spec:     { agents: [domain-expert], checks: [spec-review, domain-review], owner: true }
+  design:
+    agents: [architect]
+    checks: [architect-review, security-reviewer, domain-review]
+    owner: true
   contract: { agents: [api-architect], checks: [api-review] }
   plan:     { agents: [engineering-manager], owner: true, coverage: { tasks: 100 } }
   build:    { agents: [backend-engineer, frontend-engineer] }
@@ -100,7 +106,13 @@ hidden_scenarios:
   readers: [qa-engineer]
   main_session: false
 edits: warn
-locked: [gates.spec.owner, gates.plan.owner, hidden_scenarios]
+locked:
+  - gates.spec.owner
+  - gates.spec.checks
+  - gates.design.owner
+  - gates.design.checks
+  - gates.plan.owner
+  - hidden_scenarios
 overrides:
   - key: gates.verify.coverage.journeys
     reason: the client publishes no executable journeys yet";
@@ -111,7 +123,11 @@ overrides:
 fn the_example_of_the_spec_with_every_field_is_read() {
     let section = declaration(EVERY_FIELD);
     assert!(section.sets_gates_part());
-    assert_eq!(section.locked().len(), 3);
+    assert_eq!(section.locked().len(), 6);
+    assert_eq!(
+        section.gate(Gate::Design).and_then(GateDeclaration::owner),
+        Some(true)
+    );
     assert_eq!(section.overrides().len(), 1);
     assert_eq!(
         section.edits().map(crate::workflow::Edits::id),
@@ -380,7 +396,7 @@ fn a_key_no_layer_sets_has_its_default() {
         let cells = state.gate(gate).expect("every gate");
         assert_eq!(
             cells.owner(),
-            matches!(gate, Gate::Spec | Gate::Plan),
+            matches!(gate, Gate::Spec | Gate::Design | Gate::Plan),
             "{gate:?}"
         );
         assert_eq!(cells.agents(), []);
@@ -392,7 +408,7 @@ fn a_key_no_layer_sets_has_its_default() {
             .into_iter()
             .map(|gate| gate.measures().len())
             .collect::<Vec<_>>(),
-        [0, 0, 0, 1, 0, 5, 0]
+        [0, 0, 0, 0, 1, 0, 5, 0]
     );
     assert_eq!(state.readers(), []);
     assert!(!state.main_session_reads());
@@ -753,15 +769,16 @@ fn the_workflow_section_lists_the_gates_in_order_with_agents_checks_owner_and_th
 A change passes these gates in order. A gate passes only when each agent of its checks reports no blocker and, where it needs the owner, the owner has approved it.
 
 1. Sources ready (`sources`): agents `designer`, `domain-expert`; checks none; owner approval not needed
-2. Spec ready (`spec`): agents `domain-expert`; checks `spec-review`; owner approval required
-3. Contract ready (`contract`): agents `api-architect`; checks `api-review`; owner approval not needed
-4. Plan ready (`plan`): agents `engineering-manager`; checks none; owner approval required; coverage: tasks 100%
-5. Build (`build`): agents `backend-engineer`, `frontend-engineer`; checks none; owner approval not needed
-6. Verified (`verify`): agents `qa-engineer`; checks none; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 100%, scenarios 100%
-7. Released (`release`): agents `release-engineer`, `domain-expert`; checks none; owner approval not needed
+2. Spec ready (`spec`): agents `domain-expert`; checks `spec-review`, `domain-review`; owner approval required
+3. Design ready (`design`): agents `architect`; checks `architect-review`, `security-reviewer`, `domain-review`; owner approval required
+4. Contract ready (`contract`): agents `api-architect`; checks `api-review`; owner approval not needed
+5. Plan ready (`plan`): agents `engineering-manager`; checks none; owner approval required; coverage: tasks 100%
+6. Build (`build`): agents `backend-engineer`, `frontend-engineer`; checks none; owner approval not needed
+7. Verified (`verify`): agents `qa-engineer`; checks none; owner approval not needed; coverage: tasks 100%, tests 100%, operations 100%, journeys 100%, scenarios 100%
+8. Released (`release`): agents `release-engineer`, `domain-expert`; checks none; owner approval not needed
 
 - Hidden scenarios (`specs/scenarios/`): agents that may read them: `qa-engineer`; the main session may not read them.
-- Code edits under a task whose change has not passed the spec gate: warn.";
+- Code edits under a task whose change has not passed the design gate: warn.";
     assert_eq!(state.section().as_deref(), Some(expected));
 }
 
@@ -781,11 +798,11 @@ fn the_section_says_none_for_no_reader_and_names_each_edits_value() {
     assert_eq!(
         tail("off", "hidden_scenarios: { main_session: true }"),
         [
-            "- Code edits under a task whose change has not passed the spec gate: not checked.",
+            "- Code edits under a task whose change has not passed the design gate: not checked.",
             "- Hidden scenarios (`specs/scenarios/`): agents that may read them: none; the main session may read them too."
         ]
     );
-    assert!(tail("block", "")[0].ends_with("spec gate: refused."));
+    assert!(tail("block", "")[0].ends_with("design gate: refused."));
 }
 
 #[test]
@@ -807,4 +824,169 @@ fn the_report_shows_each_value_with_its_layer_and_each_lock_and_override() {
     assert!(lines.contains(&"  edits: warn (default)".to_owned()));
     assert!(lines.contains(&"  lock: gates.spec.owner (layer personal)".to_owned()));
     assert_eq!(lines.len(), 1 + Setting::all().len() + 1);
+}
+
+// ---- the design gate (spec §7.15 "Gates", "Defaults"; decision-59) ----
+
+#[test]
+fn the_eight_gates_are_numbered_one_to_eight_in_order_and_found_by_their_ids() {
+    for gate in Gate::ALL {
+        let index = usize::from(gate.number()) - 1;
+        assert_eq!(Gate::ALL.get(index), Some(&gate), "{gate:?}");
+        assert_eq!(Gate::from_id(gate.id()), Some(gate));
+    }
+    assert!(Gate::ALL.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+        Gate::ALL.map(Gate::id),
+        [
+            "sources", "spec", "design", "contract", "plan", "build", "verify", "release"
+        ]
+    );
+    assert_eq!(Gate::Design.title(), "Design ready");
+    assert_eq!(Gate::Design.number(), 3);
+    assert_eq!(Gate::Contract.number(), 4);
+    assert_eq!(Gate::Design.measures(), []);
+}
+
+/// Texts a gate id is checked against: the real ids, near-misses of them (another case, white
+/// space around, a prefix or a suffix) and random text.
+fn gate_candidates() -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::prelude::{Just, Strategy, prop_oneof};
+    let real = (0..Gate::ALL.len()).prop_map(|index| {
+        Gate::ALL
+            .get(index)
+            .map_or_else(String::new, |gate| gate.id().to_owned())
+    });
+    let near = (real.clone(), 0..5_u8, "[ a-z]{1,3}").prop_map(|(id, how, extra)| match how {
+        0 => id.to_uppercase(),
+        1 => format!(" {id} "),
+        2 => format!("{extra}{id}"),
+        3 => format!("{id}{extra}"),
+        _ => {
+            let mut shorter = id;
+            shorter.pop();
+            shorter
+        }
+    });
+    prop_oneof![real, near, ".{0,12}", Just(String::new())]
+}
+
+proptest::proptest! {
+    #[test]
+    fn a_text_is_a_gate_id_exactly_when_it_is_the_id_of_one_of_the_gates(text in gate_candidates()) {
+        let known = Gate::ALL.iter().any(|gate| gate.id() == text);
+        proptest::prop_assert_eq!(Gate::from_id(&text).is_some(), known);
+    }
+}
+
+#[test]
+fn the_owner_approves_the_spec_design_and_plan_gates_by_default_and_no_other() {
+    let owners = Gate::ALL
+        .into_iter()
+        .filter(|gate| gate.owner_default())
+        .collect::<Vec<_>>();
+    assert_eq!(owners, [Gate::Spec, Gate::Design, Gate::Plan]);
+    let state = EffectiveWorkflow::default();
+    assert!(owner(&state, Gate::Design));
+    assert!(!owner(&state, Gate::Contract));
+}
+
+#[test]
+fn the_design_gate_is_read_merged_locked_and_overridden_like_every_other_gate() {
+    let (state, found) = merged(&[
+        (
+            "personal",
+            "gates:\n  design: { agents: [architect], checks: [architect-review], owner: true }\nlocked: [gates.design.owner]",
+        ),
+        (
+            "repo",
+            "gates:\n  design: { agents: [architect, security-reviewer], checks: [architect-review, domain-review] }",
+        ),
+    ]);
+    assert_eq!(found, Vec::<String>::new());
+    assert_eq!(
+        agents(&state, Gate::Design),
+        ["architect", "security-reviewer"]
+    );
+    assert!(owner(&state, Gate::Design));
+    assert_eq!(
+        state
+            .locked_by(Setting::Owner(Gate::Design))
+            .map(|o| o.layer().as_str().to_owned()),
+        Some("personal".to_owned())
+    );
+    let (_, refused) = merged(&[
+        (
+            "personal",
+            "gates:\n  design: { owner: true }\nlocked: [gates.design]",
+        ),
+        ("repo", "gates:\n  design: { owner: false }"),
+    ]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("gates.design.owner"), "{refused:?}");
+    let (weakened, warned) = merged(&[
+        ("personal", "gates:\n  design: { owner: true }"),
+        (
+            "repo",
+            "gates:\n  design: { owner: false }\noverrides:\n  - key: gates.design.owner\n    reason: a spike with no design",
+        ),
+    ]);
+    assert!(!owner(&weakened, Gate::Design));
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        weakened
+            .overrides()
+            .any(|(setting, _)| setting == Setting::Owner(Gate::Design))
+    );
+}
+
+#[test]
+fn key_paths_under_the_design_gate_are_accepted_in_locked_and_overrides() {
+    for path in [
+        "gates.design",
+        "gates.design.agents",
+        "gates.design.checks",
+        "gates.design.owner",
+    ] {
+        assert_eq!(
+            declaration(&format!("locked: [{path}]")).locked().len(),
+            1,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        declaration("overrides:\n  - key: gates.design.checks\n    reason: why")
+            .overrides()
+            .len(),
+        1
+    );
+    assert_eq!(
+        errors("overrides:\n  - key: gates.design.owner\n    reason: why"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        errors("gates:\n  design: { owner: true }"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        errors("gates:\n  design: { coverage: { tasks: 50 } }"),
+        ["unknown field 'tasks' in workflow.gates.design.coverage"]
+    );
+    assert_eq!(
+        errors("locked: [gates.design.coverage.tasks]"),
+        [
+            "workflow.locked[0] must name a setting, or the start of one such as gates.spec or hidden_scenarios (see the key paths of overrides)"
+        ]
+    );
+}
+
+#[test]
+fn the_report_lists_the_design_gate_between_the_spec_and_contract_gates() {
+    let (state, _) = merged(&[("personal", "gates:\n  design: { agents: [architect] }")]);
+    let lines = state.report_lines();
+    let at = |text: &str| lines.iter().position(|line| line.starts_with(text));
+    assert!(lines.contains(&"  gates.design.agents: architect (layer personal)".to_owned()));
+    assert!(lines.contains(&"  gates.design.owner: true (default)".to_owned()));
+    assert!(at("  gates.spec.owner") < at("  gates.design.agents"));
+    assert!(at("  gates.design.owner") < at("  gates.contract.agents"));
 }

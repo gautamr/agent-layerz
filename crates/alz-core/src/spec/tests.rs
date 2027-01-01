@@ -7,9 +7,10 @@ use std::io::ErrorKind;
 use crate::path::SafeRelPath;
 use crate::spec::Scope;
 use crate::spec::{
-    Contents, EntryKind, Gate, KebabName, LintError, LintOptions, ListedEntry, Listing, Presence,
+    Contents, EntryKind, KebabName, LintError, LintOptions, ListedEntry, Listing, Presence,
     SourceFailure, SpecSource, lint,
 };
+use crate::workflow::Gate;
 
 /// A store held in memory: a path is a file, or a link, or a file the limits refuse.
 #[derive(Clone)]
@@ -646,9 +647,27 @@ fn spec121_an_open_marker_in_the_change_folder_is_a_finding_only_at_the_spec_gat
         ["specs/changes/refunds/deltas.md:8 SPEC121"]
     );
     assert_eq!(
+        run(&store, &at(Some(Gate::Design))),
+        ["specs/changes/refunds/deltas.md:8 SPEC121"]
+    );
+    assert_eq!(
         run(&store, &at(Some(Gate::Verify))),
         ["specs/changes/refunds/deltas.md:8 SPEC121"]
     );
+    // The rules of a gate apply at every later gate: the findings at a gate are a subset of the
+    // findings at each later gate (spec §9.6 "Gates").
+    for (earlier, later) in Gate::ALL
+        .iter()
+        .flat_map(|earlier| Gate::ALL.iter().map(move |later| (earlier, later)))
+        .filter(|(earlier, later)| earlier < later)
+    {
+        let before = run(&store, &at(Some(*earlier)));
+        let after = run(&store, &at(Some(*later)));
+        assert!(
+            before.iter().all(|finding| after.contains(finding)),
+            "{earlier:?} then {later:?}"
+        );
+    }
 }
 
 // ---- SPEC130 to SPEC135 ----
@@ -1004,6 +1023,14 @@ fn spec146_needs_requirement_left_in_a_touched_context_is_a_finding_at_the_spec_
     assert_eq!(
         run(&store, &gated(Some(Gate::Spec))),
         [format!("{SCREEN_PATH}:23 SPEC146")]
+    );
+    assert_eq!(
+        run(&store, &gated(Some(Gate::Design))),
+        [format!("{SCREEN_PATH}:23 SPEC146")]
+    );
+    assert_eq!(
+        run(&store, &gated(Some(Gate::Sources))),
+        Vec::<String>::new()
     );
     let untouched = clean()
         .replace(

@@ -1,4 +1,4 @@
-//! The workflow section of `layer.yaml` (spec §7.15): the seven gates of a change, the agents of
+//! The workflow section of `layer.yaml` (spec §7.15): the eight gates of a change, the agents of
 //! each phase, which gates the owner approves, the coverage thresholds, who may read hidden
 //! scenarios and what a code edit without an approved change does.
 //!

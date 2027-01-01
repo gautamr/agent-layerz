@@ -8,7 +8,9 @@ use alz_core::account::AccountFamily;
 use alz_core::explain::ItemType;
 use alz_core::layer::Visibility;
 use alz_core::memory::migrate::PlanDigest;
-use alz_core::spec::{Gate, KebabName};
+use alz_core::spec::KebabName;
+use alz_core::workflow::Gate;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
@@ -64,51 +66,27 @@ pub enum SpecCommand {
     Lint(SpecLintArgs),
 }
 
-/// The gates of the workflow (§7.15), as `--gate` takes them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum GateArg {
-    /// Sources ready.
-    Sources,
-    /// Spec ready.
-    Spec,
-    /// Contract ready.
-    Contract,
-    /// Plan ready.
-    Plan,
-    /// Build.
-    Build,
-    /// Verified.
-    Verify,
-    /// Released.
-    Release,
-}
-
-impl From<GateArg> for Gate {
-    fn from(argument: GateArg) -> Self {
-        match argument {
-            GateArg::Sources => Self::Sources,
-            GateArg::Spec => Self::Spec,
-            GateArg::Contract => Self::Contract,
-            GateArg::Plan => Self::Plan,
-            GateArg::Build => Self::Build,
-            GateArg::Verify => Self::Verify,
-            GateArg::Release => Self::Release,
-        }
-    }
-}
-
 /// The arguments of `alz spec lint` (§10).
 #[derive(Debug, Args)]
 pub struct SpecLintArgs {
     /// Limit the run to one open change of `specs/changes/`.
     #[arg(long, value_name = "id", value_parser = parse_change)]
     pub change: Option<KebabName>,
-    /// Add the rules of this gate and of each gate before it; needs `--change`.
-    #[arg(long, value_enum, value_name = "gate", requires = "change")]
-    pub gate: Option<GateArg>,
+    /// Apply the rules of this gate and of every earlier gate (the design gate has none of its own
+    /// yet); needs `--change`.
+    #[arg(long, value_name = "gate", value_parser = gate_parser(), requires = "change")]
+    pub gate: Option<Gate>,
     /// Also list and read the hidden scenarios of `specs/scenarios/`.
     #[arg(long)]
     pub scenarios: bool,
+}
+
+/// `<gate>`: one of the ids of the gates of §7.15. The possible values (shown in `--help`, in the
+/// usage error and in shell completion) come from [`Gate::ALL`], and the id is read back through
+/// [`Gate::from_id`], so the command takes exactly the gates the workflow section has.
+fn gate_parser() -> impl TypedValueParser<Value = Gate> {
+    PossibleValuesParser::new(Gate::ALL.map(Gate::id))
+        .try_map(|id| Gate::from_id(&id).ok_or_else(|| format!("{id} is not a gate")))
 }
 
 /// `<id>`: a kebab-case change id.
