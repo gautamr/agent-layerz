@@ -70,7 +70,11 @@ fn place<'p, 's>(segments: &'p [&'s str], change: &KebabName) -> Place<'p, 's> {
             Place::OtherChange(OpenChangeLink::Folder)
         }
         (true, Some(second), Some(third)) if may_be_changes(second) => {
-            if second.is_ascii() && third.eq_ignore_ascii_case(change.as_str()) {
+            if !second.is_ascii() {
+                // It may or may not be `changes`: the message falls back to the folder of the open
+                // changes and never names a change, which could be this one.
+                Place::OtherChange(OpenChangeLink::Folder)
+            } else if third.eq_ignore_ascii_case(change.as_str()) {
                 Place::Own(segments.get(3..).unwrap_or_default())
             } else {
                 Place::OtherChange(
@@ -266,6 +270,22 @@ mod tests {
             rewrite("[a](../Bad_Name/x.md)").1,
             Some(OpenChangeLink::Folder)
         );
+    }
+
+    /// A second segment that may read as `changes` on a file system that folds it is never taken for
+    /// the change's own folder or named as another change: the message falls back to `specs/changes/`.
+    #[test]
+    fn a_non_ascii_second_segment_is_taken_for_specs_changes_and_never_names_a_change() {
+        for target in [
+            "../../../specs/ch\u{430}nges/refunds/x.md",
+            "../../../specs/ch\u{430}nges/returns/x.md",
+        ] {
+            assert_eq!(
+                rewrite(&format!("[a]({target})")).1,
+                Some(OpenChangeLink::Folder),
+                "{target}"
+            );
+        }
     }
 
     #[test]
