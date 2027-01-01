@@ -13,6 +13,9 @@ pub struct Problem {
     line: Option<NonZeroU32>,
     rule: Rule,
     message: Message,
+    /// Whether the problem was found in the store as `alz spec archive` would leave it, so its
+    /// message ends with ` after the merge` (spec §9.6 "Archive" 6).
+    after_merge: bool,
 }
 
 impl Problem {
@@ -23,6 +26,7 @@ impl Problem {
             line: Some(line),
             rule,
             message,
+            after_merge: false,
         }
     }
 
@@ -33,6 +37,7 @@ impl Problem {
             line: None,
             rule,
             message,
+            after_merge: false,
         }
     }
 }
@@ -73,6 +78,20 @@ impl Finding {
         self.problem.rule
     }
 
+    /// The same finding, found in the store as the merge leaves it and moved to `path` and `line`,
+    /// a path and a line that exist now: its message then ends with ` after the merge`.
+    #[must_use]
+    pub(crate) fn after_merge(self, path: &str, line: Option<NonZeroU32>) -> Self {
+        Self {
+            path: Stripped::from_untrusted(path).into_string(),
+            problem: Problem {
+                line,
+                after_merge: true,
+                ..self.problem
+            },
+        }
+    }
+
     /// What orders findings and keeps one for each: the printed path, the line (none first) and the
     /// rule.
     pub(crate) fn key(&self) -> (&str, Option<NonZeroU32>, Rule) {
@@ -88,12 +107,15 @@ impl Finding {
             || Where::repository_file(path.clone()),
             |line| Where::repository_line(path.clone(), line),
         );
-        Diagnostic::error(
-            Code::Spec,
-            Some(at),
-            Message::new(self.problem.rule.as_str())
+        Diagnostic::error(Code::Spec, Some(at), {
+            let message = Message::new(self.problem.rule.as_str())
                 .then(" ")
-                .and(self.problem.message),
-        )
+                .and(self.problem.message);
+            if self.problem.after_merge {
+                message.then(" after the merge")
+            } else {
+                message
+            }
+        })
     }
 }

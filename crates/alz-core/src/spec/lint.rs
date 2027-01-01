@@ -7,7 +7,7 @@ use crate::spec::cross::{compare, gate_rules};
 use crate::spec::finding::Finding;
 use crate::spec::names::KebabName;
 use crate::spec::source::{SourceFailure, SpecSource};
-use crate::spec::survey::survey;
+use crate::spec::survey::{Surveyed, survey};
 use crate::workflow::Gate;
 
 /// The part of the store a run is limited to: one open change, and the rules of a gate for it. A
@@ -69,7 +69,7 @@ impl Report {
 }
 
 /// Sorts findings by path, line and rule and keeps the first of each (path, line, rule).
-fn ordered(mut findings: Vec<Finding>) -> Vec<Finding> {
+pub(super) fn ordered(mut findings: Vec<Finding>) -> Vec<Finding> {
     findings.sort_by(|a, b| a.key().cmp(&b.key()));
     findings.dedup_by(|later, earlier| later.key() == earlier.key());
     findings
@@ -104,6 +104,25 @@ fn in_another_change(path: &str, change: &KebabName) -> bool {
                 && inside != "deltas.md"
                 && inside != "design.md"
         })
+}
+
+/// Every rule on the whole store and, for `change`, the rules that `gate` adds: what step 1 of
+/// `alz spec archive` runs (spec §9.6 "Archive" 1). The findings are ordered and each is kept once.
+pub(super) fn whole_store_at_gate(
+    surveyed: &Surveyed,
+    change: &KebabName,
+    gate: Gate,
+) -> Vec<Finding> {
+    let store = &surveyed.store;
+    ordered(
+        surveyed
+            .findings
+            .iter()
+            .cloned()
+            .chain(compare(store))
+            .chain(gate_rules(store, change, gate))
+            .collect(),
+    )
 }
 
 /// Runs the lint over the store that `source` reads.
