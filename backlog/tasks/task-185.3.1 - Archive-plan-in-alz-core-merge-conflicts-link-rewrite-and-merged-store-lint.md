@@ -1,11 +1,11 @@
 ---
 id: TASK-185.3.1
 title: 'Archive plan in alz-core: merge, conflicts, link rewrite and merged-store lint'
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T06:49:00Z'
+updated_date: '2027-01-01T07:29:00Z'
 labels:
   - area:rust
   - area:spec
