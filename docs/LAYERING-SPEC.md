@@ -5096,9 +5096,10 @@ nothing; a lock that fails for another reason, or a `specs/` that cannot be open
 not a folder), is the error `spec` at `specs/`, `cannot lock specs/: <cause>`, and also reads and
 writes nothing. Every other folder of `specs/` that the run reads or
 writes is opened from that locked handle, never by a path from the repository root again, so when `specs/` is moved or replaced while the
-run holds the lock, its writes land in the folder that was locked. A link to a file outside `specs/`
-that a block holds is looked at (it is present or it is not) from the repository root, without
-following a link and without opening the file. When
+run holds the lock, its writes land in the folder that was locked. Every link of every file of the
+store, to a file or to a folder, is looked at (it is present or it is not) from the repository
+root when it leaves `specs/`: the folders on the way are opened, no link is followed and no file
+is opened. A link that names `specs/` itself (`../`, `./`) is present, as it is for lint. When
 `specs/` is missing, the run takes no lock, and the change id names no open change: the usage error
 below. Its writes go through the repository-root capability, never through a link (§4.3 "Links"), in
 three steps:
@@ -5106,7 +5107,8 @@ three steps:
   owned by the user alz runs as, whose group is one that user is in (its effective group or one of
   its groups), that holds the bytes it read, all from one `fstat` of the opened file; that nothing
   is at a file it creates or at the archive folder; and that the change's files still hold the bytes
-  it read and that no entry was added to the change's folder. A failed check writes nothing and is the error `spec` at the path: `changed since it was
+  it read and that no entry was added to the change's folder, a regular file `.gitkeep` excepted, which
+  lint ignores and which moves with the folder. A failed check writes nothing and is the error `spec` at the path: `changed since it was
   read; run alz spec archive again`, `has more than one link; archive rewrites only a file with
   one`, `belongs to another user; archive rewrites only files of the user who runs it` or `belongs
   to a group the user who runs it is not in; archive rewrites only files whose group it can keep`.
@@ -5145,7 +5147,15 @@ specs/changes/<change-id> specs/archive/<yyyy-mm-dd>-<change-id>` completes it. 
 run, or after a file that could not be restored, refuses with SPEC112, SPEC131, SPEC182, SPEC184,
 SPEC301 or SPEC304, because the living files hold merged blocks already; only a change whose every
 MODIFIED delta equals its old block merges again, to the same bytes. A killed run can also leave a
-file `.alz-<pid>-<n>.tmp` in a folder it writes, which lint reports as SPEC102.
+file `.alz-<pid>-<n>.tmp` in a folder it writes, which lint reports as SPEC102. A complete run that
+cannot remove the temporary name of a file it created (the file is linked to its own name
+already) is still complete: it prints `warning [spec] <path>: could not be removed: <cause>; delete
+it` and exits 0.
+
+The checks, the re-checks and the undo leave a race: a process of the same user that writes to
+`specs/` and ignores the advisory lock (an editor, git) can change a file between a check and the
+rename or unlink that follows it. The identity checks narrow the window and never close it, and
+what such a writer can reach is only what it could already write, inside `specs/`.
 
 The history is read through the git runner of §6 "Git subprocesses": the git found once on
 `PATH`, 2.30 or later, with no shell, no terminal and the 2 minute deadline. All git calls of a
@@ -5545,7 +5555,9 @@ How values print in these messages:
 | `claude-agent` | error | an agent with an empty tools list, whose model is not a Claude model value, or with a native whole number beyond 64 bits, which alz cannot write (§8.1) |
 | `memory-migrate` | warning | with `memory.id` set, an account folder whose `projects/<key>/memory/` for this repository holds `*.md` names that the project store lacks; in `alz build` and `alz doctor`, never `alz check` (§7.14 "Detecting unmigrated memory") |
 | `memory-migrate` | error | `alz memory migrate` refuses (no person at a terminal, no `memory.id`, a cache miss, a key or store it cannot use, a plan that changed) or stops after a write failed (§7.14 "Moving existing memory") |
-| `spec` | error | a finding of `alz spec lint` (§9.6 "Findings"), each at `<path>` or `<path>:<line>` with its rule id; or, with no rule id, the spec store that the operating system cannot read |
+| `spec` | error | a finding of `alz spec lint` or `alz spec archive` (§9.6 "Findings"), each at `<path>` or `<path>:<line>` with its rule id; or, with no rule id, the spec store that the operating system cannot read, and the errors of `alz spec archive` at a path of the store: a lock that is held or fails, a check that fails before a write, a write that fails and each file it could not put back or remove, a clock that gives no date, and Windows (§9.6 "Archive") |
+| `spec` | warning | in `alz spec archive`, a finding of the merge that does not refuse it, and a temporary file that a complete run could not remove (§9.6 "Archive") |
+| `spec` | note | in `alz spec archive`, a note of the merge, and each file that a failed write put back, `restored` (§9.6 "Archive") |
 | `memory-use` | error | `alz memory use` refuses: no repository here, a `layer.yaml` that cannot be used, or no `memory.id`, so there is no project store (§7.14 "Memory mode") |
 | `claude-memory` | warning | a layer that sets `block_reads_outside` while the manifest sets `memory`: Claude then neither loads nor saves memory in the project store (§7.14) |
 | `tool-scope` | warning | an agent tool with a scope, which Claude cannot keep (§8.1) |
