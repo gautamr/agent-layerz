@@ -3,7 +3,8 @@
 
 /// One rule of the catalogue: the lint rules (`SPEC1xx`) and the files no command can read
 /// (`SPEC9xx`).
-/// Trace, archive and the contract check add their own variants when they are built.
+/// The archive rules (`SPEC3xx`) are run by `alz spec archive`. Trace and the contract check add their
+/// own variants when they are built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
     /// SPEC101: `specs/README.md` or its context table is missing or malformed, or a context and
@@ -92,6 +93,20 @@ pub enum Rule {
     ElementTarget,
     /// SPEC185: an element id that appears twice in one change.
     ElementTwiceInChange,
+    /// SPEC301: a MODIFIED or REMOVED requirement whose block changed after its `Based on` commit.
+    ArchiveConflict,
+    /// SPEC302: a `Based on` commit at which git cannot give the living file.
+    BasedOnUnreadable,
+    /// SPEC303: an archive folder of the same name that exists already.
+    ArchiveExists,
+    /// SPEC304: a MODIFIED or REMOVED element whose block changed after its `Based on` commit.
+    ElementConflict,
+    /// SPEC305: a merged `spec.md` or `architecture.md` that does not read back as planned.
+    MergeReadBack,
+    /// SPEC306: a change that needs more than 64 distinct reads of the history.
+    HistoryCap,
+    /// SPEC307: a link in a merged block into another open change's folder or `specs/changes/`.
+    LinkIntoOpenChange,
     /// SPEC901: a link, which no command follows.
     Link,
     /// SPEC902: a file larger than 1048576 bytes.
@@ -159,6 +174,13 @@ impl Rule {
             Self::ElementPrefix => "SPEC183",
             Self::ElementTarget => "SPEC184",
             Self::ElementTwiceInChange => "SPEC185",
+            Self::ArchiveConflict => "SPEC301",
+            Self::BasedOnUnreadable => "SPEC302",
+            Self::ArchiveExists => "SPEC303",
+            Self::ElementConflict => "SPEC304",
+            Self::MergeReadBack => "SPEC305",
+            Self::HistoryCap => "SPEC306",
+            Self::LinkIntoOpenChange => "SPEC307",
             Self::Link => "SPEC901",
             Self::TooLarge => "SPEC902",
             Self::NotUtf8 => "SPEC903",

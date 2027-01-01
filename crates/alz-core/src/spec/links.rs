@@ -47,7 +47,7 @@ pub(super) fn resolve(from: &str, target: &str) -> Target {
 /// The ASCII letter a character folds to on a file system that folds Unicode case (APFS, NTFS), or
 /// the character itself: U+017F (long s), U+212A (Kelvin sign), U+0131 and U+0130 (dotless and
 /// dotted i).
-const fn folded(c: char) -> char {
+pub(super) const fn folded(c: char) -> char {
     match c {
         '\u{17f}' => 's',
         '\u{212a}' => 'k',

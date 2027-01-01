@@ -55,10 +55,21 @@ impl Memory {
         self.put(path, &text)
     }
 
+    /// The paths that start with `prefix`, in order, found without a walk of the whole store.
+    fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a String> {
+        self.nodes
+            .range::<str, _>((
+                std::ops::Bound::Included(prefix),
+                std::ops::Bound::Unbounded,
+            ))
+            .map(|(key, _)| key)
+            .take_while(move |key| key.starts_with(prefix))
+    }
+
     /// Every path that is a folder: the folders above a node, and the empty ones.
     fn is_folder(&self, path: &str) -> bool {
         let prefix = format!("{path}/");
-        self.nodes.keys().any(|key| key.starts_with(&prefix))
+        self.under(&prefix).next().is_some()
             || self
                 .folders
                 .iter()
@@ -80,8 +91,7 @@ impl SpecSource for Memory {
         }
         let prefix = format!("{folder}/");
         let names: std::collections::BTreeSet<String> = self
-            .nodes
-            .keys()
+            .under(&prefix)
             .chain(self.folders.iter())
             .filter_map(|key| key.strip_prefix(&prefix))
             .filter_map(|rest| rest.split('/').next())
@@ -1832,6 +1842,19 @@ fn one_finding_of_each_rule_is_made_for_a_line_however_many_links_and_markers_it
     );
 }
 
+/// The tests that time a run take this lock, so that two of them never run side by side and time one
+/// another.
+static ONE_TIMING_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds the lock of the timing tests until the guard is dropped.
+fn one_timing_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    ONE_TIMING_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 // The design files and their rules (spec §9.6 "Design", "Elements", "The living architecture").
+mod archive;
+mod archive_laws;
 mod design;
 mod design_laws;

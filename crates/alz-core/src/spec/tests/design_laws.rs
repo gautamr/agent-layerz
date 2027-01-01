@@ -799,12 +799,17 @@ fn one_addresses_line_makes_one_finding_for_each_rule_however_many_ids_it_holds(
 // ---- doubling the input at most triples the time ----
 
 /// The shortest of three runs of `work`, in time.
+pub(super) fn best_of_three(work: impl Fn()) -> std::time::Duration {
+    best_of(3, work)
+}
+
+/// The shortest of `runs` runs of `work`, in time.
 #[expect(
     clippy::disallowed_methods,
     reason = "a test of a time bound reads the clock; the rules themselves never do"
 )]
-fn best_of_three(work: impl Fn()) -> std::time::Duration {
-    (0..3)
+pub(super) fn best_of(runs: u32, work: impl Fn()) -> std::time::Duration {
+    (0..runs)
         .map(|_| {
             let start = std::time::Instant::now();
             work();
@@ -819,8 +824,8 @@ fn run_time(store: &Memory) -> std::time::Duration {
     best_of_three(|| drop(found(store)))
 }
 
-/// The time of the rules that compare files, over the models the walk kept. The walk is left out
-/// because the in-memory store lists a folder by scanning all its entries, which is its own cost.
+/// The time of the rules that compare files, over the models the walk kept. The walk is left out,
+/// so the time is that of the rules alone.
 fn rules_time(store: &Memory) -> std::time::Duration {
     let mut source = store.clone();
     let surveyed = survey(&mut source, false).expect("surveyed");
@@ -831,11 +836,12 @@ fn rules_time(store: &Memory) -> std::time::Duration {
 /// less than eight times the time: linear work gives about four, a walk of the store for each
 /// element sixteen. The wide gap keeps a loaded machine running tests side by side from failing a
 /// linear run.
-fn growth_is_linear(
+pub(super) fn growth_is_linear(
     build: impl Fn(u32) -> Memory,
     size: u32,
     time: impl Fn(&Memory) -> std::time::Duration,
 ) {
+    let _one = super::one_timing_at_a_time();
     let floor = std::time::Duration::from_millis(15);
     let small = time(&build(size)).max(floor);
     let large = time(&build(size.saturating_mul(4)));

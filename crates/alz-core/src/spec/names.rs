@@ -5,6 +5,7 @@ use std::fmt;
 
 use thiserror::Error;
 
+use crate::calendar::UtcDay;
 use crate::diagnostic::{Printable, sealed::Sealed};
 
 /// Text that is not the name it was read as. The error holds no input.
@@ -67,7 +68,13 @@ impl Printable for KebabName {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ContextName(KebabName);
 
-impl ContextName {}
+impl ContextName {
+    /// The name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
 
 impl TryFrom<&str> for ContextName {
     type Error = NameError;
@@ -141,7 +148,29 @@ pub struct ArchiveName {
     change: KebabName,
 }
 
-impl ArchiveName {}
+impl ArchiveName {
+    /// The folder of the change `change` archived on `day`: `<yyyy-mm-dd>-<change-id>`. A
+    /// real day and a kebab name make a name that passes `TryFrom<&str>`.
+    #[must_use]
+    pub fn new(day: UtcDay, change: &KebabName) -> Self {
+        Self {
+            text: format!("{day}-{change}"),
+            change: change.clone(),
+        }
+    }
+
+    /// The name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// The change the folder holds.
+    #[must_use]
+    pub const fn change(&self) -> &KebabName {
+        &self.change
+    }
+}
 
 const fn is_leap(year: u32) -> bool {
     year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
@@ -376,7 +405,13 @@ impl RoleName {}
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CommitId(String);
 
-impl CommitId {}
+impl CommitId {
+    /// The commit as text: 40 or 64 lower-case hexadecimal digits.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl TryFrom<&str> for CommitId {
     type Error = NameError;

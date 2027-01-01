@@ -1,15 +1,14 @@
 ---
 id: TASK-185.3
 title: 'alz spec archive: merge a change into the living specs and refuse on conflict'
-status: To Do
+status: In Progress
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2027-01-01T06:50:00Z'
+updated_date: '2027-01-01T07:28:00Z'
 labels:
   - area:rust
   - area:cli
-  - needs:owner-approval
 dependencies:
   - TASK-185.2
   - TASK-185.15
@@ -69,4 +68,6 @@ The command is new and changes no layer format, generated file or lock: a minor 
 2026-12-31 (TASK-185.13, decision-59): archive also merges the architecture deltas of design.md (## Architecture ADDED, MODIFIED and REMOVED, element blocks ARC-<PREFIX>-<number>) into specs/<context>/architecture.md under ## Elements, the same way as requirement deltas, without their Based on and Was lines. It creates the file for a context's first element, as LAYERING-SPEC §9.6 "Archive" gives its bytes. It reads architecture.md at each element's Based on commit with the same hardened git cat-file call, and a changed element is SPEC304 (role architect). Before writing it runs the design gate's rules SPEC170, SPEC173 and SPEC174 on the change, and SPEC182 and SPEC184 for elements. The archive exception now covers architecture.md too, still only inside specs/: update the .layer/ invariant text accordingly. Depends on TASK-185.15 for the element parser.
 
 2026-12-31 (review of PR #132, decision-59): before writing, archive runs every lint rule and, on the change, the rules of --gate design, those of the spec gate included (SPEC121, SPEC136, SPEC146, SPEC170, SPEC173, SPEC174). A modified element keeps its Addresses lines of requirements the change does not touch (SPEC175 allows them). A file that does not end with a line feed gets one before archive adds anything at its end. SPEC180 checked the element's Based on commit, which is what makes it safe as a git argument.
+
+2027-01-01: the owner approved the archive spec text and decision-60 (PR #137, 02a4494), including the 64-read cap of SPEC306.
 <!-- SECTION:NOTES:END -->

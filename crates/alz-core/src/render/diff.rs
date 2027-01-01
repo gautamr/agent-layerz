@@ -119,6 +119,17 @@ pub fn compare_within(old: &[u8], new: &[u8], cost_cap: usize) -> Comparison {
     }
 }
 
+/// Compares two texts that are known to be UTF-8, with no test for binary content: a NUL is a
+/// character like any other here.
+#[must_use]
+pub fn compare_text(old: &str, new: &str) -> Comparison {
+    if old == new {
+        Comparison::Unchanged
+    } else {
+        Comparison::Text(hunks(&lines(old), &lines(new), COST_CAP))
+    }
+}
+
 /// The text of `bytes`, unless it holds a NUL in its first 8192 bytes or is not UTF-8.
 fn as_text(bytes: &[u8]) -> Option<&str> {
     let probe = bytes.get(..BINARY_PROBE_BYTES).unwrap_or(bytes);

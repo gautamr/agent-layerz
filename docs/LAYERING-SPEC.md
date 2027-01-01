@@ -4967,7 +4967,7 @@ the path and line the report records, stripped (class 1). The formats of the tra
 the hub's JSON and Markdown reports are TASK-185.4's; every file is read with the limits of "Read
 limits" and without following a link.
 
-**Archive.** (Planned: TASK-185.3.1 builds the merge in alz-core, and TASK-185.3.2 the git read,
+**Archive.** (Planned: TASK-185.3.1 has built the merge in alz-core, as a plan that nothing calls yet, and TASK-185.3.2 builds the git read,
 the writes and the command; decision-58, decision-59, decision-60.) `alz spec archive <change-id>
 [--dry-run]` merges one open change into the living specs and the living architectures. It runs
 the steps below in order and stops after the first step that finds an error, steps 4 to 6

@@ -2,6 +2,7 @@
 //! Every function reads a line in time linear in its length; no pattern is built from the text.
 
 use std::num::NonZeroU32;
+use std::ops::Range;
 
 use crate::spec::lines::Line;
 
@@ -135,6 +136,16 @@ fn has_scheme(target: &str) -> bool {
 /// kept, and a search for a stop starts where the last one ended, so the work is linear in the length
 /// of the line.
 pub(super) fn link_targets(text: &str) -> Vec<&str> {
+    link_target_spans(text)
+        .into_iter()
+        .filter_map(|span| text.get(span))
+        .collect()
+}
+
+/// The byte ranges of the targets that [`link_targets`] returns, in order: what `alz spec archive`
+/// rewrites (spec §9.6 "Archive" 5). The range of a `<...>` target lies inside the angle
+/// brackets. The work is linear in the length of the line, as it is for [`link_targets`].
+pub(super) fn link_target_spans(text: &str) -> Vec<Range<usize>> {
     let first_open = text.find('[');
     let last_close = text.rfind(')');
     let mut angle = Forward::new(|c| c == '>');
@@ -147,21 +158,21 @@ pub(super) fn link_targets(text: &str) -> Vec<&str> {
                 return None;
             }
             let from = at.saturating_add(found.len());
-            let (target, rest_from) = if text.get(from..)?.starts_with('<') {
+            let (span, rest_from) = if text.get(from..)?.starts_with('<') {
                 let start = from.saturating_add(1);
                 let end = angle.at_or_after(text, start)?;
-                (text.get(start..end)?, end.saturating_add(1))
+                (start..end, end.saturating_add(1))
             } else {
                 let end = stop.at_or_after(text, from).unwrap_or(text.len());
-                (text.get(from..end)?, end)
+                (from..end, end)
             };
+            let target = text.get(span.clone())?;
             let closed = last_close.is_some_and(|close| close >= rest_from);
             if closed {
                 consumed = rest_from;
             }
-            closed.then_some(target)
+            (closed && !target.starts_with('#') && !has_scheme(target)).then_some(span)
         })
-        .filter(|target| !target.starts_with('#') && !has_scheme(target))
         .collect()
 }
 
@@ -201,7 +212,7 @@ impl<F: Fn(char) -> bool> Forward<F> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cells, heading, link_targets};
+    use super::{cells, heading, link_target_spans, link_targets};
 
     #[test]
     fn a_heading_is_up_to_three_spaces_one_to_six_hashes_a_space_and_its_text() {
@@ -240,6 +251,18 @@ mod tests {
         let line = format!("[{}{}", "](a/".repeat(5_000), ")");
         let total: usize = link_targets(&line).iter().map(|target| target.len()).sum();
         assert!(total <= line.len(), "{total}");
+    }
+
+    /// Spec §9.6 "Archive" 5: the ranges are the targets, inside the angle brackets of a `<...>` one.
+    #[test]
+    fn the_spans_are_the_byte_ranges_of_the_targets() {
+        let line = "[a](x.md) é [b](<y z.md>) [c](#top) [d](../e/ \"t\")";
+        let found: Vec<&str> = link_target_spans(line)
+            .into_iter()
+            .filter_map(|span| line.get(span))
+            .collect();
+        assert_eq!(found, ["x.md", "y z.md", "../e/"]);
+        assert_eq!(found, link_targets(line));
     }
 
     #[test]
