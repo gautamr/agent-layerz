@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T06:34:00Z'
+updated_date: '2027-01-01T06:49:00Z'
 labels:
   - area:rust
   - area:spec
@@ -40,7 +40,7 @@ TASK-185.3 is split in two (owner, 2027-01-01; decision-60). This part is the pu
 
 <!-- SECTION:PLAN:BEGIN -->
 ### Spec and decisions
-LAYERING-SPEC §9.6 "Archive" steps 1 to 7 and the order in which they stop: this task builds the plan they describe; the git call, the lock, the writes, the output and the command are TASK-185.3.2's. Also §9.6 "Links", "The living architecture", "Read limits", "Findings", "Limits" and the rule catalogue (SPEC112, SPEC131, SPEC144, SPEC150, SPEC182, SPEC184, SPEC301 to SPEC307, SPEC901 to SPEC904), and §10.3 "alz diff" for the patch. Decision-58 item 7, decision-59 item 4 and decision-60, items 1 to 7 (the owner's answers) and 8 to 14 (the review refinements of 2027-01-01). Builds on TASK-185.2 and TASK-185.15: survey, compare, gate_rules and the block, element, design and architecture parsers.
+LAYERING-SPEC §9.6 "Archive" steps 1 to 7 and the order in which they stop: this task builds the plan they describe; the git call, the lock, the writes, the output and the command are TASK-185.3.2's. Also §9.6 "Links", "The living architecture", "Read limits", "Findings", "Limits" and the rule catalogue (SPEC112, SPEC131, SPEC144, SPEC150, SPEC182, SPEC184, SPEC301 to SPEC307, SPEC901 to SPEC904), and §10.3 "alz diff" for the patch. Decision-58 item 7, decision-59 item 4 and decision-60, items 1 to 7 (the owner's answers) and 8 to 15 (the review refinements of 2027-01-01). Builds on TASK-185.2 and TASK-185.15: survey, compare, gate_rules and the block, element, design and architecture parsers.
 
 ### Shape
 Pure alz-core: no file system, process, environment or clock, and its clippy bans stay. The entry point is `archive(source, history, change, day) -> Result<ArchivePlan, ArchiveError>`. Nothing a user can see changes: TASK-185.3.2 wires it to git, the clock, the disk and the CLI. Unit and law tests use in-memory fakes of SpecSource and History.
@@ -70,23 +70,23 @@ Pure alz-core: no file system, process, environment or clock, and its clippy ban
 ### The link rewrite (§9.6 "Archive" 5, decision-60 items 1 and 9)
 For each line of a BlockText outside fenced code, code spans included, each target that link_target_spans yields and lint checks (no scheme, not starting with `#`) is resolved with links::resolve from `specs/changes/<id>/`:
 - a path inside the change's folder, or the folder itself, is mapped to the same path under `specs/archive/<name>/`;
-- a path inside another open change's folder, or that folder, is SPEC307 at the line in deltas.md or design.md;
+- `specs/changes/` itself, another open change's folder or a path inside it is SPEC307 at the line in deltas.md or design.md;
 - every other path stays.
 The result is written relative to `specs/<context>/`: `..` per folder to climb, `.` for the folder itself, the fragment, a final `/` and the `<...>` form kept. Lint has already refused every target that does not resolve inside the repository (SPEC150), so only Inside and Root targets reach the rewrite. Reference links, autolinks and HTML stay as they are.
 
 ### Rules and refusals
 - The steps stop at the first that finds an error, and only that step's findings are returned (§9.6 "Archive"; review note 13): step 1 (lint and the gate rules up to design, SPEC901 to SPEC904 included), step 2 (SPEC306, SPEC303), step 3 (SPEC301, SPEC302, SPEC304), then steps 4 to 6 together (SPEC305, SPEC307 and the after-merge errors). Warnings of step 1 are returned with a plan or a refusal and never refuse.
 - SPEC301 and SPEC304 at the delta's heading line, SPEC302 at its Based on line, with the catalogue's messages. The comparison is decision-60 item 5: lines from heading to last non-blank line, each without its line end; a block missing at the commit is a conflict.
-- SPEC306 (new, security S1): more than 64 distinct pairs in HistoryNeeds, at the Based on line of the first delta that needs the 65th pair, before the port is asked.
+- SPEC306 (new, security S1): more than 64 distinct pairs in HistoryNeeds, counted in path order and then line order, at the Based on line of the first delta that needs the 65th pair, before the port is asked.
 - SPEC303 at `specs/archive/<name>/` when the Listing of specs/archive holds that name.
-- SPEC305 (decision-60 items 3 and 10): a merged file, read back with the lint parser, does not hold exactly the planned ids in order, a block's content is not its planned text (the BlockText, or the old content for an untouched block), or a line outside the touched spans changes whether it is inside fenced code.
-- SPEC307 (new, review S7): a merged block links into another open change's folder.
+- SPEC305 (decision-60 items 3 and 10): a merged file, read back with the lint parser, does not hold exactly the planned ids in order, a block's content is not its planned text (the BlockText, or the old content for an untouched block), a line outside the touched spans changes whether it is inside fenced code, or a fenced code block that a merged block opens does not close inside that block.
+- SPEC307 (new, review S7): a merged block links to `specs/changes/` itself, into another open change's folder or to that folder.
 - Lint of the merged store (decision-60 items 2 and 11): an overlay SpecSource over Recorded serves the merged texts (TooLarge above 1 MiB), the change's files at their archive path and nothing at their old path, listings that show a created file and the new archive folder, and every other file by reading it again. Lint runs on it without scope and without hidden scenarios. Each error outside the folders of other open changes refuses with its own rule id and its message followed by " after the merge" (a finding.rs variant, not text pasting), moved through LineOrigin; each error inside another open change's folder becomes a note in ArchivePlan.notes.
 - Rule gains ArchiveConflict (SPEC301), BasedOnUnreadable (SPEC302), ArchiveExists (SPEC303), ElementConflict (SPEC304), MergeReadBack (SPEC305), HistoryCap (SPEC306) and LinkIntoOpenChange (SPEC307), with the catalogue's roles; the diagnostic_codes test keeps the catalogue and the enum in step.
 
 ### Laws the tests state
 1. Byte-identical: the same store, history answers and day give the same ArchivePlan and patch.
-2. Merge then lint is clean, apart from the other open changes: a proptest over generated stores (one to three contexts, requirements and elements, random ADDED, MODIFIED and REMOVED, history equal to the current blocks). Whenever archive returns a plan, lint of the merged store has no error outside the folders of other open changes, and each merged file reads back as planned.
+2. Merge then lint is clean, apart from other open changes that modify or remove a block this change removes: a proptest over generated stores (one to three contexts, requirements and elements, random ADDED, MODIFIED and REMOVED, history equal to the current blocks). Whenever archive returns a plan, lint of the merged store has no error outside the folders of other open changes, and each merged file reads back as planned.
 3. Every other byte stays: cutting the touched spans out of the old and the new text leaves equal bytes; a context the change does not touch is not in the plan.
 4. Refusals: each of a lint error, SPEC112, SPEC131, SPEC182, SPEC184, SPEC301 to SPEC307 and an error of the merged store gives Refused and no plan, with the catalogue example message.
 5. Removed ids stay recorded: after applying a plan that removes REQ-X and ARC-Y to the fake store, a change that adds REQ-X gets SPEC112 and one that adds ARC-Y gets SPEC182; the planned archive folder keeps the REMOVED blocks byte for byte.
@@ -98,11 +98,11 @@ The result is written relative to `specs/<context>/`: `..` per folder to climb, 
 11. Bounded work: doubling tests (blocks by contexts, long lines, many Based on commits up to the cap) grow linearly, and the diff stays within COST_CAP.
 12. The last block (review B1): a spec.md whose last requirement is REMOVED, or MODIFIED, in the same change that ADDs one, with and without a following `## Notes` section, gives the bytes §9.6 states, lint clean and reads back as planned.
 13. A MODIFIED delta equal to the old content leaves the file byte-identical, also after a Was line that ends the delta block (review S2).
-14. A fence left open at the end of an ADDED block, with a `## Notes` section after the Requirements section, is SPEC305, and so is a merge that changes the fenced state of any untouched line (review S3).
+14. A fence left open at the end of an ADDED block, with a `## Notes` section after the Requirements section, is SPEC305, and so are a merge that changes the fenced state of any untouched line (review S3) and a merged block whose fence closes only after the block (architecture note 1).
 15. Several Requirements sections (review S4): a MODIFIED or REMOVED id in the first section is edited there, and the ADDED blocks go to the last.
-16. Two open changes (review S6): change A removes REQ-X and change B modifies it; A's plan succeeds with B's SPEC131 as a note after the merge, and lint of the merged store reports it as an error in B's folder.
+16. Two open changes (review S6, architecture note 2): change A removes REQ-X and change B modifies it; A's plan succeeds with B's SPEC131 as a note after the merge, and lint of the merged store reports it as an error in B's folder. When A only modifies REQ-X, A's plan has no note, lint of the merged store is clean, and B's plan on that store is SPEC301.
 17. Relocated findings (review S8): an after-merge error on a line of a merged block names that line of deltas.md or design.md; one on a line outside the blocks names its line before the merge.
-18. The cap (security S1): 64 distinct pairs pass; 65 are SPEC306 at the Based on line of the first delta of the 65th pair, and the counting fake is asked nothing.
+18. The cap (security S1): 64 distinct pairs pass; 65 are SPEC306 at the Based on line of the first delta of the 65th pair in path and line order (a pair first needed in design.md after 64 in deltas.md names design.md), and the counting fake is asked nothing.
 19. One step at a time: a store with a lint error and a conflict reports only the lint error, and the port is not asked; a conflict and a merged-store error report only the conflict.
 
 ### Untrusted input

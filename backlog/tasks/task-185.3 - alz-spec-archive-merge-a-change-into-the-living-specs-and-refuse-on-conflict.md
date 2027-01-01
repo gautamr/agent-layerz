@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2027-01-01T06:34:00Z'
+updated_date: '2027-01-01T06:49:00Z'
 labels:
   - area:rust
   - area:cli
@@ -45,7 +45,7 @@ This task is the parent of two pull requests. Its acceptance criteria hold when 
 
 ### Where the design lives
 - The contract: docs/LAYERING-SPEC.md §9.6 "Archive" (all seven owner answers, marked planned for TASK-185.3.1 and TASK-185.3.2), §4.3, §4.5, §9.6 "Links", "Limits", the rule catalogue (SPEC302 widened, SPEC305 to SPEC307 new) and the §10 row.
-- The decision: decision-60, citing decision-58 item 7 and decision-59 item 4; its items 8 to 14 are the refinements from the architecture and security reviews of 2027-01-01.
+- The decision: decision-60, citing decision-58 item 7 and decision-59 item 4; its items 8 to 15 are the refinements from the architecture and security reviews of 2027-01-01.
 - The git facts: docs/target-facts.md §22.
 - The plans: on TASK-185.3.1 and TASK-185.3.2. The first, single plan of this card, with the seven owner questions, is in the history of this file (commit "docs(spec): plan for alz spec archive (task-185.3)").
 
