@@ -5073,7 +5073,7 @@ prints them and never refuse. The date of the archive folder is the UTC day when
 It plans every file before it writes one, and on any finding, a conflict (SPEC301) included, writes
 nothing. This is the one exception to never overwriting a file alz did not generate (§4.3): it
 writes only `spec.md` and `architecture.md` files, creates one only for a context that has none,
-creates `specs/archive/` when it is missing (and the folder of a context, should it have vanished since the checks) and the temporary files of its writes, and moves only
+creates `specs/archive/` when it is missing, the folder of a context that does not exist (a context's first requirement, or a folder that vanished since the checks) and the temporary files of its writes, and moves only
 change folders, all inside `specs/`. The build never writes under `specs/` (§4.5). The same files
 on the same day give byte-identical output.
 
@@ -5086,14 +5086,19 @@ of a line (the set of §10.1 class 1, a carriage return included, but not the li
 the line) is written `\u{XXXX}` as in class 2, and each `\` as `\\`, so no escape sequence
 reaches the terminal and two lines that differ only by an invisible character never print alike.
 `--dry-run` makes the same checks, except that it takes no lock and neither opens nor creates
-`specs/archive/`, then stops after the diff and writes nothing.
+`specs/archive/`, then stops after the diff and writes nothing. A `specs/` that a dry run cannot open
+(a link, or not a folder) is the error `spec` at `specs/`, `cannot open specs/: <cause>`.
 
 A run that writes holds an exclusive lock on the `specs/` folder (`flock` on its handle, without
 waiting) from before its first read until after the folder moves. When another process holds it, the
 run is the error `spec` at `specs/`, `another alz spec archive is running`, and reads and writes
-nothing; a lock that fails for another reason is the error `spec` at `specs/`, `cannot lock specs/:
-<cause>`, and also reads and writes nothing. Every other folder of `specs/` that the run reads or
-writes is opened from that locked handle, never by a path from the repository root again. When
+nothing; a lock that fails for another reason, or a `specs/` that cannot be opened to take it (a link, or
+not a folder), is the error `spec` at `specs/`, `cannot lock specs/: <cause>`, and also reads and
+writes nothing. Every other folder of `specs/` that the run reads or
+writes is opened from that locked handle, never by a path from the repository root again, so when `specs/` is moved or replaced while the
+run holds the lock, its writes land in the folder that was locked. A link to a file outside `specs/`
+that a block holds is looked at (it is present or it is not) from the repository root, without
+following a link and without opening the file. When
 `specs/` is missing, the run takes no lock, and the change id names no open change: the usage error
 below. Its writes go through the repository-root capability, never through a link (§4.3 "Links"), in
 three steps:
@@ -5101,7 +5106,7 @@ three steps:
   owned by the user alz runs as, whose group is one that user is in (its effective group or one of
   its groups), that holds the bytes it read, all from one `fstat` of the opened file; that nothing
   is at a file it creates or at the archive folder; and that the change's files still hold the bytes
-  it read. A failed check writes nothing and is the error `spec` at the path: `changed since it was
+  it read and that no entry was added to the change's folder. A failed check writes nothing and is the error `spec` at the path: `changed since it was
   read; run alz spec archive again`, `has more than one link; archive rewrites only a file with
   one`, `belongs to another user; archive rewrites only files of the user who runs it` or `belongs
   to a group the user who runs it is not in; archive rewrites only files whose group it can keep`.
@@ -5117,16 +5122,20 @@ three steps:
   folder passes on to new files (a default ACL) applies to the new file. A `fchown` that fails is a
   write that fails (below). A file it creates is a temporary file
   linked to its name, which fails when anything is there, with mode `0644` less the umask.
-- Last, it moves the change's folder into `specs/archive/` with a rename that never replaces a
-  folder that holds anything.
+- Last, after checking once more that the change's files and folder are as they were read, it moves
+  the change's folder into `specs/archive/` with a rename that never replaces a folder that holds
+  anything.
 
 Until the folder moves, the change is still open. When a write fails after anything was written, the
 creation of `specs/archive/` included, archive undoes what it wrote: it writes each file it rewrote
 back from the bytes it read, the same way, while the file at that name is still the one it wrote
 with the bytes it wrote; unlinks each file it created while that is still the file it created, with
-those bytes; and removes `specs/archive/`, and a context folder it made, when it created them and they are empty. A file that
-was changed after archive wrote it is left as it is and reported as `could not be restored: changed
-since alz spec archive wrote it`. The failure is the error `spec` at the path, `cannot be written:
+those bytes; and removes `specs/archive/`, and a context folder it made, when it created them and they are empty. The file is
+checked again immediately before each rename or unlink of the undo. A file that was changed after
+archive wrote it, one it rewrote or one it created, is left as it is and reported as `could not be
+restored: changed since alz spec archive wrote it`, with no advice to delete it. A temporary file or a
+folder that it made and cannot remove is reported as `error [spec] <path>: could not be removed:
+<cause>; delete it`. The failure is the error `spec` at the path, `cannot be written:
 <cause>`, and each file it wrote gets `note [spec] <path>: restored` or `error [spec] <path>: could
 not be restored: <cause>; run git restore -- <path>` (for a file it created, `could not be removed:
 <cause>; delete it`), with exit 1. A run that is killed while it writes leaves some living files
@@ -5142,7 +5151,9 @@ The history is read through the git runner of §6 "Git subprocesses": the git fo
 `PATH`, 2.30 or later, with no shell, no terminal and the 2 minute deadline. All git calls of a
 run's history reads, the preflight included, share a budget of 300 seconds: each call's deadline is
 the shorter of 2 minutes and what is left of it, and a run that uses it up is the error `git`,
-`cannot read the history of specs/: git did not finish within 300 seconds`. Before the first
+`cannot read the history of specs/: git did not finish within 300 seconds`. The check of the git
+version (§6) is a call of its own with its own deadline, made before the budget starts and not
+counted in it. Before the first
 read, one `git rev-parse --git-dir` in the repository root, with `LC_ALL=C` as in §9.4, tells a
 folder that git does not take as a repository from a missing file: when it fails, as it does
 outside a repository and in one that `safe.directory` does not allow, the run is the error `git`,
@@ -5159,9 +5170,14 @@ of a context name and a fixed file name, and its `./` makes git read it from the
 when the repository is a folder of a larger work tree. The call reads no index and runs no hook,
 filter, textconv, pager or fsmonitor; its standard error is not printed, and once its output
 passes 1048576 bytes the runner ends git's whole process group without reading the rest. A git
-that cannot be started, or is older than 2.30, is the error `git` of §6, and a call that outlives
-its deadline is the error `git` with the message
-`cannot read specs/<context>/<file> at <commit>: git did not finish within 120 seconds`; either way
+that cannot be started, or is older than 2.30, is the error `git` of §6 (`alz needs git 2.30 or later;
+found none` for one that cannot be started), and a call that outlives its deadline is the error
+`git` with the message `cannot read specs/<context>/<file> at <commit>: git did not finish within
+120 seconds`, or, for the preflight, which names no file, `cannot read the history of specs/: git
+did not finish within 120 seconds`. A call whose pipe fails, or whose output does not end after git
+has exited (a process that git started holds the pipe), is not a short file: it is the error `git`,
+`cannot read specs/<context>/<file> at <commit>: the output of git could not be read`, or for the
+preflight `cannot read the history of specs/: the output of git could not be read`. Either way
 nothing is written. Every `Based on` commit has to be in the clone, so a CI job that runs archive
 checks out the full history (in GitHub Actions, `fetch-depth: 0`); in a shallow or partial clone
 the blocks whose commit or file it lacks are SPEC302.
@@ -5177,7 +5193,9 @@ of a store that the operating system refuses to read, as for lint), standard out
 After a write that fails, it holds the diff and the rename lines, then `spec archive: <change-id>
 not archived; the change is still open`. A `<change-id>` that is not a kebab-case name or that
 names no open change is a usage error (exit 2, nothing on standard output), as for lint. The exit
-codes are those of "Findings". On Windows (planned, TASK-175) the command refuses before it reads
+codes are those of "Findings". A system clock that gives no date from 1970 on is the error `spec`
+`cannot read the date: the clock of the system is before 1970 or too far ahead`, and nothing is
+written. On Windows (planned, TASK-175) the command refuses before it reads
 anything, with the error `spec` `alz spec archive is not available on Windows`, and exits 69
 (§10.1), because its lock, its checks and its folder move rest on folder handles that the Windows
 build does not have.
@@ -5381,6 +5399,8 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 | `alz account init <name> [--share <item>]… [--dry-run]` | *Planned (TASK-50.5).* Create the account folders for `<name>` with mode `0700`; by default nothing else (decision-17). Each `--share <item>` links that item to the default folder's copy, if it exists there, with a warning that names its limits; it accepts only the items listed in §7.13 (`agents`, `commands`, `CLAUDE.md`, `skills`, `plugins`, `settings.json`, `projects`, `AGENTS.md`, `sessions`, `memories`) and rejects any other before planning. Claude's `skills/` and `plugins/` are linked entry by entry, keeping `synced/` and `.trash/` per account. Refuses the names `default`, `alz-blocked` and the configured `default_name`. `--dry-run` lists every folder it would create, every item it would link and every existing item it would move aside (rename in the same folder to `<item>.alz-backup-<UTC timestamp>`), and changes nothing. Otherwise it plans everything first, stops on any problem, and prints each backup's path. Rerunning it with the same arguments changes nothing, except to link entries added since to a shared `skills/` or `plugins/`. |
 | `alz memory migrate [--apply <plan>]` | *Built (TASK-153.9.3, decision-51).* Copy this repository's Claude auto memory from every account folder into the project store (§7.14 "Migrating existing memory"). Without `--apply`, print the plan (each note to copy, keep under a suffixed name, skip with its reason, and the `MEMORY.md` lines to add) and change nothing; `--apply <plan>` applies it only when the plan is still the one printed. Never overwrites a store file other than `MEMORY.md`, which it backs up first and merges, and never changes an account folder. Needs `memory` in the repo manifest; never fetches. Refuses and changes nothing without a terminal or inside an agent session, as `alz account allow` does; there is no `--yes`. Exits 0 when done or when there is nothing to migrate, 1 when it refuses, the plan changed, a note was skipped for a secret finding or a write failed, 2 for a usage error. |
 | `alz memory use account\|project` | *Built (TASK-153.9.5.2, decision-52).* Print the line to add to, or the key to remove from, your `.claude/settings.local.json` so that Claude's memory for this repository is your account's own folder (account mode) or the project store (project mode); alz never writes that file (§4.5). Prints the file's state (whether it exists and whether git tracks it), the mode today and a reminder to keep the file out of git, and writes nothing. Needs `memory.id`. Reads no account folder, so an agent may run it. Exits 0 when it printed, 1 when it refuses (`memory-use`: no repository, a `layer.yaml` it cannot use, no `memory.id`), 2 for a usage error (§7.14 "Memory mode"). |
+| `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | *Built (TASK-185.2; decision-57).* Check the spec store of this repository (§9.6) and print each finding as `<path>:<line>` with its rule id. `--change` checks one open change, `--gate` adds the rules of that gate (§7.15), and `--scenarios` also reads the hidden scenarios. Reads only the repository, writes nothing, never fetches and starts no process. Exits 0 when it found no error (warnings included), 1 on any error, 2 for a usage error. |
+| `alz spec archive <id> [--dry-run]` | *Built (TASK-185.3.1, TASK-185.3.2; decision-60).* Merge the change's deltas into the living specs and its design's architecture deltas into the living architecture, rewriting the relative links of the blocks it moves, and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Lints the store as the merge leaves it and prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Its `Based on` check needs the history of every commit it names, so a CI job checks out the full history. Exits as `alz spec lint` does. |
 
 **Planned commands.** These are not built yet; the table above lists the commands that are (and the other planned ones, each marked in its row).
 
@@ -5388,9 +5408,7 @@ Streams, diagnostics, exit codes and how untrusted text is printed: §10.1.
 |---|---|
 | `alz update [<layer>]` | *Planned (TASK-99).* Re-resolve refs to the newest matching versions and rebuild. |
 | `alz publish` | *Planned (TASK-100).* Lint, then tag `v<version>` on a layer repo (no push without `--push`). |
-| `alz spec lint [--change <id> [--gate <gate>]] [--scenarios]` | *Built (TASK-185.2; decision-57).* Check the spec store of this repository (§9.6) and print each finding as `<path>:<line>` with its rule id. `--change` checks one open change, `--gate` adds the rules of that gate (§7.15), and `--scenarios` also reads the hidden scenarios. Reads only the repository, writes nothing, never fetches and starts no process. Exits 0 when it found no error (warnings included), 1 on any error, 2 for a usage error. |
 | `alz spec trace [--change <id> [--gate plan\|verify]] [--report <path>]… [--scenarios]` | *Planned (TASK-185.4).* Reads only the repository it runs in. In a repository without a spec store, print its trace report as JSON: the ids its tests, contract and journeys name. In the repository that holds the store, combine the store, the board, its own sources and each `--report` file inside it into how the change's requirements are covered by tasks, tests, contract operations, journeys and, with `--scenarios`, hidden scenarios, as JSON and Markdown (§9.6 "Trace"); with `--gate`, fail when a measure is below the gate's threshold (§7.15). Exits as `alz spec lint` does. |
-| `alz spec archive <id> [--dry-run]` | *Built (TASK-185.3.1, TASK-185.3.2; decision-60).* Merge the change's deltas into the living specs and its design's architecture deltas into the living architecture, rewriting the relative links of the blocks it moves, and move the change to the archive (§9.6 "Archive"), inside `specs/` only: the one exception to never overwriting a file alz did not generate (§4.3). Lints the store as the merge leaves it and prints the diff before it writes; on any finding, a conflict included, it changes nothing. `--dry-run` prints the diff and writes nothing. Its `Based on` check needs the history of every commit it names, so a CI job checks out the full history. Exits as `alz spec lint` does. |
 
 Expose these as mise tasks in each repo: `mise run alz:build`, `alz:check`, etc.
 
