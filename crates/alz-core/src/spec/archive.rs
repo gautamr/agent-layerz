@@ -28,7 +28,7 @@ mod origin;
 mod plan;
 mod read_back;
 mod reconcile;
-mod recorded;
+pub(in crate::spec) mod recorded;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,6 +220,7 @@ impl<S: SpecSource> Reconciled<'_, S> {
         if !refusals.is_empty() {
             return Err(ArchiveError::Refused(ordered(refusals)));
         }
+        let folder = FolderMove::new(recorded.change_files()?);
         let files = merged
             .into_iter()
             .filter(|file| file.before.as_deref() != Some(file.after.as_str()))
@@ -229,7 +230,7 @@ impl<S: SpecSource> Reconciled<'_, S> {
             change,
             archive,
             files,
-            FolderMove::new(recorded.change_files()),
+            folder,
             after.notes,
             Vec::new(),
         ))

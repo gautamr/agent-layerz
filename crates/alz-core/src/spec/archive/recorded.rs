@@ -22,6 +22,32 @@ use crate::spec::source::{Contents, Listing, Presence, SourceFailure, SpecSource
 
 const README: &str = "specs/README.md";
 
+/// Counts what `Recorded` is asked, so that a test can bound it: a kept file read again for each
+/// block would not reach the port, and would show here. It counts nothing outside the tests.
+pub(in crate::spec) mod tally {
+    #[cfg(test)]
+    use std::cell::Cell;
+
+    #[cfg(test)]
+    thread_local! {
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[cfg(test)]
+    pub(super) fn asked() {
+        ASKED.with(|count| count.set(count.get().saturating_add(1)));
+    }
+
+    #[cfg(not(test))]
+    pub(super) const fn asked() {}
+
+    /// The questions since the last call on this thread, and the count starts again.
+    #[cfg(test)]
+    pub(in crate::spec) fn take() -> usize {
+        ASKED.with(Cell::take)
+    }
+}
+
 /// A [`SpecSource`] that remembers what it gave.
 pub(super) struct Recorded<'s, S> {
     inner: &'s mut S,
@@ -83,11 +109,13 @@ impl<'s, S: SpecSource> Recorded<'s, S> {
 
     /// What was read at `path`, when archive kept it.
     pub(super) fn contents(&self, path: &str) -> Option<&Contents> {
+        tally::asked();
         self.files.get(path)
     }
 
     /// The text of the file at `path`, when archive kept it and read it as text.
     pub(super) fn text(&self, path: &str) -> Option<&str> {
+        tally::asked();
         match self.files.get(path) {
             Some(Contents::Text(text)) => Some(text),
             Some(_) | None => None,
@@ -96,32 +124,46 @@ impl<'s, S: SpecSource> Recorded<'s, S> {
 
     /// The listing of the folder at `path`, when the walk listed it.
     pub(super) fn listing(&self, path: &str) -> Option<&Listing> {
+        tally::asked();
         self.listings.get(path)
     }
 
     /// The text of each file of the change's folder that was read, by file name.
-    pub(super) fn change_files(&self) -> BTreeMap<ChangeFileName, String> {
+    ///
+    /// # Errors
+    ///
+    /// A kept file of the folder whose name is not one safe path segment: it is not dropped, the
+    /// move would then leave it behind.
+    pub(super) fn change_files(&self) -> Result<BTreeMap<ChangeFileName, String>, SourceFailure> {
         let prefix = format!("specs/changes/{}/", self.change);
         self.files
             .iter()
             .filter_map(
                 |(path, contents)| match (path.strip_prefix(&prefix), contents) {
-                    (Some(name), Contents::Text(text)) => ChangeFileName::try_from(name)
-                        .ok()
-                        .map(|name| (name, text.clone())),
+                    (Some(name), Contents::Text(text)) => Some((path, name, text)),
                     _ => None,
                 },
             )
+            .map(|(path, name, text)| {
+                ChangeFileName::try_from(name)
+                    .map(|name| (name, text.clone()))
+                    .map_err(|_invalid| SourceFailure {
+                        path: path.clone(),
+                        kind: ErrorKind::InvalidInput,
+                    })
+            })
             .collect()
     }
 
     /// Reads `path` again through the port, not from what was kept.
     pub(super) fn read_again(&mut self, path: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        tally::asked();
         self.inner.read(path)
     }
 
     /// Looks at `path` through the port.
     pub(super) fn look_again(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
+        tally::asked();
         self.inner.look(path)
     }
 }
@@ -166,6 +208,7 @@ fn named_contexts(
 
 impl<S: SpecSource> SpecSource for Recorded<'_, S> {
     fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
+        tally::asked();
         let listing = self.inner.list(folder, limit)?;
         self.listings
             .insert(folder.as_str().to_owned(), listing.clone());
@@ -173,6 +216,7 @@ impl<S: SpecSource> SpecSource for Recorded<'_, S> {
     }
 
     fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        tally::asked();
         if let Some(kept) = self.files.get(file.as_str()) {
             return Ok(kept.clone());
         }
@@ -185,6 +229,7 @@ impl<S: SpecSource> SpecSource for Recorded<'_, S> {
     }
 
     fn look(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
+        tally::asked();
         self.inner.look(path)
     }
 }

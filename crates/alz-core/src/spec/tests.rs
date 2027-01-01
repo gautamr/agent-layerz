@@ -1842,6 +1842,17 @@ fn one_finding_of_each_rule_is_made_for_a_line_however_many_links_and_markers_it
     );
 }
 
+/// The tests that time a run take this lock, so that two of them never run side by side and time one
+/// another.
+static ONE_TIMING_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Holds the lock of the timing tests until the guard is dropped.
+fn one_timing_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    ONE_TIMING_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 // The design files and their rules (spec §9.6 "Design", "Elements", "The living architecture").
 mod archive;
 mod archive_laws;

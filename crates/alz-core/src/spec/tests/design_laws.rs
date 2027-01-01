@@ -841,6 +841,7 @@ pub(super) fn growth_is_linear(
     size: u32,
     time: impl Fn(&Memory) -> std::time::Duration,
 ) {
+    let _one = super::one_timing_at_a_time();
     let floor = std::time::Duration::from_millis(15);
     let small = time(&build(size)).max(floor);
     let large = time(&build(size.saturating_mul(4)));

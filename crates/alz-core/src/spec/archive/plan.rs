@@ -193,7 +193,9 @@ impl ArchivePlan {
     }
 
     /// The warnings of the lint of the store before the merge, which print and never refuse. The lint
-    /// has no warning rule yet, so the list is empty; a rule that adds one does not block archives.
+    /// has no warning rule yet, so the list is always empty today. Step 1 refuses on any finding, so
+    /// when the first warning rule lands, `check` must split the findings by level first, or the
+    /// warning would block archives.
     #[must_use]
     pub fn warnings(&self) -> &[Finding] {
         &self.warnings

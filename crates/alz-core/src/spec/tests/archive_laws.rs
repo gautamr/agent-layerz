@@ -1,7 +1,6 @@
 //! Laws of the archive plan (spec §9.6 "Archive", "Links", "Read limits"; decision-60): what holds
 //! for every change, and the time bounds on large stores.
 
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -15,6 +14,7 @@ use super::archive::{DESIGN, day, kebab, modified as modified_block, plan_for, p
 use super::{Memory, clean, found};
 use crate::path::SafeRelPath;
 use crate::spec::ArchivePlan;
+use crate::spec::archive::recorded::tally;
 use crate::spec::{
     ArchiveError, AtCommit, Contents, History, HistoryFailure, KebabName, Listing, LivingFile,
     Presence, SourceFailure, SpecSource, archive,
@@ -278,11 +278,16 @@ fn an_error_in_another_open_change_after_the_merge_is_a_note_and_no_refusal() {
     let mut git = Git::default().with(COMMIT, SPEC, &spec);
     let result = plan(&before, &mut git);
     let plan = result.expect("a plan with notes");
-    assert_ne!(plan.notes(), []);
-    assert!(
-        plan.notes()
-            .iter()
-            .all(|note| note.path().starts_with("specs/changes/other/"))
+    let notes: Vec<String> = plan
+        .notes()
+        .iter()
+        .map(|note| note.clone().into_diagnostic().to_string())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "error [spec] specs/changes/other/deltas.md:5: SPEC131 REQ-ORD-002 is not in specs/orders/spec.md after the merge"
+        ]
     );
 }
 
@@ -350,6 +355,8 @@ struct Work {
     operations: usize,
     bytes: usize,
     asked: usize,
+    /// The questions that `Recorded` answered, from memory or through the port.
+    kept: usize,
 }
 
 /// A case of a growth law: the store, and the text every commit holds for the living spec.
@@ -369,6 +376,7 @@ fn archive_it(case: &Sized) -> Result<(crate::spec::ArchivePlan, Work), ArchiveE
         asked: 0,
     };
     let change: KebabName = change();
+    tally::take();
     archive(&mut source, &mut git, &change, day()).map(|plan| {
         (
             plan,
@@ -376,6 +384,7 @@ fn archive_it(case: &Sized) -> Result<(crate::spec::ArchivePlan, Work), ArchiveE
                 operations: source.operations,
                 bytes: source.bytes,
                 asked: git.asked,
+                kept: tally::take(),
             },
         )
     })
@@ -399,14 +408,11 @@ fn time_of(case: &Sized) -> Duration {
         .unwrap_or_default()
 }
 
-/// The growth tests run one at a time, so that they do not time one another.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
 /// Four times the input costs at most five times the work the source is asked for and less than
 /// eight times the time; a run of the clock is never counted below 50 ms, so that a load on the
 /// machine does not fail a linear run. Both builds reach a plan.
 fn linear(build: impl Fn(u32) -> Sized, size: u32) {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = super::one_timing_at_a_time();
     let (small, large) = (build(size), build(size.saturating_mul(4)));
     let work = |case: &Sized| {
         let result = archive_it(case);
@@ -414,10 +420,15 @@ fn linear(build: impl Fn(u32) -> Sized, size: u32) {
         result.map(|(_, work)| work).ok()
     };
     let (small_work, large_work) = (work(&small).expect("a plan"), work(&large).expect("a plan"));
+    assert_ne!(
+        small_work.kept, 0,
+        "the questions of `Recorded` are counted"
+    );
     assert!(
         large_work.operations <= small_work.operations.saturating_mul(5)
             && large_work.bytes <= small_work.bytes.saturating_mul(5)
-            && large_work.asked <= small_work.asked.saturating_mul(5),
+            && large_work.asked <= small_work.asked.saturating_mul(5)
+            && large_work.kept <= small_work.kept.saturating_mul(5),
         "{small_work:?}, four times the input: {large_work:?}"
     );
     let floor = Duration::from_millis(50);
@@ -651,7 +662,7 @@ fn patch_time(case: &Sized) -> Duration {
 /// eight times the time (the patch of 300,000 lines once cost about 135 GB of copying).
 #[test]
 fn four_times_the_lines_of_the_patch_take_less_than_eight_times_the_time() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = super::one_timing_at_a_time();
     let (small, large) = (long_patch(40_000), long_patch(160_000));
     let (fast, slow) = (
         patch_time(&small).max(Duration::from_millis(50)),
