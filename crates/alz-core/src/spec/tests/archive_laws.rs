@@ -11,7 +11,7 @@ use super::archive::{
     ARCH, COMMIT, DELTAS, Git, SPEC, after_of, change, deltas_md, design_md, living, modified,
     plan, plan_ok, removed, req, store, text_of,
 };
-use super::archive::{day, modified as modified_block};
+use super::archive::{DESIGN, day, kebab, modified as modified_block, plan_for, printed};
 use super::{Memory, clean, found};
 use crate::path::SafeRelPath;
 use crate::spec::ArchivePlan;
@@ -663,4 +663,164 @@ fn four_times_the_lines_of_the_patch_take_less_than_eight_times_the_time() {
         plan.patch().lines().filter(|line| *line == "+x").count(),
         160_000
     );
+}
+
+// ---- more laws ----
+
+/// Spec §9.6 "Archive" 5 and "Elements": a removed element id stays used, because the archive folder
+/// keeps the design, so a later change that adds it is SPEC182, as a removed requirement is SPEC112.
+#[test]
+fn a_removed_element_id_stays_used_and_a_later_change_that_adds_it_is_spec182() {
+    let design = format!(
+        "# refunds design\n\n## Test strategy\nAddresses: REQ-ORD-002\n\n## Architecture REMOVED\n\n### ARC-ORD-001 Order store\nBased on: {COMMIT}\n\nReason: gone\n"
+    );
+    let before = clean().put(DESIGN, &design);
+    let mut git = Git::default().with(COMMIT, ARCH, &text_of(&before, ARCH));
+    let plan = plan_ok(&before, &mut git);
+    assert!(!after_of(&plan, ARCH).contains("ARC-ORD-001"));
+    assert_eq!(
+        plan.folder().files().get("design.md").map(String::as_str),
+        Some(design.as_str())
+    );
+    let again = "# again design\n\n## Test strategy\nAddresses: REQ-ORD-009\n\n## Architecture ADDED\n\n### ARC-ORD-001 Again\nText.\n";
+    let after = applied(&before, &plan)
+        .put(
+            "specs/changes/again/proposal.md",
+            &super::PROPOSAL.replace("refunds", "again"),
+        )
+        .put(
+            "specs/changes/again/deltas.md",
+            &deltas_md(&[req(9, "answer")], &[], &[]).replace("refunds", "again"),
+        )
+        .put("specs/changes/again/design.md", again);
+    let found = found(&after);
+    assert!(
+        found
+            .iter()
+            .any(|line| line.starts_with("specs/changes/again/design.md:")
+                && line.ends_with(" SPEC182")),
+        "{found:?}"
+    );
+}
+
+/// The files of an open change `other` that modifies REQ-ORD-002 against `COMMIT`.
+fn other_modifies(store: Memory) -> Memory {
+    store
+        .put(
+            "specs/changes/other/proposal.md",
+            &super::PROPOSAL.replace("refunds", "other"),
+        )
+        .put(
+            "specs/changes/other/deltas.md",
+            &deltas_md(&[], &[modified(2, COMMIT, "answer thrice")], &[])
+                .replace("refunds", "other"),
+        )
+        .put(
+            "specs/changes/other/design.md",
+            &design_md(&["REQ-ORD-002"], "").replace("refunds", "other"),
+        )
+}
+
+/// Spec §9.6 "Archive" 6 (two open changes): when the first only modifies a requirement that the
+/// second modifies too, the first has no note and the store after it lints clean, and the second's
+/// plan on that store is SPEC301.
+#[test]
+fn two_changes_that_modify_one_requirement_give_no_note_and_the_second_a_conflict() {
+    let spec = living(&[req(1, "answer"), req(2, "answer")], "");
+    let before = other_modifies(store(
+        &spec,
+        &deltas_md(&[], &[modified(2, COMMIT, "answer twice")], &[]),
+        &design_md(&["REQ-ORD-002"], ""),
+    ));
+    let first = plan_for(
+        &before,
+        &mut Git::default().with(COMMIT, SPEC, &spec),
+        &kebab("refunds"),
+    )
+    .expect("a plan");
+    assert_eq!(first.notes(), []);
+    let after = applied(&before, &first);
+    assert_eq!(found(&after), Vec::<String>::new());
+    let second = plan_for(
+        &after,
+        &mut Git::default().with(COMMIT, SPEC, &spec),
+        &kebab("other"),
+    );
+    assert_eq!(
+        printed(&second),
+        [
+            "error [spec] specs/changes/other/deltas.md:5: SPEC301 REQ-ORD-002 changed in specs/orders/spec.md after its Based on commit; rebase the delta"
+        ]
+    );
+}
+
+/// Spec §9.6 "Archive" (one step at a time): a change with a conflict and an error that only the
+/// merged store shows reports the conflict alone.
+#[test]
+fn a_conflict_and_a_merged_store_error_report_only_the_conflict() {
+    let deltas = format!(
+        "# refunds deltas\n\n## REMOVED\n\n### REQ-ORD-001 Order total\nBased on: {COMMIT}\n\nReason: gone\n"
+    );
+    let design = format!(
+        "# refunds design\n\n## Architecture REMOVED\n\n### ARC-ORD-001 Order store\nBased on: {COMMIT}\n\nReason: gone\n"
+    );
+    let before = clean()
+        .put(super::archive::DELTAS, &deltas)
+        .put(DESIGN, &design);
+    let then = text_of(&before, SPEC).replace("send a receipt", "send two receipts");
+    let mut git =
+        Git::default()
+            .with(COMMIT, SPEC, &then)
+            .with(COMMIT, ARCH, &text_of(&before, ARCH));
+    let result = plan(&before, &mut git);
+    assert_eq!(
+        printed(&result),
+        [
+            "error [spec] specs/changes/refunds/deltas.md:5: SPEC301 REQ-ORD-001 changed in specs/orders/spec.md after its Based on commit; rebase the delta"
+        ]
+    );
+}
+
+/// An architecture of `count` elements (the first is always kept), with `post` after its section.
+fn architecture(count: u32, body: impl Fn(u32) -> String) -> String {
+    let blocks: Vec<String> = (1..=count).map(body).collect();
+    format!(
+        "# orders architecture\n\n## Elements\n\n{}\n## Notes\n\nProse.\n",
+        blocks.join("\n")
+    )
+}
+
+fn element(n: u32, text: &str) -> String {
+    format!("### ARC-ORD-{n:03} Part {n}\n{text}\n")
+}
+
+proptest! {
+    /// Spec §9.6 "Archive" 4 and 6 for elements: every byte outside the touched spans of an
+    /// architecture stays, and the store after the merge lints clean.
+    #[test]
+    fn architectures_merge_byte_for_byte_and_lint_clean(ops in ops(), added in 0_u32..3) {
+        let count = u32::try_from(ops.len()).unwrap_or(0).saturating_add(1);
+        let op_of = |n: u32| n.checked_sub(2).and_then(|at| ops.get(usize::try_from(at).unwrap_or(0)).copied()).unwrap_or(Op::Keep);
+        prop_assume!(ops.iter().any(|op| *op != Op::Keep) || added > 0);
+        let living = architecture(count, |n| element(n, "Old."));
+        let new_ids: Vec<u32> = (0..added).map(|n| 100_u32.saturating_add(n)).collect();
+        let section = |name: &str, blocks: Vec<String>| {
+            if blocks.is_empty() { String::new() } else { format!("## Architecture {name}\n\n{}\n", blocks.join("\n")) }
+        };
+        let adds = section("ADDED", new_ids.iter().map(|n| element(*n, "New.")).collect());
+        let mods = section("MODIFIED", (2..=count).filter(|n| op_of(*n) == Op::Modify).map(|n| format!("### ARC-ORD-{n:03} Part {n}\nBased on: {COMMIT}\n\nNewer.\n\nWas: Old.\n")).collect());
+        let gone = section("REMOVED", (2..=count).filter(|n| op_of(*n) == Op::Remove).map(|n| format!("### ARC-ORD-{n:03} Part {n}\nBased on: {COMMIT}\n\nReason: gone\n")).collect());
+        let design = format!("# refunds design\n\n## Test strategy\nAddresses: REQ-ORD-005\n\n{adds}{mods}{gone}");
+        let before = store(&super::archive::living(&[req(1, "answer")], ""), &deltas_md(&[req(5, "answer")], &[], &[]), &design).put(ARCH, &living);
+        let mut git = Git::default().with(COMMIT, ARCH, &living);
+        let plan = plan(&before, &mut git).expect("a plan");
+        let kept: Vec<String> = (1..=count)
+            .filter(|n| op_of(*n) != Op::Remove)
+            .map(|n| element(n, if op_of(n) == Op::Modify { "Newer." } else { "Old." }))
+            .chain(new_ids.iter().map(|n| element(*n, "New.")))
+            .collect();
+        let expected = format!("# orders architecture\n\n## Elements\n\n{}\n## Notes\n\nProse.\n", kept.join("\n"));
+        prop_assert_eq!(after_of(&plan, ARCH), expected);
+        prop_assert_eq!(found(&applied(&before, &plan)), Vec::<String>::new());
+    }
 }

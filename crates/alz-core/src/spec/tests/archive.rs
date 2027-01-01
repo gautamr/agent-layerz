@@ -144,8 +144,22 @@ pub(super) fn text_of(store: &Memory, path: &str) -> String {
 }
 
 pub(super) fn plan(store: &Memory, git: &mut Git) -> Result<ArchivePlan, ArchiveError> {
+    plan_for(store, git, &change())
+}
+
+/// A kebab name.
+pub(super) fn kebab(name: &str) -> KebabName {
+    KebabName::try_from(name).expect("a kebab name")
+}
+
+/// The plan of the open change `change`.
+pub(super) fn plan_for(
+    store: &Memory,
+    git: &mut Git,
+    change: &KebabName,
+) -> Result<ArchivePlan, ArchiveError> {
     let mut source = store.clone();
-    archive(&mut source, git, &change(), day())
+    archive(&mut source, git, change, day())
 }
 
 /// The plan of a store whose history holds what it is asked.
@@ -1026,4 +1040,24 @@ fn spec306_a_pair_first_needed_in_design_md_names_design_md() {
         ]
     );
     assert_eq!(git.asked, []);
+}
+
+/// SPEC305 (architecture note 1): a MODIFIED block whose fence closes only in the block that follows
+/// it, in the living file, is refused, though that closing fence makes the file read as fenced text.
+#[test]
+fn spec305_a_modified_block_whose_fence_closes_only_after_the_block_is_refused() {
+    let fenced = req(2, "answer").replacen("Scenario:", "```text\ncode\n```\n\nScenario:", 1);
+    let spec = living(&[req(1, "answer"), fenced], "\n## Notes\n\nProse.\n");
+    let open = format!("{}```text\nnever closed\n", modified(1, COMMIT, "twice"));
+    let store = store(
+        &spec,
+        &deltas_md(&[], &[open], &[]),
+        &design_only_prose(&["REQ-ORD-001"]),
+    );
+    let result = plan(&store, &mut Git::default().with(COMMIT, SPEC, &spec));
+    let found = refusal(&result);
+    assert!(
+        found.contains(&"specs/orders/spec.md SPEC305".to_owned()),
+        "{found:?}"
+    );
 }

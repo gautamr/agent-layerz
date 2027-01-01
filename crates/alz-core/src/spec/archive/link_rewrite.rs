@@ -274,4 +274,81 @@ mod tests {
             "[a](https://x.test/y) [b](#top) [c]: ../x.md <https://a.test> <a href=\"../x\">";
         assert_eq!(rewrite(line), (line.to_owned(), None));
     }
+
+    mod laws {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::spec::links::{Target, resolve};
+        use crate::spec::markdown::link_target_spans;
+
+        fn segments() -> impl Strategy<Value = Vec<&'static str>> {
+            proptest::collection::vec(
+                prop_oneof![
+                    Just(".."),
+                    Just("."),
+                    Just("a"),
+                    Just("refunds"),
+                    Just("orders"),
+                    Just("specs"),
+                    Just("changes"),
+                    Just("x.md"),
+                ],
+                0..7,
+            )
+        }
+
+        /// The repository path that a target names from a folder, or none outside the repository.
+        fn names(from: &str, target: &str) -> Option<Vec<String>> {
+            match resolve(from, target) {
+                Target::Root => Some(Vec::new()),
+                Target::Inside(path) => Some(path.segments().map(str::to_owned).collect()),
+                Target::Outside => None,
+            }
+        }
+
+        proptest! {
+            /// Spec §9.6 "Archive" 5: a rewritten target names, from the living folder, the path the
+            /// original named from the change's folder, or the same path under the archive folder
+            /// when it named the change's own folder; a fragment, a final slash and angle brackets stay.
+            #[test]
+            fn a_rewritten_target_names_the_same_repository_path(
+                steps in segments(),
+                slash in any::<bool>(),
+                fragment in any::<bool>(),
+                angle in any::<bool>(),
+            ) {
+                let path = steps.join("/") + if slash && !steps.is_empty() { "/" } else { "" };
+                let target = if fragment { format!("{path}#f") } else { path };
+                prop_assume!(!target.is_empty() && !target.starts_with('#'));
+                let Some(before) = names("specs/changes/refunds", target.split('#').next().unwrap_or_default()) else {
+                    return Ok(());
+                };
+                let line = if angle { format!("[a](<{target}>)") } else { format!("[a]({target})") };
+                let (text, _) = rewrite(&line);
+                let spans = link_target_spans(&text);
+                prop_assert_eq!(spans.len(), 1);
+                let written = text.get(spans.first().cloned().unwrap_or(0..0)).unwrap_or_default().to_owned();
+                prop_assert_eq!(written.contains('#'), fragment);
+                let now = names("specs/orders", written.split('#').next().unwrap_or_default());
+                let expected = match before.as_slice() {
+                    [specs, changes, refunds, rest @ ..]
+                        if specs == "specs" && changes == "changes" && refunds == "refunds" =>
+                    {
+                        ["specs", "archive", "2027-01-15-refunds"]
+                            .iter()
+                            .map(|segment| (*segment).to_owned())
+                            .chain(rest.iter().cloned())
+                            .collect()
+                    }
+                    _ => before,
+                };
+                prop_assert_eq!(now, Some(expected));
+                prop_assert_eq!(
+                    written.split('#').next().unwrap_or_default().ends_with('/'),
+                    target.split('#').next().unwrap_or_default().ends_with('/')
+                );
+            }
+        }
+    }
 }
