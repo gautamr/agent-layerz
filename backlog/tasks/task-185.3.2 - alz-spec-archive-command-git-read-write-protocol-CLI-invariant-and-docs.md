@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T14:17:00Z'
+updated_date: '2027-01-01T17:04:00Z'
 labels:
   - area:rust
   - area:cli
@@ -30,7 +30,7 @@ The second part of TASK-185.3 (decision-60): the effects and the command around 
 - [x] #3 A refusal changes no file; a write that fails part way is undone and leaves the change open, and a run after a killed run refuses; output lines and exit codes follow LAYERING-SPEC §9.6 "Archive" (command tests)
 - [x] #4 The .layer/ invariant names the archive exception, mise run alz:build ran and mise run alz:check passes, and README, CHANGELOG, docs/target-facts.md and docs/spec-coverage.md match the command (the §9.6 Archive row covered)
 - [ ] #5 A security review in a fresh context finds no blocker
-- [ ] #6 A run that writes holds a non-blocking lock on specs/ and opens every specs/ folder from it, refuses to rewrite a file with more than one link, another owner or a group the user is not in, keeps each rewritten file's mode and group, checks each file again just before its rename, and on a failed write restores every file it wrote that is unchanged since and reports each as restored or not (alz-io law tests, on Linux and macOS)
+- [x] #6 A run that writes holds a non-blocking lock on specs/ and opens every specs/ folder from it, refuses to rewrite a file with more than one link, another owner or a group the user is not in, keeps each rewritten file's mode and group, checks each file again just before its rename, and on a failed write restores every file it wrote that is unchanged since and reports each as restored or not (alz-io law tests, on Linux and macOS)
 - [x] #7 The history read first tells a folder git does not take as a repository from a missing file (the error git, not SPEC302), sets an empty GIT_ALLOW_PROTOCOL and core.fsmonitor=false, ends git once its output passes 1 MiB, stops all history reads at a 300 second budget, and runs no program from the repository's config (tests against a real repository, one timing a blob over the limit)
 - [x] #8 On Windows alz spec archive exits 69 before it reads anything, and the diff escapes control and format characters and backslashes (command tests)
 <!-- AC:END -->
@@ -148,4 +148,6 @@ Choices that were open, all recorded: (1) a context folder that does not exist i
 Left: GIT_* variables set by mise or direnv (the coordinator files a card); a git that cannot be started after the version check passed has no test (the stand-in cannot make the launcher report it); Windows is unchanged (fail-closed stubs, exit 69); AC 6 is unchecked until the Linux CI run passes, because the Linux-only laws (supplementary group, flock on folders, RENAME_NOREPLACE) were run on macOS only here; AC 5 (security review) is not mine.
 
 Review round 3. S1: a regular .gitkeep in the change folder is skipped by the folder check (it moves with the folder); command test. S2: a link that names specs/ itself is Present for the reader below specs/; cases added to the outside-link command test. S3: command test of a failed write with a read-only specs/archive/ (diff and rename lines, error and per-file notes, not-archived line, exit 1, whole tree unchanged, skipped when the user is root). Notes: 1 the temporary name of a created file that cannot be removed is a Left, returned by write() after a complete run and printed as a warning (spec 9.6 says so), unit test of the Ledger; 2 the clock message is day_or_error over Option<UtcDay> with a unit test (the round 2 note that the clock message was asserted was wrong until now); 3 GitTooOld removed, GitMissing says what is printed, unit test against the section 6 message; 4 Prepared holds the plan, write() takes none; 5 the spec class rows of 10.1 cover archive's errors, warnings and notes; 6 9.6 says every link leaving specs/ is looked at from the root, spec.rs doc comment too; 7 id_output has a ten second limit and a test replaces a written file by another inode with the same bytes; 8 the residual race with a same-user writer that ignores the lock is stated in 9.6. Choice recorded: a temporary name left by a complete run is a warning and exit 0, not an error.
+
+Review round 4: tests only, plus the seam step WriteStep::AfterLink (after link_child, before the unlink of the temporary name). Proved: only a regular .gitkeep is ignored in the change folder (a link, a folder and a .gitkeep.md file are each refused as Changed at their exact path, at prepare and at the move, nothing written); a complete run that cannot remove a temporary name returns Ok with exactly one Left at its path (alz-io test; no command test reaches it, as the seam is not reachable from the binary); the failed-write command test fails under CI when the user is root. AC 6 checked: Linux CI passed on 30841f1 (PR 141), so the Linux-only laws ran there.
 <!-- SECTION:NOTES:END -->
