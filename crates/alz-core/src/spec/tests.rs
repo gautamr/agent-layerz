@@ -1833,5 +1833,7 @@ fn one_finding_of_each_rule_is_made_for_a_line_however_many_links_and_markers_it
 }
 
 // The design files and their rules (spec §9.6 "Design", "Elements", "The living architecture").
+mod archive;
+mod archive_laws;
 mod design;
 mod design_laws;
