@@ -209,6 +209,19 @@ impl ScratchDir {
         fs::rename(self.join(from), self.join(to))
     }
 
+    /// Makes `name` a second name (a hard link) of the file `existing`, both inside the directory.
+    ///
+    /// # Errors
+    ///
+    /// The error of linking.
+    pub fn make_hard_link(
+        &self,
+        name: impl AsRef<Path>,
+        existing: impl AsRef<Path>,
+    ) -> io::Result<()> {
+        fs::hard_link(self.join(existing), self.join(name))
+    }
+
     /// Sets the permission bits of `name`, such as `0o500`.
     ///
     /// # Errors
