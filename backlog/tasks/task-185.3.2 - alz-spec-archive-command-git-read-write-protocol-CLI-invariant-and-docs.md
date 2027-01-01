@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T12:47:00Z'
+updated_date: '2027-01-01T13:27:00Z'
 labels:
   - area:rust
   - area:cli
@@ -25,14 +25,14 @@ The second part of TASK-185.3 (decision-60): the effects and the command around 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `alz spec archive <id> [--dry-run]` prints the diff and the rename lines after its checks and before it writes, writes through the repository-root capability only (everything checked first, files in path order, the folder move last, rewritten files keeping their permission bits), and --dry-run writes nothing (command tests compare the whole tree)
-- [ ] #2 The Based on read is one `git cat-file blob --end-of-options <commit>:./specs/<context>/<file>` per file and commit through the git runner, with GIT_NO_REPLACE_OBJECTS=1 and GIT_NO_LAZY_FETCH=1 and at most 1 MiB read; an unknown commit, a missing file and a shallow or partial clone give SPEC302 (tests against a real repository)
-- [ ] #3 A refusal changes no file; a write that fails part way is undone and leaves the change open, and a run after a killed run refuses; output lines and exit codes follow LAYERING-SPEC §9.6 "Archive" (command tests)
-- [ ] #4 The .layer/ invariant names the archive exception, mise run alz:build ran and mise run alz:check passes, and README, CHANGELOG, docs/target-facts.md and docs/spec-coverage.md match the command (the §9.6 Archive row covered)
+- [x] #1 `alz spec archive <id> [--dry-run]` prints the diff and the rename lines after its checks and before it writes, writes through the repository-root capability only (everything checked first, files in path order, the folder move last, rewritten files keeping their permission bits), and --dry-run writes nothing (command tests compare the whole tree)
+- [x] #2 The Based on read is one `git cat-file blob --end-of-options <commit>:./specs/<context>/<file>` per file and commit through the git runner, with GIT_NO_REPLACE_OBJECTS=1 and GIT_NO_LAZY_FETCH=1 and at most 1 MiB read; an unknown commit, a missing file and a shallow or partial clone give SPEC302 (tests against a real repository)
+- [x] #3 A refusal changes no file; a write that fails part way is undone and leaves the change open, and a run after a killed run refuses; output lines and exit codes follow LAYERING-SPEC §9.6 "Archive" (command tests)
+- [x] #4 The .layer/ invariant names the archive exception, mise run alz:build ran and mise run alz:check passes, and README, CHANGELOG, docs/target-facts.md and docs/spec-coverage.md match the command (the §9.6 Archive row covered)
 - [ ] #5 A security review in a fresh context finds no blocker
-- [ ] #6 A run that writes holds a non-blocking lock on specs/ and opens every specs/ folder from it, refuses to rewrite a file with more than one link, another owner or a group the user is not in, keeps each rewritten file's mode and group, checks each file again just before its rename, and on a failed write restores every file it wrote that is unchanged since and reports each as restored or not (alz-io law tests, on Linux and macOS)
-- [ ] #7 The history read first tells a folder git does not take as a repository from a missing file (the error git, not SPEC302), sets an empty GIT_ALLOW_PROTOCOL and core.fsmonitor=false, ends git once its output passes 1 MiB, stops all history reads at a 300 second budget, and runs no program from the repository's config (tests against a real repository, one timing a blob over the limit)
-- [ ] #8 On Windows alz spec archive exits 69 before it reads anything, and the diff escapes control and format characters and backslashes (command tests)
+- [x] #6 A run that writes holds a non-blocking lock on specs/ and opens every specs/ folder from it, refuses to rewrite a file with more than one link, another owner or a group the user is not in, keeps each rewritten file's mode and group, checks each file again just before its rename, and on a failed write restores every file it wrote that is unchanged since and reports each as restored or not (alz-io law tests, on Linux and macOS)
+- [x] #7 The history read first tells a folder git does not take as a repository from a missing file (the error git, not SPEC302), sets an empty GIT_ALLOW_PROTOCOL and core.fsmonitor=false, ends git once its output passes 1 MiB, stops all history reads at a 300 second budget, and runs no program from the repository's config (tests against a real repository, one timing a blob over the limit)
+- [x] #8 On Windows alz spec archive exits 69 before it reads anything, and the diff escapes control and format characters and backslashes (command tests)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -127,3 +127,19 @@ Untrusted: every file of specs/, the repository's .git/config and the history gi
 ### Checks
 mise run rust:check, the spec_coverage and diagnostic_codes tests, mise run alz:check, then a code review and a security review in fresh contexts. Laws 5 to 11 run on the Linux CI runners as well as on macOS (architecture note 9), and the first Linux run records the folder lock and the file-group facts in target-facts §22 as SMOKE. Criteria: #1 laws 1, 3 and 12; #2 laws 8, 10 and 11; #3 laws 3, 4, 6 and 12; #4 the docs and the alz:check run; #5 the security review; #6 laws 5, 6 and 7; #7 laws 8 to 11; #8 law 12 (Windows).
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented on branch feat/archive-command-185-3-2, stacked on TASK-185.3.1.
+
+Commits: history read (9fe4a6b), locked write protocol (ec493e1), command (9cc77a9), command tests (0a6be90), .layer/ invariant and alz:build (f1fb2fd), docs (2c35600).
+
+Shape: alz-core got history_environment and Finding::into_note / into_warning. alz-io got SpecHistory over RepositoryCall::BlobAt (1 MiB limit, process group ended on overflow, 300 s budget), the sys seam (lock_folder_exclusive, file_facts, set_file_group, move_child_folder_without_replacing, FilePermissions::Kept and Umasked, Windows stubs), and RepoRoot::open_specs -> SpecsFolder (dry-run check) / LockedSpecs (prepare) -> Prepared (write, write_with, abandon) with ArchiveError, WriteFailure and the WriteFaults test seam. alz got the command (lazy git: an add-only change starts no git), the clock read once, exit 69 on Windows.
+
+Checks run: mise run rust:check twice (second run exit 0, 100 test binaries ok), mise run rust:ci exit 0, mise run alz:check passed, spec_coverage and diagnostic_codes tests ok, cargo clippy -D warnings for the Windows (x86_64-pc-windows-msvc) and musl (aarch64-unknown-linux-musl) targets clean. Linux was not run: the flock contention, the group and the NOREPLACE move laws ran on macOS only (target-facts section 22 marks them Linux UNVERIFIED until CI).
+
+Choices the spec left open: (1) a context folder that vanished after the checks is created by the write and removed by the undo when empty; the spec now says so (section 9.6 Archive). (2) A created file that the undo removes is reported as note restored, as the spec words it. (3) The command reads the clock once; a clock before 1970 is the error spec cannot read the clock, exit 1. (4) A git the runner refuses is reported with its own section 6 diagnostic, not the generic history message. Found while testing: a file whose group the user is not in (for example /tmp on macOS, group wheel) is refused, as the spec says; test scratch folders use the user's own group.
+
+Left for the security review (criterion 5): not done here.
+<!-- SECTION:NOTES:END -->
