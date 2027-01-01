@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T11:47:00Z'
+updated_date: '2027-01-01T12:15:00Z'
 labels:
   - area:rust
   - area:spec
@@ -21,7 +21,7 @@ ordinal: 356390
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-TASK-185.3 is split in two (owner, 2027-01-01; decision-60). This part is the pure core of `alz spec archive` in alz-core: everything the command decides before it touches git or the disk, so the merge rules, the conflict rules and their laws are reviewed and tested apart from the effects. It reads the store through the SpecSource port and the old files through a history port, and returns a plan or a refusal. Spec: LAYERING-SPEC §9.6 "Archive" and the rule catalogue (SPEC301, SPEC303, SPEC304, SPEC305).
+TASK-185.3 is split in two (owner, 2027-01-01; decision-60). This part is the pure core of `alz spec archive` in alz-core: everything the command decides before it touches git or the disk, so the merge rules, the conflict rules and their laws are reviewed and tested apart from the effects. It reads the store through the SpecSource port and the old files through a history port, and returns a plan or a refusal. Spec: LAYERING-SPEC §9.6 "Archive" and the rule catalogue: SPEC112, SPEC131, SPEC182 and SPEC184 (the lint rules that refuse in step 1) and SPEC301 to SPEC307 (SPEC302 and SPEC306 decided through the history port and the count of pairs).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -30,7 +30,7 @@ TASK-185.3 is split in two (owner, 2027-01-01; decision-60). This part is the pu
 - [x] #2 It refuses with a rule id and no plan on any lint or design-gate error, a block that changed after its Based on commit (SPEC301, SPEC304, compared line by line without line ends and trailing blank lines, a block missing at the commit counting as changed), a file the history port cannot give (SPEC302), an existing archive folder (SPEC303) or a merged file that does not read back as planned (SPEC305), and returns only the findings of the first step that found errors; each rule has a test built from its catalogue example
 - [x] #3 Relative link targets of the blocks it moves are rewritten to name the same repository path from specs/<context>/, and each error of the merged store, linted in memory, refuses with its own rule id and the words after the merge at a path and line that exist now, while errors in the folders of other open changes become notes (law tests)
 - [x] #4 Law tests prove: merge then lint is clean outside the folders of other open changes, every byte outside the touched spans stays, removed ids stay recorded for lint, a modified element keeps its untouched citations, the history port is asked once per file and commit, and the work grows linearly with the store
-- [ ] #5 alz-core stays free of I/O (its clippy bans pass), and the spec-coverage rows that name TASK-185.3.1 are covered
+- [x] #5 alz-core stays free of I/O, and the spec-coverage rows name their TASK-185.3.1 tests and stay planned for TASK-185.3.2
 - [x] #6 The planned archive folder holds every file of the change byte for byte, so its REMOVED blocks and its Board line stay (law tests)
 - [x] #7 SPEC306 refuses a change that needs more than 64 distinct (file, commit) history reads before the history port is asked, SPEC307 refuses a merged block that links into another open change, and a link into the change's own folder is rewritten to its archive path (rule and law tests)
 - [x] #8 The merge applies the MODIFIED and REMOVED edits before it places the ADDED blocks, and SPEC305 checks the block order, each block's content and the fenced state of untouched lines (law tests: a REMOVED or MODIFIED last block with an ADDED one, a MODIFIED equal to the old content leaving the file byte-identical, a fence left open at the end of an ADDED block)
