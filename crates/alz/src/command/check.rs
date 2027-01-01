@@ -6,6 +6,7 @@
 //! (§9.4), as an error, unless `--skip-identity` is passed. With `--lock-only` it compares the
 //! repository with `layer.lock` alone and reads no layer outside the repository ([`lock_only`]).
 
+mod docs;
 mod lock_only;
 
 use std::io::{self, Write};
@@ -14,7 +15,7 @@ use alz_core::identity::Command as IdentityCommand;
 use alz_core::render::write_plan::{Change, WritePlan, gitattributes_path};
 use alz_core::{Code, Diagnostic, Diagnostics, Message, Stripped, Where};
 
-use crate::cli::CheckArgs;
+use crate::cli::{CheckArgs, CheckCommand};
 use crate::command::Surroundings;
 use crate::command::account::hint::{allow_note, names_an_account};
 use crate::command::build::collision_diagnostics;
@@ -52,11 +53,12 @@ pub fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> u8 {
-    match CheckMode::from(args) {
-        CheckMode::Rebuild { skip_identity } => {
+    match (&args.command, CheckMode::from(args)) {
+        (Some(CheckCommand::Docs), _) => docs::run(surroundings, stdout, stderr),
+        (None, CheckMode::Rebuild { skip_identity }) => {
             rebuild(skip_identity, surroundings, stdout, stderr)
         }
-        CheckMode::LockOnly => lock_only::run(surroundings, stdout, stderr),
+        (None, CheckMode::LockOnly) => lock_only::run(surroundings, stdout, stderr),
     }
 }
 

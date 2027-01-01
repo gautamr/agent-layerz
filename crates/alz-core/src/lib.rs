@@ -10,6 +10,7 @@ pub mod adopt;
 pub mod cache;
 mod calendar;
 mod diagnostic;
+pub mod docs_check;
 pub mod doctor;
 pub mod env;
 pub mod explain;

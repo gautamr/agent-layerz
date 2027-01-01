@@ -231,6 +231,10 @@ pub enum Code {
     /// A line that Claude printed on its standard error, or as text that is not JSON, during
     /// `alz ls --live` (§10.3).
     Claude,
+    /// A finding of the documentation check, an allow entry that keeps no finding back, a file
+    /// or folder it cannot read, or a manifest without `docs` for `alz check docs` (§9.5,
+    /// §10.3).
+    Docs,
     /// A finding of a spec command (§9.6 "Findings"), or a spec store file or folder it cannot
     /// read.
     Spec,
@@ -321,6 +325,7 @@ impl Code {
             Self::Unresolved => "unresolved",
             Self::Adopt => "adopt",
             Self::Claude => "claude",
+            Self::Docs => "docs",
             Self::Spec => "spec",
         }
     }
