@@ -5,6 +5,7 @@
 //! The parsed model (`model`) is what `alz spec trace` and `alz spec archive` reuse.
 
 mod architecture_file;
+mod archive;
 mod blocks;
 mod citation;
 mod cross;
@@ -38,6 +39,10 @@ mod survey;
 #[cfg(test)]
 mod tests;
 
+pub use archive::{
+    ArchiveError, ArchivePlan, AtCommit, FilePlan, FolderMove, History, HistoryFailure, LivingFile,
+    LivingKind, Why, archive,
+};
 pub use finding::{Finding, Problem};
 pub use lint::{LintError, LintOptions, Report, Scope, lint};
 pub use names::{
