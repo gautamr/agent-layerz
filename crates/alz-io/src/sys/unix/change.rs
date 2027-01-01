@@ -1,6 +1,7 @@
 //! Changing the file system, relative to a folder handle.
 
 use std::ffi::OsStr;
+use std::fs::File;
 
 use rustix::fs::{self, AtFlags, Mode, RenameFlags};
 use rustix::io::Errno;
@@ -16,11 +17,45 @@ const fn folder_mode(permissions: FolderPermissions) -> Mode {
     }
 }
 
-const fn file_mode(permissions: FilePermissions) -> Mode {
+/// The permission bits, the set-user-id, set-group-id and sticky bits, by the flag that names each. A
+/// table, not a conversion, because the raw type of a mode is `u16` on macOS and `u32` on Linux.
+const MODE_BITS: [(u16, Mode); 12] = [
+    (0o4000, Mode::SUID),
+    (0o2000, Mode::SGID),
+    (0o1000, Mode::SVTX),
+    (0o0400, Mode::RUSR),
+    (0o0200, Mode::WUSR),
+    (0o0100, Mode::XUSR),
+    (0o0040, Mode::RGRP),
+    (0o0020, Mode::WGRP),
+    (0o0010, Mode::XGRP),
+    (0o0004, Mode::ROTH),
+    (0o0002, Mode::WOTH),
+    (0o0001, Mode::XOTH),
+];
+
+/// The mode of permission bits `bits`.
+pub(super) fn bits_mode(bits: u16) -> Mode {
+    MODE_BITS
+        .iter()
+        .filter(|(bit, _)| bits & bit != 0)
+        .fold(Mode::empty(), |mode, (_, flag)| mode | *flag)
+}
+
+/// The permission bits of `mode`, with the set-user-id, set-group-id and sticky bits.
+pub(super) fn mode_bits(mode: Mode) -> u16 {
+    MODE_BITS
+        .iter()
+        .filter(|(_, flag)| mode.contains(*flag))
+        .fold(0, |bits, (bit, _)| bits | bit)
+}
+
+fn file_mode(permissions: FilePermissions) -> Mode {
     match permissions {
         FilePermissions::OwnerOnly => Mode::RUSR.union(Mode::WUSR),
         FilePermissions::Shared => Mode::from_raw_mode(0o644),
         FilePermissions::SharedExecutable => Mode::from_raw_mode(0o755),
+        FilePermissions::Kept(bits) | FilePermissions::Umasked(bits) => bits_mode(bits),
     }
 }
 
@@ -54,7 +89,8 @@ pub(crate) fn ensure_child_folder(
     }
 }
 
-/// Sets the permissions of an open file, whatever the umask is (`fchmod`).
+/// Sets the permissions of an open file, whatever the umask is (`fchmod`). A
+/// [`FilePermissions::Umasked`] file keeps what the system gave it when it was created.
 ///
 /// # Errors
 ///
@@ -63,7 +99,25 @@ pub(crate) fn set_file_permissions(
     handle: &Handle,
     permissions: FilePermissions,
 ) -> Result<(), Fault> {
-    fs::fchmod(handle, file_mode(permissions)).map_err(Fault::from)
+    match permissions {
+        FilePermissions::Umasked(_) => Ok(()),
+        FilePermissions::OwnerOnly
+        | FilePermissions::Shared
+        | FilePermissions::SharedExecutable
+        | FilePermissions::Kept(_) => {
+            fs::fchmod(handle, file_mode(permissions)).map_err(Fault::from)
+        }
+    }
+}
+
+/// Gives the open file the group `group` (`fchown` with the owner left as it is).
+///
+/// # Errors
+///
+/// The failure of the system, `EPERM` for a group the user is not in.
+pub(crate) fn set_file_group(handle: &Handle, group: u32) -> Result<(), Fault> {
+    let file = File::from(handle.try_clone()?);
+    std::os::unix::fs::fchown(&file, None, Some(group)).map_err(Fault::from)
 }
 
 /// Removes the file or link `name` in `parent`; a link is removed as a link.
@@ -122,6 +176,28 @@ pub(crate) fn rename_child_without_replacing(
     .map_err(Fault::from)
 }
 
+/// Moves the folder `from` in `from_parent` to `to` in `to_parent`, and never replaces a folder that
+/// holds anything: as [`rename_child_without_replacing`], across two folders.
+///
+/// # Errors
+///
+/// The failure of the system: `EEXIST` or `ENOTEMPTY` for a name that is taken.
+pub(crate) fn move_child_folder_without_replacing(
+    from_parent: &Handle,
+    from: impl AsRef<OsStr>,
+    to_parent: &Handle,
+    to: impl AsRef<OsStr>,
+) -> Result<(), Fault> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    match fs::renameat_with(from_parent, from, to_parent, to, RenameFlags::NOREPLACE) {
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
+            fs::renameat(from_parent, from, to_parent, to)
+        }
+        other => other,
+    }
+    .map_err(Fault::from)
+}
+
 /// Gives the file `from` in `from_folder` a second name `to` in `to_folder`, which fails when
 /// anything is there already, a link included (`link`).
 ///
@@ -149,7 +225,7 @@ mod tests {
     use alz_test_support::ScratchDir;
     use rustix::fs::{self, Mode, OFlags};
 
-    use super::rename_child_without_replacing;
+    use super::{move_child_folder_without_replacing, rename_child_without_replacing};
     use crate::sys::Handle;
 
     /// A handle on the scratch folder, to move folders below.
@@ -191,5 +267,31 @@ mod tests {
         );
         rename_child_without_replacing(&root, "from", "free").expect("moved");
         assert_eq!(scratch.read_text("free/a").expect("moved"), "new");
+    }
+
+    /// Spec §9.6 "Archive": the change's folder moves from `specs/changes/` into `specs/archive/`
+    /// across two folders, and never replaces a folder that holds anything.
+    #[test]
+    fn a_folder_moves_across_two_folders_and_never_replaces_one_that_holds_files() {
+        let scratch = ScratchDir::new().expect("a scratch folder");
+        scratch.make_dirs("changes/id").expect("made");
+        scratch.write("changes/id/a", "new").expect("written");
+        scratch.make_dirs("archive/taken").expect("made");
+        scratch.write("archive/taken/a", "old").expect("written");
+        let open = |name: &str| -> Handle {
+            fs::open(
+                scratch.join(name),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .expect("opened")
+        };
+        let (changes, archive) = (open("changes"), open("archive"));
+        assert!(move_child_folder_without_replacing(&changes, "id", &archive, "taken").is_err());
+        assert_eq!(scratch.read_text("changes/id/a").expect("kept"), "new");
+        assert_eq!(scratch.read_text("archive/taken/a").expect("kept"), "old");
+        move_child_folder_without_replacing(&changes, "id", &archive, "free").expect("moved");
+        assert_eq!(scratch.read_text("archive/free/a").expect("moved"), "new");
+        assert!(!scratch.exists("changes/id"));
     }
 }

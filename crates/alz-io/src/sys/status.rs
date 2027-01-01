@@ -12,7 +12,7 @@ pub(crate) struct FileId {
 
 impl FileId {
     /// The id of the entry at `index` on `volume`.
-    pub(super) const fn new(volume: i128, index: i128) -> Self {
+    pub(crate) const fn new(volume: i128, index: i128) -> Self {
         Self { volume, index }
     }
 }

@@ -5,9 +5,9 @@ use std::path::Path;
 
 use rustix::fs::{self, Mode, OFlags};
 
-use crate::sys::Wait;
 use crate::sys::unix::fault::Fault;
 use crate::sys::unix::handle::Handle;
+use crate::sys::{FilePermissions, Wait};
 
 /// A folder, never through a link at its last name.
 const FOLDER: OFlags = OFlags::RDONLY
@@ -101,11 +101,32 @@ pub(crate) fn open_child_file(
 ///
 /// The failure of the system: `EEXIST` when anything is at the name.
 pub(crate) fn create_child_file(parent: &Handle, name: impl AsRef<OsStr>) -> Result<Handle, Fault> {
+    create_child_file_as(parent, name, FilePermissions::OwnerOnly)
+}
+
+/// [`create_child_file`] where a [`FilePermissions::Umasked`] file is created with its bits, which
+/// the system narrows by the umask, and any other permissions start as `0600`.
+///
+/// # Errors
+///
+/// The failure of the system: `EEXIST` when anything is at the name.
+pub(crate) fn create_child_file_as(
+    parent: &Handle,
+    name: impl AsRef<OsStr>,
+    permissions: FilePermissions,
+) -> Result<Handle, Fault> {
+    let mode = match permissions {
+        FilePermissions::Umasked(bits) => crate::sys::unix::change::bits_mode(bits),
+        FilePermissions::OwnerOnly
+        | FilePermissions::Shared
+        | FilePermissions::SharedExecutable
+        | FilePermissions::Kept(_) => Mode::RUSR | Mode::WUSR,
+    };
     fs::openat(
         parent,
         name.as_ref(),
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::RUSR | Mode::WUSR,
+        mode,
     )
     .map_err(Fault::from)
 }

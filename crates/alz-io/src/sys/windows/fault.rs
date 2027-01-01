@@ -30,6 +30,15 @@ impl Fault {
         Self(Cause::Unsupported(Unsupported))
     }
 
+    /// Whether the failure is a lock held by another process: never, no lock can be taken.
+    #[expect(
+        clippy::unused_self,
+        reason = "the platform seam has one signature: no lock can be taken on Windows"
+    )]
+    pub(crate) const fn is_busy(&self) -> bool {
+        false
+    }
+
     /// What the failure was, as far as a capability decides on it.
     pub(crate) fn kind(&self) -> FaultKind {
         match &self.0 {

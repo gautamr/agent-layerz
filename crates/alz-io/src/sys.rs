@@ -18,6 +18,7 @@
 //!   run. The native port (decision-46, phase 2) replaces that module primitive by primitive.
 
 mod fault_kind;
+mod file_facts;
 mod kind;
 mod listed_entry;
 mod permissions;
@@ -37,6 +38,7 @@ use windows as platform;
 compile_error!("alz-io supports Unix and Windows only (decision-25, decision-46)");
 
 pub(crate) use fault_kind::FaultKind;
+pub(crate) use file_facts::FileFacts;
 pub(crate) use kind::EntryKind;
 pub(crate) use listed_entry::ListedEntry;
 pub(crate) use permissions::{FilePermissions, FolderPermissions, Wait};
@@ -44,13 +46,14 @@ pub(crate) use status::{FileId, Status};
 
 pub use platform::Fault;
 pub(crate) use platform::{
-    Handle, Listing, Process, Settings, child_status, create_child_file, create_child_folder,
-    discard_type_ahead, duplicate, effective_user, end_current_group, ensure_child_folder,
-    input_is_terminal, into_file, is_effective_user, is_executable_file, link_child, list_folder,
-    one_terminal, open_child_file, open_child_folder, open_folder_path,
-    open_folder_path_without_final_link, open_root_folder, os_str_bytes, os_string_from_bytes,
-    parent_id, path_status, read_child_link, read_some, remove_child_folder, remove_tree,
-    rename_child, rename_child_without_replacing, same_folder, set_file_permissions,
-    spawn_in_own_group, spawn_session_supervisor, start_new_session, status_of, terminating_signal,
-    unlink_child,
+    Handle, Listing, Process, Settings, child_status, create_child_file, create_child_file_as,
+    create_child_folder, discard_type_ahead, duplicate, effective_groups, effective_user,
+    end_current_group, ensure_child_folder, file_facts, input_is_terminal, into_file,
+    is_effective_user, is_executable_file, link_child, list_folder, lock_folder_exclusive,
+    move_child_folder_without_replacing, one_terminal, open_child_file, open_child_folder,
+    open_folder_path, open_folder_path_without_final_link, open_root_folder, os_str_bytes,
+    os_string_from_bytes, parent_id, path_status, read_child_link, read_some, remove_child_folder,
+    remove_tree, rename_child, rename_child_without_replacing, same_folder, set_file_group,
+    set_file_permissions, spawn_in_own_group, spawn_session_supervisor, start_new_session,
+    status_of, terminating_signal, unlink_child,
 };

@@ -4,12 +4,15 @@
 //! outside the root.
 
 mod adopt;
+mod archive;
+mod archive_error;
 mod create;
 mod error;
 mod git_config;
 mod list;
 mod probe;
 mod spec;
+mod specs_folder;
 mod write;
 
 use std::collections::BTreeSet;
@@ -32,9 +35,12 @@ use crate::resolve::folders::account_folders;
 use crate::sys::same_folder;
 
 pub use adopt::AdoptionBasis;
+pub use archive::{Prepared, Undone, WriteFailure, WriteFaults, WriteStep};
+pub use archive_error::ArchiveError;
 pub use error::RepoError;
 pub use git_config::{Changed, GitConfigSeal};
 pub use spec::SpecReader;
+pub use specs_folder::{LockedSpecs, SpecsFolder};
 pub use write::Applied;
 
 /// A repository's root folder, opened by the component walk. It reads and writes below itself

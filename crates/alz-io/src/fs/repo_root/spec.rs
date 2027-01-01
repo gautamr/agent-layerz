@@ -30,12 +30,41 @@ const NAME_LIMIT: usize = 255;
 /// The spec store of a repository, read through its root capability.
 #[derive(Debug)]
 pub struct SpecReader<'a> {
+    /// The repository root, or the `specs/` folder when `inside_specs` says so.
     root: &'a Handle,
+    inside_specs: bool,
 }
 
 impl<'a> SpecReader<'a> {
     pub(super) const fn new(root: &'a Handle) -> Self {
-        Self { root }
+        Self {
+            root,
+            inside_specs: false,
+        }
+    }
+
+    /// A reader whose folders are all opened from the handle of `specs/`, which a run of
+    /// `alz spec archive` holds locked: a path of the store, which starts with `specs/`, is read
+    /// below that handle and never from the repository root again.
+    pub(super) const fn below_specs(specs: &'a Handle) -> Self {
+        Self {
+            root: specs,
+            inside_specs: true,
+        }
+    }
+
+    /// The components of `path` below the handle this reader opens from, or none when the path lies
+    /// outside `specs/` for a reader that reads only below it.
+    fn below<'p>(&self, path: &'p SafeRelPath) -> Option<Vec<&'p str>> {
+        let segments: Vec<&str> = path.segments().collect();
+        if self.inside_specs {
+            segments
+                .split_first()
+                .filter(|(first, _)| **first == "specs")
+                .map(|(_, rest)| rest.to_vec())
+        } else {
+            Some(segments)
+        }
     }
 }
 
@@ -68,7 +97,10 @@ fn stopped(observed: &Observed) -> SpecKind {
 impl SpecSource for SpecReader<'_> {
     fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
         let io_failure = |source: io::Error| failure(folder.as_str(), &source);
-        let handle = match folder_at(self.root, folder.segments()).map_err(io_failure)? {
+        let Some(segments) = self.below(folder) else {
+            return Ok(Listing::Missing);
+        };
+        let handle = match folder_at(self.root, segments).map_err(io_failure)? {
             Below::Folder(handle) => handle,
             Below::Stop(Observed::Absent) => return Ok(Listing::Missing),
             Below::Stop(other) => return Ok(Listing::NotAFolder(stopped(&other))),
@@ -101,7 +133,9 @@ impl SpecSource for SpecReader<'_> {
 
     fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
         let io_failure = |source: io::Error| failure(file.as_str(), &source);
-        let segments: Vec<&str> = file.segments().collect();
+        let Some(segments) = self.below(file) else {
+            return Ok(Contents::Missing);
+        };
         let Some((name, parents)) = segments.split_last() else {
             return Ok(Contents::Missing);
         };
@@ -146,7 +180,9 @@ impl SpecSource for SpecReader<'_> {
 
     fn look(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
         let io_failure = |source: io::Error| failure(path.as_str(), &source);
-        let segments: Vec<&str> = path.segments().collect();
+        let Some(segments) = self.below(path) else {
+            return Ok(Presence::Absent);
+        };
         let Some((name, parents)) = segments.split_last() else {
             return Ok(Presence::Absent);
         };

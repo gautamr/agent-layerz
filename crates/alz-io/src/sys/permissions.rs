@@ -10,9 +10,20 @@ pub(crate) enum FilePermissions {
     Shared,
     /// As [`Shared`](Self::Shared), and executable.
     SharedExecutable,
+    /// These permission bits (`rwxrwxrwx`, nothing above): what a rewritten file keeps of the one
+    /// it replaces.
+    Kept(u16),
+    /// These permission bits, less the umask, as the system gives a new file: a file that is
+    /// created, not rewritten.
+    Umasked(u16),
 }
 
 impl FilePermissions {
+    /// The permission bits of `mode` without the set-user-id, set-group-id and sticky bits.
+    pub(crate) const fn kept(mode: u16) -> Self {
+        Self::Kept(mode & 0o777)
+    }
+
     /// The permissions of a generated file: executable or not.
     pub(crate) const fn shared(executable: bool) -> Self {
         if executable {

@@ -1,0 +1,676 @@
+//! The write protocol of `alz spec archive` (spec §9.6 "Archive", "a run that writes"; decision-60):
+//! the lock on `specs/`, the checks before the first write, the write in path order with the
+//! re-check before each rename, the folder move last, and the undo of a failed write. Every run is
+//! in a scratch folder with a fake `HOME`; the plan is the real one, made by `alz-core` from the
+//! store the locked handle reads, and nothing is mocked but the history, which an add-only change
+//! never asks.
+
+// The tests sit in a `mod tests` so that `clippy::tests_outside_test_module` holds for this file
+// as for every other one.
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::{Path, PathBuf};
+
+    use alz_core::UtcDay;
+    use alz_core::env::EnvVars;
+    use alz_core::path::AbsolutePath;
+    use alz_core::spec::{
+        ArchivePlan, AtCommit, CommitId, History, HistoryFailure, KebabName, LivingFile, archive,
+    };
+    use alz_io::{ArchiveError, EnvSnapshot, RepoRoot, WriteStep};
+    use alz_test_support::{Entry, ScratchDir, TreeFile, copy_tree, read_tree, snapshot};
+
+    /// A history that no add-only change asks.
+    struct NoHistory;
+
+    impl History for NoHistory {
+        fn file_at(
+            &mut self,
+            _commit: &CommitId,
+            _file: &LivingFile,
+        ) -> Result<AtCommit, HistoryFailure> {
+            Err(HistoryFailure::GitMissing)
+        }
+    }
+
+    const ORDERS: &str = "specs/orders/spec.md";
+    const ARCHITECTURE: &str = "specs/orders/architecture.md";
+    const RETURNS: &str = "specs/returns/spec.md";
+
+    struct World {
+        scratch: ScratchDir,
+        base: PathBuf,
+        repository: RepoRoot,
+    }
+
+    fn day() -> UtcDay {
+        UtcDay::from_unix_seconds(1_800_000_000).expect("a day")
+    }
+
+    fn change() -> KebabName {
+        KebabName::try_from("refunds").expect("a change id")
+    }
+
+    const RETURN_BLOCK: &str = "\n### REQ-RET-001 Return window\nWhen a return is requested, the system shall accept it within 30 days.\n\nScenario: Accept a return\n  Given a delivered order\n  When a return is requested\n  Then it is accepted\n";
+
+    impl World {
+        /// The clean fixture store, as `repo`, with a fake home.
+        fn new() -> Self {
+            let scratch = ScratchDir::new().expect("a scratch directory");
+            let base = scratch.real_path().expect("a real path");
+            scratch.make_dirs("home").expect("made");
+            scratch.make_dirs("outside").expect("made");
+            let fixture =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/spec-lint/clean");
+            copy_tree(&fixture, &base.join("repo")).expect("the fixture is copied");
+            let repository = Self::open(&base);
+            Self {
+                scratch,
+                base,
+                repository,
+            }
+        }
+
+        fn open(base: &Path) -> RepoRoot {
+            let env = EnvSnapshot::from_vars(
+                std::iter::once((OsString::from("HOME"), base.join("home").into_os_string()))
+                    .collect::<EnvVars>(),
+            );
+            let at = AbsolutePath::try_from(base.join("repo").to_str().expect("text"))
+                .expect("absolute");
+            RepoRoot::at(&env, &at).expect("the repository opens")
+        }
+
+        /// The change also adds a requirement to a context that has no spec yet, so that a file
+        /// and its folder are created.
+        fn with_a_new_context(&self) {
+            self.edit(
+                "specs/README.md",
+                "Open questions",
+                "| returns | RET | returns/spec.md | domain-expert |\n\nOpen questions",
+            );
+            self.edit(
+                "specs/README.md",
+                "| payments | PAY | payments/spec.md | domain-expert |\n\n| returns",
+                "| payments | PAY | payments/spec.md | domain-expert |\n| returns",
+            );
+            self.edit(
+                "specs/changes/refunds/proposal.md",
+                "Contexts: ORD.",
+                "Contexts: ORD, RET.",
+            );
+            self.edit(
+                "specs/changes/refunds/design.md",
+                "Addresses: REQ-ORD-002\n",
+                "Addresses: REQ-ORD-002, REQ-RET-001\n",
+            );
+            self.scratch.make_dirs("repo/specs/returns").expect("made");
+            let deltas = self.text("specs/changes/refunds/deltas.md");
+            self.put(
+                "specs/changes/refunds/deltas.md",
+                &format!("{deltas}{RETURN_BLOCK}"),
+            );
+        }
+
+        fn put(&self, path: &str, text: &str) {
+            self.scratch
+                .write(format!("repo/{path}"), text)
+                .expect("written");
+        }
+
+        fn text(&self, path: &str) -> String {
+            self.scratch
+                .read_text(format!("repo/{path}"))
+                .expect("read")
+        }
+
+        fn edit(&self, path: &str, from: &str, to: &str) {
+            let text = self.text(path);
+            assert!(text.contains(from), "{path} holds {from:?}");
+            self.put(path, &text.replace(from, to));
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            self.scratch.exists(format!("repo/{path}"))
+        }
+
+        fn tree(&self) -> (BTreeMap<String, TreeFile>, BTreeMap<String, Entry>) {
+            let root = self.base.join("repo");
+            (
+                read_tree(&root).expect("a tree"),
+                snapshot(&root).expect("a snapshot"),
+            )
+        }
+
+        fn plan(&self) -> ArchivePlan {
+            let specs = self
+                .repository
+                .open_specs()
+                .expect("opens")
+                .expect("specs exists");
+            archive(&mut specs.reader(), &mut NoHistory, &change(), day()).expect("a plan")
+        }
+    }
+
+    fn name_of(plan: &ArchivePlan) -> String {
+        plan.target().as_str().to_owned()
+    }
+
+    fn lock_and_prepare<'a>(
+        specs: &'a alz_io::LockedSpecs,
+        plan: &ArchivePlan,
+    ) -> Result<alz_io::Prepared<'a>, ArchiveError> {
+        specs.prepare(plan)
+    }
+
+    fn locked(world: &World) -> alz_io::LockedSpecs {
+        world
+            .repository
+            .open_specs()
+            .expect("opens")
+            .expect("specs exists")
+            .lock()
+            .expect("locked")
+    }
+
+    /// Spec §9.6 "Archive": the files are rewritten in path order, the change's folder moves to
+    /// `specs/archive/<day>-<id>/` last, and what was written is what the plan says.
+    #[test]
+    fn a_plan_is_written_and_the_change_folder_moves_last() {
+        let world = World::new();
+        world.with_a_new_context();
+        let plan = world.plan();
+        let specs = locked(&world);
+        let prepared = lock_and_prepare(&specs, &plan).expect("checked");
+        prepared.write(&plan).expect("written");
+        for file in plan.files() {
+            assert_eq!(
+                world.text(&file.file().path_text()),
+                file.after(),
+                "{}",
+                file.file()
+            );
+        }
+        assert!(!world.exists("specs/changes/refunds"));
+        assert!(world.exists(&format!("specs/archive/{}/deltas.md", name_of(&plan))));
+        assert!(world.exists(RETURNS));
+        // A created file is 0644 less the umask: never more.
+        let mode = world
+            .scratch
+            .mode(format!("repo/{RETURNS}"))
+            .expect("a mode")
+            & 0o777;
+        assert_eq!(mode & !0o644, 0, "{mode:o}");
+        assert_eq!(mode & 0o600, 0o600, "{mode:o}");
+    }
+
+    /// Spec §9.6 "Archive": a rewritten file keeps its permission bits, so a private file stays
+    /// private.
+    #[test]
+    fn a_rewritten_file_keeps_its_permission_bits() {
+        let world = World::new();
+        world
+            .scratch
+            .set_mode(format!("repo/{ORDERS}"), 0o600)
+            .expect("mode");
+        world
+            .scratch
+            .set_mode(format!("repo/{ARCHITECTURE}"), 0o664)
+            .expect("mode");
+        let plan = world.plan();
+        let specs = locked(&world);
+        lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write(&plan)
+            .expect("written");
+        let mode =
+            |path: &str| world.scratch.mode(format!("repo/{path}")).expect("a mode") & 0o7777;
+        assert_eq!(mode(ORDERS), 0o600);
+        assert_eq!(mode(ARCHITECTURE), 0o664);
+    }
+
+    /// Spec §9.6 "Archive" (R1): a file of a group the user is in other than the effective one keeps
+    /// that group and its mode, because the new file is given the old one's group.
+    #[test]
+    fn a_rewritten_file_keeps_a_supplementary_group_and_its_mode() {
+        let world = World::new();
+        let effective = id_output("-g");
+        let supplementary = id_output("-G")
+            .split_whitespace()
+            .filter_map(|group| group.parse::<u32>().ok())
+            .find(|group| Some(*group) != effective.trim().parse::<u32>().ok());
+        let Some(group) = supplementary else {
+            eprintln!("skipped: the user is in no group other than the effective one");
+            return;
+        };
+        let path = world.base.join("repo").join(ORDERS);
+        if std::os::unix::fs::chown(&path, None, Some(group)).is_err() {
+            eprintln!("skipped: the user may not give a file the group {group}");
+            return;
+        }
+        world
+            .scratch
+            .set_mode(format!("repo/{ORDERS}"), 0o640)
+            .expect("mode");
+        let plan = world.plan();
+        let specs = locked(&world);
+        lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write(&plan)
+            .expect("written");
+        let metadata = std::fs::metadata(&path).expect("metadata");
+        assert_eq!(metadata.gid(), group);
+        assert_eq!(metadata.permissions().mode() & 0o7777, 0o640);
+    }
+
+    fn id_output(flag: &str) -> String {
+        let output = std::process::Command::new("id")
+            .arg(flag)
+            .output()
+            .expect("id runs");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// Spec §9.6 "Archive": a check that fails writes nothing. A file changed since it was read,
+    /// a file of a second hard link and a change file that changed each leave the whole tree
+    /// as it was.
+    #[test]
+    fn a_failed_check_writes_nothing() {
+        // A file edited after the plan was made.
+        let world = World::new();
+        let plan = world.plan();
+        world.edit(ORDERS, "receipt", "invoice");
+        let before = world.tree();
+        let specs = locked(&world);
+        let refused = lock_and_prepare(&specs, &plan).expect_err("refused");
+        assert!(
+            matches!(&refused, ArchiveError::Changed { path } if path == ORDERS),
+            "{refused:?}"
+        );
+        assert_eq!(world.tree(), before);
+        drop(specs);
+
+        // A second hard link to a file the plan rewrites.
+        let world = World::new();
+        let plan = world.plan();
+        std::fs::hard_link(
+            world.base.join("repo").join(ORDERS),
+            world.base.join("outside/other-name"),
+        )
+        .expect("linked");
+        let before = world.tree();
+        let specs = locked(&world);
+        let refused = lock_and_prepare(&specs, &plan).expect_err("refused");
+        assert!(
+            matches!(&refused, ArchiveError::Linked { path } if path == ORDERS),
+            "{refused:?}"
+        );
+        assert_eq!(world.tree(), before);
+        drop(specs);
+
+        // A file of the change's folder that changed.
+        let world = World::new();
+        let plan = world.plan();
+        world.edit("specs/changes/refunds/proposal.md", "Why", "Because");
+        let before = world.tree();
+        let specs = locked(&world);
+        let refused = lock_and_prepare(&specs, &plan).expect_err("refused");
+        assert!(
+            matches!(&refused, ArchiveError::Changed { path } if path == "specs/changes/refunds/proposal.md"),
+            "{refused:?}"
+        );
+        assert_eq!(world.tree(), before);
+    }
+
+    /// Spec §9.6 "Archive": a file that is created is created where nothing is, and the archive
+    /// folder is not there yet; either appearing after the plan refuses the run.
+    #[test]
+    fn a_file_or_an_archive_folder_that_appeared_after_the_plan_refuses() {
+        let world = World::new();
+        world.with_a_new_context();
+        let plan = world.plan();
+        world.put(RETURNS, "someone wrote this\n");
+        let before = world.tree();
+        let specs = locked(&world);
+        assert!(matches!(
+            lock_and_prepare(&specs, &plan),
+            Err(ArchiveError::Changed { path }) if path == RETURNS
+        ));
+        assert_eq!(world.tree(), before);
+        drop(specs);
+
+        let world = World::new();
+        let plan = world.plan();
+        world
+            .scratch
+            .make_dirs(format!("repo/specs/archive/{}", name_of(&plan)))
+            .expect("made");
+        let before = world.tree();
+        let specs = locked(&world);
+        assert!(matches!(
+            lock_and_prepare(&specs, &plan),
+            Err(ArchiveError::Changed { .. })
+        ));
+        assert_eq!(world.tree(), before);
+    }
+
+    /// Spec §9.4 "Links", §9.6 "Archive": nothing is written through a link. A link at
+    /// `specs/archive` and a link in place of a context folder are refused, and the folder the
+    /// link names is not touched.
+    #[test]
+    fn nothing_is_written_through_a_link() {
+        let world = World::new();
+        let plan = world.plan();
+        world
+            .scratch
+            .make_link("repo/specs/archive", "../../outside")
+            .expect("linked");
+        let specs = locked(&world);
+        assert!(lock_and_prepare(&specs, &plan).is_err());
+        assert_eq!(world.scratch.list("outside").len(), 0);
+        drop(specs);
+
+        let world = World::new();
+        let plan = world.plan();
+        world
+            .scratch
+            .rename("repo/specs/orders", "outside/orders")
+            .expect("moved");
+        world
+            .scratch
+            .make_link("repo/specs/orders", "../../outside/orders")
+            .expect("linked");
+        let outside = world.base.join("outside/orders/spec.md");
+        let kept = std::fs::read(&outside).expect("read");
+        let specs = locked(&world);
+        assert!(matches!(
+            lock_and_prepare(&specs, &plan),
+            Err(ArchiveError::Changed { .. })
+        ));
+        assert_eq!(std::fs::read(&outside).expect("read"), kept);
+    }
+
+    /// Spec §9.6 "Archive": every folder is opened from the locked handle of `specs/`, so a
+    /// `specs` that is swapped for a link after the lock is not followed: the writes go where the
+    /// lock is, and the folder the link names is not touched.
+    #[test]
+    fn a_specs_folder_swapped_after_the_lock_is_not_followed() {
+        let world = World::new();
+        let plan = world.plan();
+        let specs = locked(&world);
+        world
+            .scratch
+            .rename("repo/specs", "outside/specs-moved")
+            .expect("moved");
+        world
+            .scratch
+            .make_dirs("outside/decoy/orders")
+            .expect("made");
+        world
+            .scratch
+            .make_link("repo/specs", "../outside/decoy")
+            .expect("linked");
+        lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write(&plan)
+            .expect("written");
+        assert_eq!(world.scratch.list("outside/decoy/orders").len(), 0);
+        let moved = world
+            .scratch
+            .read_text("outside/specs-moved/orders/spec.md")
+            .expect("read");
+        assert!(moved.contains("REQ-ORD-002"));
+    }
+
+    /// Spec §9.6 "Archive": a second run on the same store is refused while the first holds the
+    /// lock, a dry run is not, and the lock ends when the holder does.
+    #[test]
+    fn a_second_run_is_refused_while_the_lock_is_held_and_a_dry_run_is_not() {
+        let world = World::new();
+        let plan = world.plan();
+        let first = locked(&world);
+        let second = world
+            .repository
+            .open_specs()
+            .expect("opens")
+            .expect("specs exists");
+        // A dry run makes the checks and takes no lock.
+        second
+            .check(&plan)
+            .expect("a dry run checks beside the lock");
+        let refused = second.lock().expect_err("busy");
+        assert!(matches!(refused, ArchiveError::Busy), "{refused:?}");
+        assert_eq!(refused.path(), "specs/");
+        assert_eq!(refused.to_string(), "another alz spec archive is running");
+        drop(first);
+        // A child that another test starts in this process holds a copy of the descriptor between
+        // its fork and its exec, so the lock is taken again within a short patience.
+        let patience = std::time::Instant::now();
+        loop {
+            let again = world
+                .repository
+                .open_specs()
+                .expect("opens")
+                .expect("specs exists")
+                .lock();
+            match again {
+                Ok(_) => break,
+                Err(ArchiveError::Busy)
+                    if patience.elapsed() < std::time::Duration::from_secs(10) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(other) => panic!("not free again: {other:?}"),
+            }
+        }
+    }
+
+    /// Spec §9.6 "Archive": a lock that cannot be taken for another reason is `cannot lock
+    /// specs/`, and a missing `specs/` takes no lock.
+    #[test]
+    fn a_specs_link_cannot_be_locked_and_a_missing_specs_takes_no_lock() {
+        let world = World::new();
+        world
+            .scratch
+            .rename("repo/specs", "outside/specs")
+            .expect("moved");
+        world
+            .scratch
+            .make_link("repo/specs", "../outside/specs")
+            .expect("linked");
+        let error = world
+            .repository
+            .open_specs()
+            .expect_err("a link is refused");
+        assert!(matches!(error, ArchiveError::Lock(_)), "{error:?}");
+        assert!(
+            error.to_string().starts_with("cannot lock specs/: "),
+            "{error}"
+        );
+        world.scratch.remove_file("repo/specs").expect("removed");
+        assert!(world.repository.open_specs().expect("opens").is_none());
+    }
+
+    fn fail_after_first_file(
+        fault_at: &str,
+    ) -> impl FnMut(WriteStep<'_>) -> io::Result<()> + use<'_> {
+        move |step| match step {
+            WriteStep::AfterFile { path } if path == fault_at => {
+                Err(io::Error::other("an injected fault"))
+            }
+            WriteStep::AfterFile { .. }
+            | WriteStep::BeforeRename { .. }
+            | WriteStep::BeforeMove => Ok(()),
+        }
+    }
+
+    /// Spec §9.6 "Archive": a write that fails after the first file is undone: every rewritten
+    /// file is back to its bytes, mode and group, every created file and folder is gone, and the
+    /// change is still open.
+    #[test]
+    fn a_failed_write_is_undone_and_the_change_stays_open() {
+        let world = World::new();
+        world.with_a_new_context();
+        world
+            .scratch
+            .set_mode(format!("repo/{ORDERS}"), 0o640)
+            .expect("mode");
+        let plan = world.plan();
+        let before = world.tree();
+        let specs = locked(&world);
+        // The files are written in path order: the architecture, the orders spec, then returns.
+        let paths: Vec<String> = plan
+            .files()
+            .iter()
+            .map(|file| file.file().path_text())
+            .collect();
+        assert_eq!(paths, [ARCHITECTURE, ORDERS, RETURNS]);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut fail_after_first_file(RETURNS))
+            .expect_err("a fault");
+        assert!(
+            matches!(&failure.error, ArchiveError::Write { path, .. } if path == RETURNS),
+            "{:?}",
+            failure.error
+        );
+        assert_eq!(
+            failure
+                .undone
+                .iter()
+                .map(|undone| (undone.path.as_str(), undone.created, undone.outcome.is_ok()))
+                .collect::<Vec<_>>(),
+            [
+                (ARCHITECTURE, false, true),
+                (ORDERS, false, true),
+                (RETURNS, true, true)
+            ]
+        );
+        assert_eq!(world.tree(), before, "the whole tree is as it was");
+        assert!(world.exists("specs/changes/refunds/deltas.md"));
+    }
+
+    /// Spec §9.6 "Archive": a fault after only `specs/archive/` was created removes it, and a file
+    /// that is changed between its check and its rename is refused by the check just before the
+    /// rename, which undoes what was written.
+    #[test]
+    fn the_archive_folder_it_created_is_removed_and_a_change_before_the_rename_is_refused() {
+        let world = World::new();
+        let plan = world.plan();
+        let before = world.tree();
+        let specs = locked(&world);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::BeforeRename { .. } => Err(io::Error::other("an injected fault")),
+                WriteStep::AfterFile { .. } | WriteStep::BeforeMove => Ok(()),
+            })
+            .expect_err("a fault");
+        assert_eq!(failure.undone.len(), 0);
+        assert_eq!(world.tree(), before);
+        assert!(!world.exists("specs/archive"));
+
+        // The second file is edited after the first was written, before its own rename.
+        let edit = world.base.join("repo").join(ORDERS);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::BeforeRename { path } if path == ORDERS => {
+                    std::fs::write(&edit, "edited\n")
+                }
+                WriteStep::BeforeRename { .. }
+                | WriteStep::AfterFile { .. }
+                | WriteStep::BeforeMove => Ok(()),
+            })
+            .expect_err("the re-check refuses");
+        assert!(
+            matches!(&failure.error, ArchiveError::Changed { path } if path == ORDERS),
+            "{:?}",
+            failure.error
+        );
+        // The first file is restored; the edited file is left as it was edited.
+        assert_eq!(world.text(ORDERS), "edited\n");
+        assert!(!world.text(ARCHITECTURE).contains("ARC-ORD-002"));
+        assert!(!world.exists("specs/archive"));
+        assert!(failure.undone.iter().all(|undone| undone.outcome.is_ok()));
+    }
+
+    /// Spec §9.6 "Archive": a written file that was edited before the undo reaches it is left as it
+    /// is, and reported as not restored.
+    #[test]
+    fn a_file_edited_since_it_was_written_is_left_alone_by_the_undo() {
+        let world = World::new();
+        let plan = world.plan();
+        let specs = locked(&world);
+        let first = world.base.join("repo").join(ARCHITECTURE);
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::AfterFile { path } if path == ORDERS => {
+                    std::fs::write(&first, "someone else's edit\n")?;
+                    Err(io::Error::other("an injected fault"))
+                }
+                WriteStep::AfterFile { .. }
+                | WriteStep::BeforeRename { .. }
+                | WriteStep::BeforeMove => Ok(()),
+            })
+            .expect_err("a fault");
+        assert_eq!(world.text(ARCHITECTURE), "someone else's edit\n");
+        let architecture = failure
+            .undone
+            .iter()
+            .find(|undone| undone.path == ARCHITECTURE)
+            .expect("reported");
+        assert_eq!(
+            architecture.outcome,
+            Err("changed since alz spec archive wrote it".to_owned())
+        );
+        // The other file is restored.
+        assert!(!world.text(ORDERS).contains("REQ-ORD-002"));
+        assert!(world.exists("specs/changes/refunds/deltas.md"));
+    }
+
+    /// Spec §9.6 "Archive": an archive folder that appears after the check is not replaced: the
+    /// move fails, the run is undone and the change stays open.
+    #[test]
+    fn an_archive_folder_that_appears_after_the_check_is_not_replaced() {
+        let world = World::new();
+        let plan = world.plan();
+        let before = world.tree();
+        let specs = locked(&world);
+        let appear = world.base.join("repo/specs/archive").join(name_of(&plan));
+        let failure = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&plan, &mut |step: WriteStep<'_>| match step {
+                WriteStep::BeforeMove => {
+                    std::fs::create_dir_all(&appear)?;
+                    std::fs::write(appear.join("theirs.md"), "a file of someone else\n")
+                }
+                WriteStep::BeforeRename { .. } | WriteStep::AfterFile { .. } => Ok(()),
+            })
+            .expect_err("the move fails");
+        assert!(
+            matches!(&failure.error, ArchiveError::Write { .. }),
+            "{:?}",
+            failure.error
+        );
+        assert_eq!(
+            world.text(&format!("specs/archive/{}/theirs.md", name_of(&plan))),
+            "a file of someone else\n"
+        );
+        assert!(world.exists("specs/changes/refunds/deltas.md"));
+        assert_eq!(
+            world.text(ORDERS),
+            before
+                .0
+                .get(ORDERS)
+                .map(|file| String::from_utf8_lossy(&file.bytes).into_owned())
+                .expect("a file")
+        );
+    }
+}
