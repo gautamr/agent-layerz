@@ -330,6 +330,12 @@ pub enum WriteStep<'a> {
         /// The path of the file, from the repository root.
         path: &'a str,
     },
+    /// A file that was created is linked to its name, and its temporary name is still there, about to
+    /// be removed.
+    AfterLink {
+        /// The path of the file, from the repository root.
+        path: &'a str,
+    },
     /// A file is in place.
     AfterFile {
         /// The path of the file, from the repository root.
@@ -585,13 +591,16 @@ impl Prepared<'_> {
                 // The file is in place under its own name; the temporary name has to go too. A name
                 // that cannot be removed is reported with the others that are left, and is not the
                 // error of the run: the file it names is the one that was written.
+                let seam = faults
+                    .at(WriteStep::AfterLink { path: &path })
+                    .map_err(|source| ArchiveError::write(&path, source));
                 ledger.discard(&folder, &temporary, &temporary_path);
                 ledger.done.push(Done::Created {
                     file,
                     folder,
                     written,
                 });
-                Ok(())
+                seam
             }
             Err(error) => {
                 ledger.discard(&folder, &temporary, &temporary_path);

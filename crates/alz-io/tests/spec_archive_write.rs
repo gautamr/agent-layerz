@@ -534,7 +534,8 @@ mod tests {
             WriteStep::AfterFile { .. }
             | WriteStep::BeforeRename { .. }
             | WriteStep::BeforeMove
-            | WriteStep::BeforeUndo { .. } => Ok(()),
+            | WriteStep::BeforeUndo { .. }
+            | WriteStep::AfterLink { .. } => Ok(()),
         }
     }
 
@@ -651,7 +652,8 @@ mod tests {
                 WriteStep::BeforeRename { .. } => Err(io::Error::other("an injected fault")),
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeMove
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("a fault");
         assert_eq!(failure.undone, []);
@@ -670,7 +672,8 @@ mod tests {
                 WriteStep::BeforeRename { .. }
                 | WriteStep::AfterFile { .. }
                 | WriteStep::BeforeMove
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("the re-check refuses");
         assert!(
@@ -713,7 +716,8 @@ mod tests {
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeRename { .. }
                 | WriteStep::BeforeMove
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("a fault");
         assert_eq!(world.text(ARCHITECTURE), "someone else's edit\n");
@@ -754,7 +758,8 @@ mod tests {
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeRename { .. }
                 | WriteStep::BeforeMove
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("a fault");
         assert_eq!(world.text(ORDERS), "edited during the undo\n");
@@ -801,7 +806,8 @@ mod tests {
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeRename { .. }
                 | WriteStep::BeforeMove
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("a fault");
         assert!(
@@ -833,7 +839,8 @@ mod tests {
                 }
                 WriteStep::AfterFile { .. }
                 | WriteStep::BeforeRename { .. }
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("a fault");
         assert_eq!(world.text(RETURNS), "edited by someone\n");
@@ -861,7 +868,8 @@ mod tests {
                 }
                 WriteStep::BeforeRename { .. }
                 | WriteStep::AfterFile { .. }
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("the move fails");
         assert!(
@@ -912,7 +920,8 @@ mod tests {
                 WriteStep::BeforeMove => std::fs::write(&late, "added late\n"),
                 WriteStep::BeforeRename { .. }
                 | WriteStep::AfterFile { .. }
-                | WriteStep::BeforeUndo { .. } => Ok(()),
+                | WriteStep::BeforeUndo { .. }
+                | WriteStep::AfterLink { .. } => Ok(()),
             })
             .expect_err("the move is refused");
         assert!(
@@ -924,6 +933,145 @@ mod tests {
         assert!(world.exists("specs/changes/refunds/late.md"));
         assert!(!world.exists("specs/archive"));
         assert!(!world.text(ORDERS).contains("REQ-ORD-002"));
+    }
+
+    /// Spec §9.6 "Archive": a complete run that cannot remove the temporary name of a file it created
+    /// is still complete: `write` is `Ok`, and gives back exactly one file left, at the exact path of
+    /// the temporary name. The unlink fails because a non-empty folder took the name's place.
+    #[test]
+    fn a_complete_run_that_cannot_remove_a_temporary_name_gives_it_back_as_left() {
+        let world = World::new();
+        world.with_a_new_context();
+        let plan = world.plan();
+        let specs = locked(&world);
+        let left = lock_and_prepare(&specs, &plan)
+            .expect("checked")
+            .write_with(&mut |step: WriteStep<'_>| match step {
+                WriteStep::AfterLink { path } if path == RETURNS => {
+                    // The file is linked to its name; the temporary name is still there.
+                    let temporary = world
+                        .scratch
+                        .list("repo/specs/returns")
+                        .into_iter()
+                        .find(|name| name.starts_with(".alz-"))
+                        .ok_or_else(|| io::Error::other("no temporary name"))?;
+                    let place = format!("repo/specs/returns/{temporary}");
+                    world.scratch.remove_file(&place)?;
+                    world.scratch.make_dirs(format!("{place}/inside"))
+                }
+                WriteStep::AfterLink { .. }
+                | WriteStep::AfterFile { .. }
+                | WriteStep::BeforeRename { .. }
+                | WriteStep::BeforeMove
+                | WriteStep::BeforeUndo { .. } => Ok(()),
+            })
+            .expect("a complete run");
+        let temporary = world
+            .scratch
+            .list("repo/specs/returns")
+            .into_iter()
+            .find(|name| name.starts_with(".alz-"))
+            .expect("the folder of the name is there");
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(
+            left.first().map(|one| one.path.as_str()),
+            Some(format!("specs/returns/{temporary}").as_str())
+        );
+        assert!(world.text(RETURNS).contains("REQ-RET-001"));
+        assert!(!world.exists("specs/changes/refunds"));
+    }
+
+    /// What is put in the change's folder in place of a plain `.gitkeep` file.
+    #[derive(Clone, Copy)]
+    enum Stranger {
+        /// A `.gitkeep` that is a link.
+        Link,
+        /// A `.gitkeep` that is a folder.
+        Folder,
+        /// A regular file whose name only starts like it: `.gitkeep.md`.
+        Lookalike,
+    }
+
+    impl Stranger {
+        const ALL: [Self; 3] = [Self::Link, Self::Folder, Self::Lookalike];
+
+        const fn name(self) -> &'static str {
+            match self {
+                Self::Link | Self::Folder => ".gitkeep",
+                Self::Lookalike => ".gitkeep.md",
+            }
+        }
+
+        fn path(self) -> String {
+            format!("repo/specs/changes/refunds/{}", self.name())
+        }
+
+        fn add(self, world: &World) -> io::Result<()> {
+            match self {
+                Self::Link => world.scratch.make_link(self.path(), "deltas.md"),
+                Self::Folder => world.scratch.make_dir(self.path()),
+                Self::Lookalike => world.scratch.write(self.path(), "not a keep file\n"),
+            }
+        }
+
+        fn remove(self, world: &World) -> io::Result<()> {
+            match self {
+                Self::Link | Self::Lookalike => world.scratch.remove_file(self.path()),
+                Self::Folder => world.scratch.remove_tree(self.path()),
+            }
+        }
+    }
+
+    /// Spec §9.6 "Archive": only a regular file named `.gitkeep` is ignored in the change's folder.
+    /// A `.gitkeep` that is a link, a `.gitkeep` that is a folder and a file named `.gitkeep.md` are
+    /// each an entry that was added: refused as changed at its exact path, both by the checks and at
+    /// the last check before the move, and nothing is left written.
+    #[test]
+    fn only_a_regular_gitkeep_is_ignored_in_the_changes_folder() {
+        for stranger in Stranger::ALL {
+            let world = World::new();
+            let plan = world.plan();
+            let path = format!("specs/changes/refunds/{}", stranger.name());
+            let untouched = world.tree();
+
+            stranger.add(&world).expect("added");
+            let with_it = world.tree();
+            let specs = locked(&world);
+            let refused = lock_and_prepare(&specs, &plan).expect_err("an entry was added");
+            assert!(
+                matches!(&refused, ArchiveError::Changed { path: at } if *at == path),
+                "{path}: {refused:?}"
+            );
+            assert!(
+                world.tree() == with_it,
+                "{path}: the checks wrote something"
+            );
+            stranger.remove(&world).expect("removed");
+            assert!(world.tree() == untouched, "{path}: not the tree it was");
+
+            let failure = lock_and_prepare(&specs, &plan)
+                .expect("checked")
+                .write_with(&mut |step: WriteStep<'_>| match step {
+                    WriteStep::BeforeMove => stranger.add(&world),
+                    WriteStep::BeforeRename { .. }
+                    | WriteStep::AfterFile { .. }
+                    | WriteStep::BeforeUndo { .. }
+                    | WriteStep::AfterLink { .. } => Ok(()),
+                })
+                .expect_err("the move is refused");
+            assert!(
+                matches!(&failure.error, ArchiveError::Changed { path: at } if *at == path),
+                "{path}: {:?}",
+                failure.error
+            );
+            assert!(failure.undone.iter().all(Undone::is_undone), "{path}");
+            assert_eq!(failure.left, [], "{path}");
+            stranger.remove(&world).expect("removed");
+            assert!(
+                world.tree() == untouched,
+                "{path}: a file is written or the archive folder is left"
+            );
+        }
     }
 
     /// Spec §9.6 "Archive": a run that stops after its checks removes the archive folder it made,

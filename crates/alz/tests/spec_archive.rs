@@ -360,6 +360,12 @@ mod tests {
                 .scratch
                 .remove_file("repo/specs/archive/.probe")
                 .expect("removed");
+            // On a machine of a person the test is skipped; in CI it has to run, so it fails.
+            assert!(
+                alz_io::EnvSnapshot::capture().vars().get("CI").is_none(),
+                "this test must run in CI, and cannot: the user can write to a read-only folder"
+            );
+            eprintln!("skipped: the user can write to a read-only folder");
             return;
         }
         // The tree as the run finds it is the tree of a writable folder; only the mode differs
