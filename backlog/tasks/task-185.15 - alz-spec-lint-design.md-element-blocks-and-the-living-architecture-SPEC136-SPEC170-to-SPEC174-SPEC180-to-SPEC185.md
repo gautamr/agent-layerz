@@ -3,11 +3,11 @@ id: TASK-185.15
 title: >-
   alz spec lint: design.md, element blocks and the living architecture (SPEC136,
   SPEC170 to SPEC175, SPEC180 to SPEC185)
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2026-12-31T09:58:00Z'
-updated_date: '2027-01-01T01:46:00Z'
+updated_date: '2027-01-01T04:20:00Z'
 labels:
   - area:rust
   - area:spec
@@ -83,3 +83,9 @@ Security and review round: B1 the three completeness answers are computed once i
 
 Reviews 2026-12-31 to 2027-01-01: security review found B1 (design rules rescanned the store per element: elements × folders), S1 (SPEC170 decided on a halted walk), S2 (one finding per cited id); all fixed in 306758d and 4c0918c and re-reviewed with no blocker. B1 confirmed and its fix measured on a release binary: 4000 contexts × 40000 elements 0.70 s user before, 0.04 s after. Code review: no blocker; its three SHOULD items (folder named design.md or deltas.md in another change, the halted-walk SPEC170 test, fences in a REMOVED element) fixed in the same commits.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Built in PR #135 (7f61309): spec lint reads design.md and architecture.md, element blocks, the fast-lane Board line, Addresses citations, rules SPEC136, SPEC170 to SPEC175 and SPEC180 to SPEC185 with their gate start points and undecided handling. Security review found an elements × folders cost (B1), fixed and measured on a release binary (0.70 s to 0.04 s user), plus S1 and S2; re-review no blocker. Code review no blocker, its SHOULD items fixed. TASK-185.3 needs the ElementDelta sum type (see notes).
+<!-- SECTION:FINAL_SUMMARY:END -->

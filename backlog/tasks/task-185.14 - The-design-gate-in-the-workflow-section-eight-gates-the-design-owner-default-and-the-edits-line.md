@@ -3,11 +3,11 @@ id: TASK-185.14
 title: >-
   The design gate in the workflow section: eight gates, the design owner default
   and the edits line
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2026-12-31T09:58:00Z'
-updated_date: '2026-12-31T16:21:00Z'
+updated_date: '2027-01-01T04:20:00Z'
 labels:
   - area:rust
   - area:spec
@@ -65,3 +65,9 @@ Built: workflow::Gate has eight gates (Design is gate 3, owner default true, no 
 
 Reviews 2026-12-31: code review and security review in fresh contexts, no blocker. Review fixes in 6d17c61: Known-differences entry for the §7.15 Gates row (not-applicable records TASK-185.7, trace thresholds TASK-185.4), §9.6 intro no longer calls the workflow section planned, --gate possible values from Gate::ALL in help and completion, honest --gate help, stronger proptest and locked-path test. Security notes kept for later: a layer may set a gate owner to false when no earlier layer set or locked it (spec-conformant; the personal layer locks it via PL-28.2 before the TASK-185.12 release); --gate design adds no rule until TASK-185.15.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Built in PR #134 (5ce6992): eight gates with Design ready as gate 3, one gate type for the workflow section, spec lint and the CLI, the design owner default and the edits line naming the design gate. Code and security review: no blocker.
+<!-- SECTION:FINAL_SUMMARY:END -->
