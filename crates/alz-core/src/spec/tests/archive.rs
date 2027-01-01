@@ -396,12 +396,11 @@ fn spec301_a_requirement_changed_after_its_based_on_commit_refuses_at_the_delta_
         refusal(&result),
         ["specs/changes/refunds/deltas.md:5 SPEC301"]
     );
-    assert!(
-        printed(&result)
-            .iter()
-            .all(|line| line.contains("REQ-ORD-002") && line.contains("rebase the delta")),
-        "{:?}",
-        printed(&result)
+    assert_eq!(
+        printed(&result),
+        [
+            "error [spec] specs/changes/refunds/deltas.md:5: SPEC301 REQ-ORD-002 changed in specs/orders/spec.md after its Based on commit; rebase the delta"
+        ]
     );
 }
 
@@ -440,6 +439,12 @@ fn spec302_a_file_git_cannot_give_refuses_at_the_based_on_line() {
             refusal(&result),
             ["specs/changes/refunds/deltas.md:6 SPEC302"]
         );
+        assert_eq!(
+            printed(&result),
+            [
+                "error [spec] specs/changes/refunds/deltas.md:6: SPEC302 git cannot read specs/orders/spec.md at the Based on commit"
+            ]
+        );
     }
 }
 
@@ -458,6 +463,12 @@ fn spec303_an_existing_archive_folder_refuses_before_any_history_read() {
     assert_eq!(
         refusal(&result),
         ["specs/archive/2027-01-15-refunds/ SPEC303"]
+    );
+    assert_eq!(
+        printed(&result),
+        [
+            "error [spec] specs/archive/2027-01-15-refunds/: SPEC303 the archive folder exists already"
+        ]
     );
     assert_eq!(git.asked, []);
 }
@@ -597,10 +608,11 @@ fn spec304_an_element_changed_after_its_based_on_commit_refuses_at_the_design_he
     )
     .put(ARCH, &now);
     let result = plan(&store, &mut Git::default().with(COMMIT, ARCH, &then));
-    let found = refusal(&result);
-    assert!(
-        found.iter().any(|line| line.ends_with("SPEC304")),
-        "{found:?}"
+    assert_eq!(
+        printed(&result),
+        [
+            "error [spec] specs/changes/refunds/design.md:8: SPEC304 ARC-ORD-001 changed in specs/orders/architecture.md after its Based on commit; rebase the design"
+        ]
     );
 }
 
@@ -752,10 +764,11 @@ fn spec305_an_added_block_that_leaves_a_fence_open_refuses_and_names_the_block()
     );
     let result = plan(&store, &mut Git::default());
     assert_eq!(refusal(&result), ["specs/orders/spec.md SPEC305"]);
-    assert!(
-        printed(&result)
-            .iter()
-            .all(|line| line.contains("REQ-ORD-004"))
+    assert_eq!(
+        printed(&result),
+        [
+            "error [spec] specs/orders/spec.md: SPEC305 REQ-ORD-004 does not read back where the merge puts it; a fenced code block may be left open"
+        ]
     );
 }
 
@@ -820,13 +833,11 @@ fn spec307_a_link_into_another_open_change_refuses_at_its_line_in_the_delta() {
         "specs/changes/other/deltas.md",
         &deltas_md(&[req(9, "answer")], &[], &[]).replace("refunds", "other"),
     );
-    let found = refusal(&plan(&store, &mut Git::default()));
-    assert!(
-        found
-            .iter()
-            .any(|line| line.starts_with("specs/changes/refunds/deltas.md:")
-                && line.ends_with("SPEC307")),
-        "{found:?}"
+    assert_eq!(
+        printed(&plan(&store, &mut Git::default())),
+        [
+            "error [spec] specs/changes/refunds/deltas.md:8: SPEC307 the link names specs/changes/other/, the folder of another open change, which moves when that change is archived"
+        ]
     );
 }
 
