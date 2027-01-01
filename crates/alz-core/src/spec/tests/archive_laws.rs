@@ -1,15 +1,24 @@
 //! Laws of the archive plan (spec §9.6 "Archive", "Links", "Read limits"; decision-60): what holds
 //! for every change, and the time bounds on large stores.
 
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
 use proptest::prelude::*;
 
+use super::README;
 use super::archive::{
     ARCH, COMMIT, DELTAS, Git, SPEC, after_of, change, deltas_md, design_md, living, modified,
     plan, plan_ok, removed, req, store, text_of,
 };
-use super::design_laws::growth_is_linear;
+use super::archive::{day, modified as modified_block};
 use super::{Memory, clean, found};
+use crate::path::SafeRelPath;
 use crate::spec::ArchivePlan;
+use crate::spec::{
+    ArchiveError, AtCommit, Contents, History, HistoryFailure, KebabName, Listing, LivingFile,
+    Presence, SourceFailure, SpecSource, archive,
+};
 
 /// The store as archive leaves it: the merged files in place, the change's files in the archive
 /// folder and none in the change's folder.
@@ -287,91 +296,371 @@ fn the_plan_names_the_change_and_the_archive_folder() {
 
 // ---- time bounds ----
 
-fn time_of(build: &Memory) -> std::time::Duration {
-    super::design_laws::best_of(7, || {
-        drop(plan(
-            build,
-            &mut Git::default().with(COMMIT, SPEC, &text_of(build, SPEC)),
-        ));
+/// A source that counts what it is asked, so a bound on the work does not depend on the clock.
+struct Counting {
+    inner: Memory,
+    operations: usize,
+    bytes: usize,
+}
+
+impl SpecSource for Counting {
+    fn list(&mut self, folder: &SafeRelPath, limit: usize) -> Result<Listing, SourceFailure> {
+        self.operations += 1;
+        self.inner.list(folder, limit)
+    }
+    fn read(&mut self, file: &SafeRelPath) -> Result<Contents, SourceFailure> {
+        self.operations += 1;
+        let contents = self.inner.read(file)?;
+        self.bytes += match &contents {
+            Contents::Text(text) => text.len(),
+            Contents::Link
+            | Contents::TooLarge
+            | Contents::NotUtf8
+            | Contents::NotRegular
+            | Contents::Missing => 0,
+        };
+        Ok(contents)
+    }
+    fn look(&mut self, path: &SafeRelPath) -> Result<Presence, SourceFailure> {
+        self.operations += 1;
+        self.inner.look(path)
+    }
+}
+
+/// A history that answers every question with the same text, and counts them.
+struct Everywhere {
+    text: String,
+    asked: usize,
+}
+
+impl History for Everywhere {
+    fn file_at(
+        &mut self,
+        _: &crate::spec::CommitId,
+        _: &LivingFile,
+    ) -> Result<AtCommit, HistoryFailure> {
+        self.asked += 1;
+        Ok(AtCommit::Text(self.text.clone()))
+    }
+}
+
+/// What one run of `archive` cost in work that does not depend on the clock.
+#[derive(Debug, Clone, Copy)]
+struct Work {
+    operations: usize,
+    bytes: usize,
+    asked: usize,
+}
+
+/// A case of a growth law: the store, and the text every commit holds for the living spec.
+struct Sized {
+    store: Memory,
+    history: String,
+}
+
+fn archive_it(case: &Sized) -> Result<(crate::spec::ArchivePlan, Work), ArchiveError> {
+    let mut source = Counting {
+        inner: case.store.clone(),
+        operations: 0,
+        bytes: 0,
+    };
+    let mut git = Everywhere {
+        text: case.history.clone(),
+        asked: 0,
+    };
+    let change: KebabName = change();
+    archive(&mut source, &mut git, &change, day()).map(|plan| {
+        (
+            plan,
+            Work {
+                operations: source.operations,
+                bytes: source.bytes,
+                asked: git.asked,
+            },
+        )
     })
 }
 
-/// A living spec of `size` blocks, of which one is modified and one added.
-fn many_blocks(size: u32) -> Memory {
-    let blocks: Vec<String> = (1..=size).map(|n| req(n, "answer")).collect();
-    let spec = living(&blocks, "\n## Notes\n");
-    let last = size;
-    store(
-        &spec,
-        &deltas_md(
-            &[req(size.saturating_add(10), "answer")],
-            &[modified(last, COMMIT, "answer twice")],
-            &[],
+/// The shortest of five runs of the whole of `archive` over `case`, which must reach a plan.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test of a time bound reads the clock; the rules themselves never do"
+)]
+fn time_of(case: &Sized) -> Duration {
+    (0..5)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            let result = archive_it(case);
+            let spent = start.elapsed();
+            assert!(result.is_ok(), "{:?}", result.err());
+            spent
+        })
+        .min()
+        .unwrap_or_default()
+}
+
+/// The growth tests run one at a time, so that they do not time one another.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// Four times the input costs at most five times the work the source is asked for and less than
+/// eight times the time; a run of the clock is never counted below 50 ms, so that a load on the
+/// machine does not fail a linear run. Both builds reach a plan.
+fn linear(build: impl Fn(u32) -> Sized, size: u32) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let (small, large) = (build(size), build(size.saturating_mul(4)));
+    let work = |case: &Sized| {
+        let result = archive_it(case);
+        assert!(result.is_ok(), "{:?}", result.err());
+        result.map(|(_, work)| work).ok()
+    };
+    let (small_work, large_work) = (work(&small).expect("a plan"), work(&large).expect("a plan"));
+    assert!(
+        large_work.operations <= small_work.operations.saturating_mul(5)
+            && large_work.bytes <= small_work.bytes.saturating_mul(5)
+            && large_work.asked <= small_work.asked.saturating_mul(5),
+        "{small_work:?}, four times the input: {large_work:?}"
+    );
+    let floor = Duration::from_millis(50);
+    let (fast, slow) = (time_of(&small).max(floor), time_of(&large));
+    assert!(
+        slow < fast * 8,
+        "{size}: {fast:?}, four times that: {slow:?}"
+    );
+}
+
+/// A living spec of `size` blocks: the first third is modified, the second removed, the rest kept,
+/// and one block is added for each three, so the deltas grow with the blocks.
+fn many_blocks(size: u32) -> Sized {
+    let ids: Vec<u32> = (1..=size).collect();
+    let spec = living(
+        &ids.iter().map(|n| req(*n, "answer")).collect::<Vec<_>>(),
+        "\n## Notes\n",
+    );
+    let third = size / 3;
+    let span = usize::try_from(third).unwrap_or(0);
+    let changed: Vec<String> = ids
+        .iter()
+        .take(span)
+        .map(|n| modified_block(*n, COMMIT, "twice"))
+        .collect();
+    let gone: Vec<String> = ids
+        .iter()
+        .skip(span)
+        .take(span)
+        .map(|n| removed(*n, COMMIT))
+        .collect();
+    let added: Vec<String> = (0..third)
+        .map(|n| req(size.saturating_add(10).saturating_add(n), "answer"))
+        .collect();
+    let touched: Vec<String> = ids
+        .iter()
+        .take(span * 2)
+        .copied()
+        .chain((0..third).map(|n| size.saturating_add(10).saturating_add(n)))
+        .map(|n| format!("REQ-ORD-{n:03}"))
+        .collect();
+    let refs: Vec<&str> = touched.iter().map(String::as_str).collect();
+    Sized {
+        store: store(
+            &spec,
+            &deltas_md(&added, &changed, &gone),
+            &design_md(&refs, ""),
         ),
-        &design_md(
-            &[
-                &format!("REQ-ORD-{last:03}"),
-                &format!("REQ-ORD-{:03}", size.saturating_add(10)),
-            ],
-            "",
-        ),
-    )
+        history: spec,
+    }
 }
 
 #[test]
 fn four_times_the_blocks_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_blocks, 80, time_of);
+    linear(many_blocks, 300);
 }
 
-/// One ADDED block whose text holds `size` links into the change's folder.
-fn many_links(size: u32) -> Memory {
-    let links = (0..size).fold(String::new(), |text, n| {
-        let end = if n % 10 == 9 { "\n" } else { " " };
-        text + &format!("[l{n}](design.md#n{n}){end}")
-    });
-    let block = req(4, "answer").replacen("Scenario:", &format!("See {links}\n\nScenario:"), 1);
-    store(
-        &living(&[req(1, "answer")], ""),
-        &deltas_md(&[block], &[], &[]),
-        &design_md(&["REQ-ORD-004"], ""),
-    )
+/// `size` links into the change's folder, twenty to an ADDED block and ten to a line.
+fn many_links(size: u32) -> Sized {
+    let blocks: Vec<String> = (0..size.div_ceil(20))
+        .map(|block| {
+            let links = (0..20_u32).fold(String::new(), |text, n| {
+                let end = if n % 10 == 9 { "\n" } else { " " };
+                text + &format!("[l{n}](design.md#n{block}-{n}){end}")
+            });
+            req(10_u32.saturating_add(block), "answer").replacen(
+                "Scenario:",
+                &format!("See {links}\nScenario:"),
+                1,
+            )
+        })
+        .collect();
+    let ids: Vec<String> = (0..size.div_ceil(20))
+        .map(|block| format!("REQ-ORD-{:03}", 10_u32.saturating_add(block)))
+        .collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let spec = living(&[req(1, "answer")], "");
+    Sized {
+        store: store(&spec, &deltas_md(&blocks, &[], &[]), &design_md(&refs, "")),
+        history: spec,
+    }
 }
 
 #[test]
 fn four_times_the_links_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_links, 400, time_of);
+    linear(many_links, 2_000);
 }
 
-/// `size` folders of contexts beside the context of the change.
-fn many_contexts(size: u32) -> Memory {
-    (0..size).fold(
-        many_blocks(60).without("specs/README.md"),
-        |store, context| store.put(&format!("specs/ctx-{context}/.gitkeep"), ""),
-    )
+/// The prefix of the `n`th extra context: three letters.
+fn prefix(n: u32) -> String {
+    [n / 676, n / 26, n]
+        .iter()
+        .map(|digit| char::from(b'A'.saturating_add(u8::try_from(digit % 26).unwrap_or(0))))
+        .collect()
+}
+
+const PAYMENTS_ROW: &str = "| payments | PAY | payments/spec.md | domain-expert |\n";
+
+/// `size` contexts beside the two of the README, each listed in it, each with a spec of one
+/// requirement; the change adds a requirement to every one of them.
+fn many_contexts(size: u32) -> Sized {
+    let rows = (0..size).fold(String::new(), |text, n| {
+        let name = prefix(n).to_lowercase();
+        text + &format!(
+            "| ctx-{name} | {} | ctx-{name}/spec.md | domain-expert |\n",
+            prefix(n)
+        )
+    });
+    let readme = README.replace(PAYMENTS_ROW, &format!("{PAYMENTS_ROW}{rows}"));
+    let spec = living(&[req(1, "answer")], "");
+    let with_specs = (0..size).fold(
+        store(&spec, "", "").put("specs/README.md", &readme),
+        |store, n| {
+            let (p, name) = (prefix(n), prefix(n).to_lowercase());
+            store.put(
+                &format!("specs/ctx-{name}/spec.md"),
+                &format!(
+                    "# ctx-{name} spec\n\n## Requirements\n\n{}",
+                    req(1, "answer").replace("ORD", &p)
+                ),
+            )
+        },
+    );
+    let added: Vec<String> = std::iter::once(req(4, "answer"))
+        .chain((0..size).map(|n| req(2, "answer").replace("ORD", &prefix(n))))
+        .collect();
+    let ids: Vec<String> = std::iter::once("REQ-ORD-004".to_owned())
+        .chain((0..size).map(|n| format!("REQ-{}-002", prefix(n))))
+        .collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    Sized {
+        store: with_specs
+            .put(DELTAS, &deltas_md(&added, &[], &[]))
+            .put(super::archive::DESIGN, &design_md(&refs, "")),
+        history: spec,
+    }
 }
 
 #[test]
 fn four_times_the_contexts_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_contexts, 300, time_of);
+    linear(many_contexts, 150);
 }
 
 /// `size` other open changes that each add one requirement.
-fn many_open_changes(size: u32) -> Memory {
-    (0..size).fold(many_blocks(60), |store, other| {
-        let n = 1_000_u32.saturating_add(other);
-        store
-            .put(
-                &format!("specs/changes/c{other}/proposal.md"),
-                &super::PROPOSAL.replace("refunds", &format!("c{other}")),
-            )
-            .put(
-                &format!("specs/changes/c{other}/deltas.md"),
-                &deltas_md(&[req(n, "answer")], &[], &[]).replace("refunds", &format!("c{other}")),
-            )
-    })
+fn many_open_changes(size: u32) -> Sized {
+    let base = many_blocks(30);
+    Sized {
+        store: (0..size).fold(base.store, |store, other| {
+            let n = 1_000_u32.saturating_add(other);
+            store
+                .put(
+                    &format!("specs/changes/c{other}/proposal.md"),
+                    &super::PROPOSAL.replace("refunds", &format!("c{other}")),
+                )
+                .put(
+                    &format!("specs/changes/c{other}/deltas.md"),
+                    &deltas_md(&[req(n, "answer")], &[], &[])
+                        .replace("refunds", &format!("c{other}")),
+                )
+        }),
+        history: base.history,
+    }
 }
 
 #[test]
 fn four_times_the_open_changes_take_less_than_eight_times_the_time() {
-    growth_is_linear(many_open_changes, 100, time_of);
+    linear(many_open_changes, 300);
+}
+
+/// Spec §9.6 "Archive" 3: the history is asked once for each pair of a file and a commit, up to the
+/// cap of 64, whatever the number of blocks that name them.
+#[test]
+fn many_based_on_commits_up_to_the_cap_are_asked_once_each() {
+    for commits in [16_u32, 64] {
+        let ids: Vec<u32> = (1..=commits.saturating_mul(2)).collect();
+        let spec = living(
+            &ids.iter().map(|n| req(*n, "answer")).collect::<Vec<_>>(),
+            "",
+        );
+        let changed: Vec<String> = ids
+            .iter()
+            .map(|n| modified_block(*n, &format!("{:040x}", n % commits + 1), "twice"))
+            .collect();
+        let touched: Vec<String> = ids.iter().map(|n| format!("REQ-ORD-{n:03}")).collect();
+        let refs: Vec<&str> = touched.iter().map(String::as_str).collect();
+        let case = Sized {
+            store: store(&spec, &deltas_md(&[], &changed, &[]), &design_md(&refs, "")),
+            history: spec,
+        };
+        let (_, work) = archive_it(&case).expect("a plan");
+        assert_eq!(work.asked, usize::try_from(commits).unwrap_or(0));
+    }
+}
+
+/// An ADDED block whose fenced code block holds `size` lines: the plan, with a patch of that many
+/// lines.
+fn long_patch(size: u32) -> Sized {
+    let lines = (0..size).fold(String::new(), |text, _| text + "x\n");
+    let block =
+        req(4, "answer").replacen("Scenario:", &format!("```text\n{lines}```\n\nScenario:"), 1);
+    let spec = living(&[req(1, "answer")], "");
+    Sized {
+        store: store(
+            &spec,
+            &deltas_md(&[block], &[], &[]),
+            &design_md(&["REQ-ORD-004"], ""),
+        ),
+        history: spec,
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test of a time bound reads the clock; the rules themselves never do"
+)]
+fn patch_time(case: &Sized) -> Duration {
+    let (plan, _) = archive_it(case).expect("a plan");
+    (0..5)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            let patch = plan.patch();
+            let spent = start.elapsed();
+            assert!(patch.len() > plan.files().len());
+            spent
+        })
+        .min()
+        .unwrap_or_default()
+}
+
+/// Spec §9.6 "Archive": the patch is written in one buffer, so four times the lines cost less than
+/// eight times the time (the patch of 300,000 lines once cost about 135 GB of copying).
+#[test]
+fn four_times_the_lines_of_the_patch_take_less_than_eight_times_the_time() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let (small, large) = (long_patch(40_000), long_patch(160_000));
+    let (fast, slow) = (
+        patch_time(&small).max(Duration::from_millis(50)),
+        patch_time(&large),
+    );
+    assert!(slow < fast * 8, "{fast:?}, four times the lines: {slow:?}");
+    let (plan, _) = archive_it(&large).expect("a plan");
+    assert_eq!(
+        plan.patch().lines().filter(|line| *line == "+x").count(),
+        160_000
+    );
 }

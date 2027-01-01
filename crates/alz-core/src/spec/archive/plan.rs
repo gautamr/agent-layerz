@@ -3,10 +3,11 @@
 //! them.
 
 use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
 
 use thiserror::Error;
 
-use crate::render::diff::{Comparison, Row, compare};
+use crate::render::diff::{Comparison, Hunk, Row, compare_text};
 use crate::spec::archive::file::LivingFile;
 use crate::spec::archive::history::HistoryFailure;
 use crate::spec::finding::Finding;
@@ -153,71 +154,74 @@ impl ArchivePlan {
 
     /// The patch (spec §9.6 "Archive"): a unified diff of each file in path order, in the form of
     /// §10.3 "`alz diff`" (a created file is compared with empty text), then the two rename lines.
-    /// Each control and format character of a line is written `\u{XXXX}` and each `\` as `\\`.
+    /// Each control and format character of a line is written `\u{XXXX}` and each `\` as `\\`, so
+    /// the patch never hides a change behind a NUL and never carries a terminal escape. It is written
+    /// into one buffer, so it costs time in proportion to its size.
     #[must_use]
     pub fn patch(&self) -> String {
-        let diffs = self.files.iter().map(|plan| {
-            let path = plan.file.path_text();
-            render(
-                &path,
-                &compare(
-                    plan.before.as_deref().unwrap_or_default().as_bytes(),
-                    plan.after.as_bytes(),
-                ),
-            )
-        });
-        diffs
-            .chain([format!(
-                "rename from specs/changes/{}/\nrename to specs/archive/{}/\n",
-                self.change,
-                self.target.as_str()
-            )])
-            .collect()
+        Patch(self).to_string()
     }
 }
 
-/// A line of the patch with class 1 characters written out and backslashes doubled.
-fn escaped(text: &str) -> String {
-    text.chars()
-        .map(|found| {
-            if found == '\\' {
-                "\\\\".to_owned()
-            } else if has_control_or_format(found.encode_utf8(&mut [0; 4])) {
-                format!("\\u{{{:04X}}}", u32::from(found))
-            } else {
-                found.to_string()
+/// The patch of a plan, written row by row.
+struct Patch<'a>(&'a ArchivePlan);
+
+impl fmt::Display for Patch<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.files.iter().try_for_each(|plan| {
+            let shown = Stripped::from_untrusted(&plan.file.path_text());
+            let comparison = compare_text(plan.before.as_deref().unwrap_or_default(), &plan.after);
+            writeln!(formatter, "--- a/{shown}\n+++ b/{shown}")?;
+            match comparison {
+                Comparison::Text(hunks) => hunks
+                    .iter()
+                    .try_for_each(|hunk| write_hunk(formatter, hunk)),
+                Comparison::Unchanged | Comparison::Binary => Ok(()),
             }
-        })
-        .collect()
+        })?;
+        write!(
+            formatter,
+            "rename from specs/changes/{}/\nrename to specs/archive/{}/\n",
+            self.0.change,
+            self.0.target.as_str()
+        )
+    }
 }
 
-fn render(path: &str, comparison: &Comparison) -> String {
-    let shown = Stripped::from_untrusted(path);
-    match comparison {
-        Comparison::Binary => format!("Binary file {shown} changes\n"),
-        Comparison::Unchanged => format!("--- a/{shown}\n+++ b/{shown}\n"),
-        Comparison::Text(hunks) => {
-            hunks
-                .iter()
-                .fold(format!("--- a/{shown}\n+++ b/{shown}\n"), |text, hunk| {
-                    let rows = hunk.rows.iter().fold(String::new(), |rows, row| {
-                        let (marker, line) = match row {
-                            Row::Context(line) => (' ', line),
-                            Row::Removed(line) => ('-', line),
-                            Row::Added(line) => ('+', line),
-                        };
-                        let end = if line.terminated {
-                            ""
-                        } else {
-                            "\\ No newline at end of file\n"
-                        };
-                        format!("{rows}{marker}{}\n{end}", escaped(&line.text))
-                    });
-                    format!(
-                        "{text}@@ -{},{} +{},{} @@\n{rows}",
-                        hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
-                    )
-                })
+fn write_hunk(formatter: &mut fmt::Formatter<'_>, hunk: &Hunk) -> fmt::Result {
+    writeln!(
+        formatter,
+        "@@ -{},{} +{},{} @@",
+        hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
+    )?;
+    hunk.rows.iter().try_for_each(|row| {
+        let (marker, line) = match row {
+            Row::Context(line) => (' ', line),
+            Row::Removed(line) => ('-', line),
+            Row::Added(line) => ('+', line),
+        };
+        writeln!(formatter, "{marker}{}", Written(&line.text))?;
+        if line.terminated {
+            Ok(())
+        } else {
+            writeln!(formatter, "\\ No newline at end of file")
         }
+    })
+}
+
+/// A line of the patch with class 1 characters written out and backslashes doubled.
+struct Written<'a>(&'a str);
+
+impl fmt::Display for Written<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.chars().try_for_each(|found| {
+            if found == '\\' {
+                formatter.write_str("\\\\")
+            } else if has_control_or_format(found.encode_utf8(&mut [0; 4])) {
+                write!(formatter, "\\u{{{:04X}}}", u32::from(found))
+            } else {
+                formatter.write_char(found)
+            }
+        })
     }
 }

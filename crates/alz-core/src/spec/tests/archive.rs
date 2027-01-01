@@ -863,3 +863,70 @@ fn spec182_an_added_element_id_that_is_used_refuses_before_any_history_read() {
     );
     assert_eq!(git.asked, []);
 }
+
+// ---- the patch ----
+
+/// Spec §9.6 "Archive": the patch writes each control and format character as `\u{XXXX}` and each
+/// backslash doubled, so a terminal escape, a CR, a right-to-left override and a NUL are all visible,
+/// and a NUL in the first 8192 bytes does not turn the patch into "Binary file".
+#[test]
+fn the_patch_writes_control_and_format_characters_and_backslashes_out_and_a_nul_hides_nothing() {
+    let spec = living(&[req(1, "answer"), req(2, "answer")], "");
+    let hostile = format!(
+        "### REQ-ORD-002 Item 2\nBased on: {COMMIT}\n\nWhen item 2 is requested, the system shall answer \u{1b}[31m red \u{202e} back\\slash \u{0}nul.\r\n\nWas: something else\n\nScenario: Item 2 (REQ-ORD-002)\n  Given a paid order\n  When the refund is approved\n  Then the total is refunded\n"
+    );
+    let store = store(
+        &spec,
+        &deltas_md(&[], &[hostile], &[]),
+        &design_only_prose(&["REQ-ORD-002"]),
+    );
+    let plan = plan_ok(&store, &mut Git::default().with(COMMIT, SPEC, &spec));
+    let expected = [
+        "--- a/specs/orders/spec.md",
+        "+++ b/specs/orders/spec.md",
+        "@@ -11,7 +11,7 @@",
+        "   Then the total is refunded",
+        " ",
+        " ### REQ-ORD-002 Item 2",
+        "-When item 2 is requested, the system shall answer.",
+        "+When item 2 is requested, the system shall answer \\u{001B}[31m red \\u{202E} back\\\\slash \\u{0000}nul.\\u{000D}",
+        " ",
+        " Scenario: Item 2 (REQ-ORD-002)",
+        "   Given a paid order",
+        "rename from specs/changes/refunds/",
+        "rename to specs/archive/2027-01-15-refunds/",
+        "",
+    ]
+    .join("\n");
+    assert_eq!(plan.patch(), expected);
+}
+
+/// Spec §9.6 "Archive": a created file is compared with empty text, and a file without a last line
+/// feed says so.
+#[test]
+fn a_created_file_is_all_added_lines_and_a_missing_last_line_feed_is_marked() {
+    let store = store(
+        "unused",
+        &deltas_md(&[req(1, "answer")], &[], &[]),
+        &design_only_prose(&["REQ-ORD-001"]),
+    )
+    .without(SPEC)
+    .put("specs/orders/.gitkeep", "");
+    let patch = plan_ok(&store, &mut Git::default()).patch();
+    assert!(
+        patch.starts_with("--- a/specs/orders/spec.md\n+++ b/specs/orders/spec.md\n@@ -0,0 +1,"),
+        "{patch}"
+    );
+    assert!(
+        patch.contains("\n+# orders spec\n+\n+## Requirements\n+\n+### REQ-ORD-001 Item 1\n"),
+        "{patch}"
+    );
+    let spec = "# orders spec\n\nProse with no final line feed";
+    let store = super::archive::store(
+        spec,
+        &deltas_md(&[req(1, "answer")], &[], &[]),
+        &design_only_prose(&["REQ-ORD-001"]),
+    );
+    let patch = plan_ok(&store, &mut Git::default()).patch();
+    assert!(patch.contains("-Prose with no final line feed\n\\ No newline at end of file\n+Prose with no final line feed\n"), "{patch}");
+}
