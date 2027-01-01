@@ -1,11 +1,11 @@
 ---
 id: TASK-185.3.2
 title: 'alz spec archive command: git read, write protocol, CLI, invariant and docs'
-status: In Progress
+status: Done
 assignee:
   - '@implementer'
 created_date: '2027-01-01T05:55:00Z'
-updated_date: '2027-01-01T17:10:00Z'
+updated_date: '2027-01-01T20:58:00Z'
 labels:
   - area:rust
   - area:cli
@@ -153,3 +153,9 @@ Review round 4: tests only, plus the seam step WriteStep::AfterLink (after link_
 
 Security review (fresh context, 2027-01-01): round 1 no blocker, one SHOULD (links outside specs/, also the code-review blocker) and ten notes; round 2 no blocker, no SHOULD, three notes (doc comment fixed, residual race stated in §9.6, empty-folder replace on file systems without no-replace noted in code). Code review: round 1 blocker fixed, rounds 2 and 3 no blocker, their SHOULDs fixed in 123be46 and 637ac5b. GIT_* variables under mise or direnv are left for a follow-up card.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Built in PR #141: alz spec archive <id> [--dry-run], the hardened history read, the locked write protocol with undo, the CLI output and exit codes, the .layer/ invariant exception, docs and tests. Security review: no blocker after two rounds; code review: the round-1 blocker (links outside specs/) fixed, rounds 2 to 4 no blocker. CI green on all 8 checks, the Linux-only laws included. Merged with the owner's approval on 2027-01-02.
+<!-- SECTION:FINAL_SUMMARY:END -->
