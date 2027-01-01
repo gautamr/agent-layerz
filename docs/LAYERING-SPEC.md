@@ -211,8 +211,11 @@ came from:
 
 Files the tool did not generate are **never overwritten**, with one exception: `alz spec archive`
 (planned, §9.6 "Archive") rewrites the `spec.md` and `architecture.md` files (creating either for
-a context that has none) and moves the change folders of the spec store, inside `specs/` only. A path collision is a build error unless `--adopt` is passed, which turns the repo's hand-written agent config into repo-layer
-sources first, so an existing repo needs only `alz init` and `alz build --adopt`:
+a context that has none), creates `specs/archive/` when it is missing and, in each folder it
+writes, temporary files `.alz-<pid>-<n>.tmp` that it renames or removes, and moves the change
+folders of the spec store, inside `specs/` only. A path collision is a build error unless
+`--adopt` is passed, which turns the repo's hand-written agent config into repo-layer sources
+first, so an existing repo needs only `alz init` and `alz build --adopt`:
 
 | Hand-written | Becomes |
 |---|---|
@@ -514,7 +517,10 @@ The build must leave these alone, even when a layer has a file at the same path:
   exception to never overwriting a file alz did not generate (§4.3).
 - `.claude/settings.local.json`, any `*.local.*` file.
 
-The list is extendable through `protected_paths:` in the repo manifest.
+The list is extendable through `protected_paths:` in the repo manifest. Its entries limit the build
+only: `alz spec archive` writes what §9.6 "Archive" allows whatever they say, so a context whose
+living files must not change is guarded in review, with a `CODEOWNERS` entry for
+`specs/<context>/` for example.
 
 Each entry is a glob over the path from the repository root. `**` matches any number of
 folders, and `**/` at least none. `*` matches any run of characters within one segment, and `?`
@@ -1122,7 +1128,7 @@ before paths. Refs and object ids are validated before they are used (§5.2, §5
   - Output that does not read as `git version <major>.<minor>…` gives
     `an unreadable version` in place of `<version>`, and a git that cannot be started gives
     `found none`.
-  - The note on 2.44 (`GIT_NO_LAZY_FETCH`, below) still applies, and so does the advice to
+  - The note on 2.45 (`GIT_NO_LAZY_FETCH`, below) still applies, and so does the advice to
     use 2.45.1 or later when a local `git:` source may be an untrusted repository
     (`docs/target-facts.md` §11).
 - **Environment.** Each call gets alz's own environment with these changes and no others:
@@ -1274,7 +1280,7 @@ ignored and written again (and never removed). Reading the tree:
   unresolvable ref.
 - Every git call that reads the tree sets `GIT_NO_REPLACE_OBJECTS=1` and
   `GIT_NO_LAZY_FETCH=1`: no replace ref swaps an object, and no partial clone fetches one.
-  Git honours `GIT_NO_LAZY_FETCH` from version 2.44; an older git may still fetch a missing
+  Git honours `GIT_NO_LAZY_FETCH` from version 2.45 (`docs/target-facts.md` §22); an older git may still fetch a missing
   blob from a partial clone's promisor remote.
 - The repository being built must hold every blob the tree lists, as a blob
   (`git cat-file --batch-check`), before a cached entry is trusted or a new one is written, so
@@ -4963,18 +4969,26 @@ limits" and without following a link.
 
 **Archive.** (Planned: TASK-185.3.1 builds the merge in alz-core, and TASK-185.3.2 the git read,
 the writes and the command; decision-58, decision-59, decision-60.) `alz spec archive <change-id>
-[--dry-run]` merges one open change into the living specs and the living architectures:
+[--dry-run]` merges one open change into the living specs and the living architectures. It runs
+the steps below in order and stops after the first step that finds an error, steps 4 to 6
+counting as one, so the errors it prints are those of one step; warnings are printed as lint
+prints them and never refuse. The date of the archive folder is the UTC day when the run starts.
 1. It runs every lint rule on the whole store, without the hidden scenarios, and on the change the
    rules that `--gate design` adds, those of the spec gate included (SPEC121, SPEC136, SPEC146,
    SPEC170, SPEC173 and SPEC174), and refuses on any error: an ADDED id that is used already is
    SPEC112 (SPEC182 for an element), and a MODIFIED or REMOVED id that the living spec lacks is
-   SPEC131 (SPEC184 for an element that the living architecture lacks). Each file is read once, and
-   the steps below work on the bytes that this step read.
-2. For each MODIFIED and REMOVED block, of a requirement or of an element, it reads the context's
-   `spec.md` or `architecture.md` as it was at the block's `Based on` commit, with one
-   `git cat-file blob --end-of-options <commit>:./specs/<context>/<file>` for each file and commit,
-   run in the repository root (the git call is described below). It compares the block there with
-   its block now: the lines from its heading to its last line that is not blank, each without its
+   SPEC131 (SPEC184 for an element that the living architecture lacks). It keeps the bytes that
+   this step read of the files it may write (the `spec.md` and `architecture.md` of each context
+   that the change names) and of the change's files, and the later steps work on those bytes.
+2. Before any git runs, the change is SPEC306, at the `Based on:` line of the first block that
+   needs a 65th pair, when its MODIFIED and REMOVED blocks need more than 64 distinct pairs of a
+   living file and a `Based on` commit, and a folder `specs/archive/<yyyy-mm-dd>-<change-id>/`
+   that exists already is SPEC303.
+3. For each MODIFIED and REMOVED block, of a requirement or of an element, it reads the context's
+   `spec.md` or `architecture.md` as it was at the block's `Based on` commit: each pair once,
+   with one `git cat-file blob` (the git call is described below), comparing every block that
+   needs it and keeping none of the old text after that. It compares the block there with its
+   block now: the lines from its heading to its last line that is not blank, each without its
    line end, so a carriage return and the blank lines after a block make no difference. When they
    differ, or the file at the commit holds no block with that id, another change has modified the
    block first: SPEC301 for a requirement, at the heading of its delta, whose delta is then rebased
@@ -4982,96 +4996,151 @@ the writes and the command; decision-58, decision-59, decision-60.) `alz spec ar
    passes the design gate again. A file that git cannot give is SPEC302 at the block's `Based on:`
    line: git exits with an error (an unknown commit, a file the commit lacks, a commit that a
    shallow clone does not hold, a blob that a partial clone has not fetched), writes more than
-   1048576 bytes, or writes text that is not valid UTF-8. A change that only adds runs no git.
-3. The merge. A block's *span* is its heading and the lines after it up to the next heading of
-   level 1 to 3 outside fenced code or the end of its section, and its *content* is the lines of its
-   span from its heading to its last line that is not blank. Its section is the file's
-   `## Requirements` section (the last one when the file has several) or its `## Elements` section.
-   - The content of a MODIFIED block replaces the content of the old block in place; the blank lines
-     after the old content stay.
-   - The old block of a REMOVED id is deleted, its whole span, the blank lines after its content
-     included.
-   - The ADDED blocks, in the order of the deltas, each as a blank line and its content, go after the
-     last line of the section that is not blank, or after the section's heading when it has none;
-     the blank lines of the section before the next heading stay after them.
-   - The content of a MODIFIED or ADDED block is its content in `deltas.md` or `design.md` without
-     its `Based on:` line and its `Was:` lines, each removed with the blank lines right after it,
-     with its links rewritten (step 4), and with a line feed after its last line when that line has
-     no line end.
+   1048576 bytes, or writes text that is not valid UTF-8. A folder that git does not take as a
+   repository is the error `git`, not SPEC302 (below). A change that only adds runs no git.
+4. The merge. A block's *section* is the `## Requirements` section of `spec.md` that holds it
+   (lint reads every such section of a file that has several) or the `## Elements` section of
+   `architecture.md`. Its *span* is its heading and the lines after it up to the next heading of
+   level 1 to 3 outside fenced code or the end of its section, and its *content* is the lines of
+   its span from its heading to its last line that is not blank. The *text* of a MODIFIED or ADDED
+   delta is its content in `deltas.md` or `design.md` less its `Based on:` line and its `Was:`
+   lines outside fenced code, each removed with the blank lines right after it, then cut after its
+   last line that is not blank, with its links rewritten (step 5) and a line feed after its last
+   line when that line has none. Each file is edited in two passes, so no edit lands inside
+   another:
+   - First, on the file as step 1 read it, the content of the old block of each MODIFIED id is
+     replaced in place by the delta's text, the blank lines after the old content staying, and the
+     span of the old block of each REMOVED id is deleted, the blank lines after its content
+     included. A MODIFIED delta whose text equals the old content leaves the file as it was.
+   - Then, on the text that the first pass leaves, the ADDED blocks, in the order of the deltas,
+     each as a blank line and its text, go after the last line of the file's last
+     `## Requirements` section (or its `## Elements` section) that is not blank, or after the
+     section's heading when it has none; the blank lines of the section before the next heading
+     stay after them.
 
-   The requirement deltas merge into each context's `spec.md` under `## Requirements`, and the
-   architecture deltas of `design.md` into each context's `architecture.md` under `## Elements`.
-   A context that has no `spec.md` gets one for its first ADDED requirement, and one that has no
-   `architecture.md` gets one for its first ADDED element: the line `# <context> spec` or
-   `# <context> architecture`, a blank line, the line `## Requirements` or `## Elements`, and the
-   blocks as above. A file without that heading gets a blank line, the heading and the blocks at its
-   end. A file that does not end with a line feed gets one before anything is added at its end.
-   Every line end that archive adds is a line feed, and the lines of a block keep their own bytes, a
-   carriage return included. Every other byte of the file stays as it was. A change without
-   `design.md`, or whose `design.md` has no architecture section, changes no `architecture.md`.
-4. Links. A merged block moves from `specs/changes/<change-id>/` to `specs/<context>/`, so a relative
+   The requirement deltas merge into each context's `spec.md`, and the architecture deltas of
+   `design.md` into each context's `architecture.md`. A context that has no `spec.md` gets one for
+   its first ADDED requirement, and one that has no `architecture.md` gets one for its first ADDED
+   element: the line `# <context> spec` or `# <context> architecture`, a blank line, the line
+   `## Requirements` or `## Elements`, and the blocks as above. A file without that heading gets a
+   blank line, the heading and the blocks at its end. A file that does not end with a line feed
+   gets one before anything is added at its end. Every line end that archive adds is a line feed,
+   and the lines of a block keep their own bytes, a carriage return included. Every other byte of
+   the file stays as it was. A change without `design.md`, or whose `design.md` has no
+   architecture section, changes no `architecture.md`.
+5. Links. A merged block moves from `specs/changes/<change-id>/` to `specs/<context>/`, so a relative
    link in it would name another path. In its lines outside fenced code, code spans included, each
    inline link target that lint checks ("Links") is rewritten to name, from `specs/<context>/`, the
-   path that it named from the change's folder: that path written relative to `specs/<context>/`,
-   with `..` for each folder to climb and `.` for that folder itself, its `#` fragment, a final `/`
-   and the `<` and `>` around it kept. Nothing else of the line changes, and reference links,
-   autolinks and HTML, which lint does not check, stay as they are. The diff shows each rewritten
-   line.
-5. The merged store. Read back with the rules above, each file the merge writes holds exactly the
-   planned blocks in their order: its blocks less the REMOVED ones, each MODIFIED one in its place,
-   and the ADDED ones at the end in the order of the deltas. A file that does not is SPEC305, as
-   when a fenced code block left open hides the blocks after it. Then archive runs every lint rule
-   on the store as the merge leaves it, in memory: the merged files, the change's folder under
-   `archive/`, and no hidden scenarios. Each error refuses the archive, with its own rule id and its
-   message followed by ` after the merge`: an intake file that maps an item to a requirement the
-   change removes (SPEC144), a link into the change's folder (SPEC150) or a merged file larger than
-   1048576 bytes (SPEC902), say. An error in the folder of another open change is not reported:
-   that change's own archive, or the next lint, finds it.
-6. The change's files move to `archive/<yyyy-mm-dd>-<change-id>/`, dated with the UTC day of the
-   run. A folder of that name that exists already is SPEC303.
+   path that it named from the change's folder; a target that names the change's folder or a path
+   inside it is rewritten to name the same path inside `specs/archive/<yyyy-mm-dd>-<change-id>/`,
+   where it moves. The path is written relative to `specs/<context>/`, with `..` for each folder to
+   climb and `.` for that folder itself, and its `#` fragment, a final `/` and the `<` and `>`
+   around it are kept. A target that names the folder of another open change, or a path inside it,
+   is SPEC307 at its line in `deltas.md` or `design.md`, because that folder moves when that change
+   is archived. Nothing else of the line changes, and reference links, autolinks and HTML, which
+   lint does not check, stay as they are. The diff shows each rewritten line.
+6. The merged store. Read back with the rules above, each file the merge writes holds exactly the
+   planned blocks in their order (its blocks less the REMOVED ones, each MODIFIED one in its place,
+   and the ADDED ones at the end of the last section in the order of the deltas); the content of
+   each block is exactly its planned text (the delta's text for a MODIFIED or ADDED block, its old
+   content for any other); and each line outside the spans the merge touched is inside fenced code
+   in the new file exactly when it was in the old one. A file that breaks any of these is SPEC305,
+   as when a fence that a merged block leaves open swallows the lines after it. Then archive runs
+   every lint rule on the store as the merge leaves it, in memory: the merged files, the change's
+   files at their path under `archive/`, the other files of the store read again, and no hidden
+   scenarios. Each error refuses the archive, with its own rule id and its message followed by
+   ` after the merge`, such as
+   `error [spec] specs/orders/screens/order-detail.md:14: SPEC144 REQ-ORD-007 is not defined after the merge`
+   for an intake file that maps an item to a requirement the change removes; a link into the
+   change's old folder (SPEC150) and a merged file larger than 1048576 bytes (SPEC902) are others.
+   Each finding names a path and a line as they are now: a line of a merged block at its line in
+   `deltas.md` or `design.md`, another line of a merged file at its line in that file before the
+   merge, a heading line of a file the merge creates at that file without a line, and a line of
+   the change's files at its path under `changes/`. An error in the folder of another open change
+   does not refuse the archive: it is printed as a note, `note [spec] <path>:<line>: <rule>
+   <message> after the merge`, because that change has to be rebased before its own archive. So
+   when two open changes modify or remove the same block, the store is not lint-clean after the
+   first is archived until the second is rebased (SPEC131, or SPEC301 from its archive). Archive
+   does not read the hidden scenarios: a hidden scenario that covers a requirement the change
+   removes is found by the next `alz spec lint --scenarios` (SPEC144).
+7. The change's files move to `archive/<yyyy-mm-dd>-<change-id>/`.
 
 It plans every file before it writes one, and on any finding, a conflict (SPEC301) included, writes
-nothing. Before it writes, it prints on standard output the diff of each `spec.md` and
-`architecture.md` it changes or creates, in path order and as `alz diff` prints one (§10.3; a new
-file is compared with empty text), then the lines `rename from specs/changes/<change-id>/` and
-`rename to specs/archive/<yyyy-mm-dd>-<change-id>/`; `--dry-run` stops there and writes nothing.
-This is the one exception to never overwriting a file alz did not generate (§4.3): it writes only
-`spec.md` and `architecture.md` files, creates one only for a context that has none, and moves
-only change folders, all inside `specs/`. The build never writes under `specs/` (§4.5). The same
-files on the same day give byte-identical output.
+nothing. This is the one exception to never overwriting a file alz did not generate (§4.3): it
+writes only `spec.md` and `architecture.md` files, creates one only for a context that has none,
+creates `specs/archive/` when it is missing and the temporary files of its writes, and moves only
+change folders, all inside `specs/`. The build never writes under `specs/` (§4.5). The same files
+on the same day give byte-identical output.
 
-The writes go through the repository-root capability, never through a link (§4.3 "Links"), in three
-steps:
-- It checks, writing nothing, that each file it changes is still a regular file that holds the
-  bytes it read, that nothing is at a file it creates or at the archive folder, and that the
-  change's files still hold the bytes it read. Otherwise it writes nothing, and the error `spec` at
-  the path says `changed since it was read; run alz spec archive again`.
-- It writes the files in path order: a file that exists as a temporary file in its folder, renamed
-  over it, with the permission bits of the old file less the set-user-id, set-group-id and sticky
-  bits, so a private file stays private; a new file as a temporary file linked to its name, with
-  mode `0644`, which fails when anything is there.
-- Last, it moves the change's folder with a rename that never replaces a folder that holds
-  anything, after creating `specs/archive/` with mode `0777` less the umask when it is missing.
+When the plan is whole, and for a run that writes after the checks below, it prints on standard
+output a unified diff of each `spec.md` and `architecture.md` it changes or creates, one file after
+another in path order, in the form of §10.3 "`alz diff`" (a created file is compared with empty
+text), then the lines `rename from specs/changes/<change-id>/` and
+`rename to specs/archive/<yyyy-mm-dd>-<change-id>/`. In the diff each control and format character
+of a line (the set of §10.1 class 1, a carriage return included, but not the line feed that ends
+the line) is written `\u{XXXX}` as in class 2, and each `\` as `\\`, so no escape sequence
+reaches the terminal and two lines that differ only by an invisible character never print alike.
+`--dry-run` stops after the diff, writes nothing, takes no lock and makes none of the checks below.
 
-Until the folder moves, the change is still open. A write that fails part way is the error `spec`
-at the path, `cannot be written: <cause>`, with one `note [spec] <path>: written before the failure`
-for each file already written, and exit 1; git can undo those writes. A second run then refuses,
-with SPEC112, SPEC131 or SPEC301, because the living files hold the merged blocks already; only a
-change whose every MODIFIED block equals its old block merges again, to the same bytes. A run that
-is killed between writing a temporary file and renaming it leaves a file `.alz-<pid>-<n>.tmp` in
-that folder, which lint reports as SPEC102.
+A run that writes holds an exclusive lock on the `specs/` folder (`flock` on its handle, without
+waiting) from before its first read until after the folder moves. When another process holds it,
+the run is the error `spec` at `specs/`, `another alz spec archive is running`, and reads and
+writes nothing. Its writes go through the repository-root capability, never through a link
+(§4.3 "Links"), in three steps:
+- Before it writes any file, it checks that each file it rewrites is a regular file with one link,
+  owned by the user alz runs as, that holds the bytes it read, all from one `fstat` of the opened
+  file; that nothing is at a file it creates or at the archive folder; and that the change's files
+  still hold the bytes it read. A failed check writes nothing and is the error `spec` at the path:
+  `changed since it was read; run alz spec archive again`, `has more than one link; archive
+  rewrites only a file with one` or `belongs to another user; archive rewrites only files of the
+  user who runs it`. Then it opens `specs/changes/`, and opens `specs/archive/` or creates it with
+  mode `0777` less the umask.
+- It writes the files in path order. A file that exists is written as a temporary file in its
+  folder and renamed over it, after checking again, just before the rename, that the file at that
+  name is the one it checked and holds the bytes it read. The new file gets the permission bits
+  of the old one from that `fstat`, less the set-user-id, set-group-id and sticky bits, so a
+  private file stays private; its owner is the user alz runs as and its group that of its folder,
+  and no ACL or extended attribute of the old file is kept. A file it creates is a temporary file
+  linked to its name, which fails when anything is there, with mode `0644` less the umask.
+- Last, it moves the change's folder into `specs/archive/` with a rename that never replaces a
+  folder that holds anything.
 
-The git call runs through the git runner of §6 "Git subprocesses": the git found once on `PATH`,
-2.30 or later, with no shell, no terminal and the 2 minute deadline. Its environment is that of
-§9.4's identity calls with `GIT_NO_REPLACE_OBJECTS=1` and `GIT_NO_LAZY_FETCH=1` added, so no
-replace ref swaps the old file and no partial clone fetches it over the network (git honours the
-second from 2.44, §6). The commit is the 40 or 64 hexadecimal digits that SPEC132, or SPEC180 for
-an element, checked, and it follows `--end-of-options`, so git cannot read it as an option. The path
-is made of a context name and a fixed file name, and its `./` makes git read it from the
-repository root when the repository is a folder of a larger work tree (`docs/target-facts.md` §22).
-The call reads no index and runs no filter or hook, at most 1048576 bytes of its output are read,
-and its standard error is not printed. A git that cannot be started, or is older than 2.30, is the
-error `git` of §6, and a call that outlives its deadline is the error `git` with the message
+Until the folder moves, the change is still open. When a write fails after a file was written,
+archive undoes what it wrote: it writes each file it rewrote back from the bytes it read, the same
+way, unlinks each file it created while that is still the file it created, and removes
+`specs/archive/` when it created it and the folder is empty. The failure is the error `spec` at the
+path, `cannot be written: <cause>`, and each file it wrote gets `note [spec] <path>: restored` or
+`error [spec] <path>: could not be restored: <cause>; run git restore -- <path>` (for a file it
+created, `could not be removed: <cause>; delete it`), with exit 1. A run that is killed while it
+writes leaves some living files merged and the change open: `git restore -- <path>` undoes each
+rewritten file and deleting undoes each created one, or, when every planned file is written and
+only the move is missing, `git mv specs/changes/<change-id> specs/archive/<yyyy-mm-dd>-<change-id>`
+completes it. A run after a killed run, or after a file that could not be restored, refuses with
+SPEC112, SPEC131, SPEC182, SPEC184, SPEC301 or SPEC304, because the living files hold merged blocks
+already; only a change whose every MODIFIED delta equals its old block merges again, to the same
+bytes. A killed run can also leave a file `.alz-<pid>-<n>.tmp` in a folder it writes, which lint
+reports as SPEC102.
+
+The history is read through the git runner of §6 "Git subprocesses": the git found once on
+`PATH`, 2.30 or later, with no shell, no terminal and the 2 minute deadline. Before the first
+read, one `git rev-parse --git-dir` in the repository root, with `LC_ALL=C` as in §9.4, tells a
+folder that git does not take as a repository from a missing file: when it fails, as it does
+outside a repository and in one that `safe.directory` does not allow, the run is the error `git`,
+`cannot read the history of specs/: git does not take this folder as a repository`, and no block
+gets SPEC302. Each read runs
+`git -c core.fsmonitor=false cat-file blob --end-of-options <commit>:./specs/<context>/<file>` in
+the repository root, with the environment of §9.4's identity calls and `GIT_NO_REPLACE_OBJECTS=1`,
+`GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL` added. So no replace ref swaps the old
+file, and no partial clone fetches it: git from 2.45 on honours `GIT_NO_LAZY_FETCH`, and for an
+older git the empty `GIT_ALLOW_PROTOCOL` allows no transport for the fetch (`docs/target-facts.md`
+§22). The commit is the 40 or 64 hexadecimal digits that SPEC132, or SPEC180 for an element,
+checked, and it follows `--end-of-options`, so git cannot read it as an option. The path is made
+of a context name and a fixed file name, and its `./` makes git read it from the repository root
+when the repository is a folder of a larger work tree. The call reads no index and runs no hook,
+filter, textconv, pager or fsmonitor; its standard error is not printed, and once its output
+passes 1048576 bytes the runner ends git's whole process group without reading the rest. A git
+that cannot be started, or is older than 2.30, is the error `git` of §6, and a call that outlives
+its deadline is the error `git` with the message
 `cannot read specs/<context>/<file> at <commit>: git did not finish within 120 seconds`; either way
 nothing is written. Every `Based on` commit has to be in the clone, so a CI job that runs archive
 checks out the full history (in GitHub Actions, `fetch-depth: 0`); in a shallow or partial clone
@@ -5082,10 +5151,16 @@ specs/archive/<yyyy-mm-dd>-<change-id>/; <n> files changed`, and after a dry run
 run; <change-id> would be archived to specs/archive/<yyyy-mm-dd>-<change-id>/ and <n> files would
 change; nothing written`, with `file` when `<n>` is 1. On a refusal the findings go to standard
 error as lint prints them, no diff is printed, and standard output holds `spec archive: <change-id>
-refused with <e> findings; nothing written`, with `finding` when `<e>` is 1. A `<change-id>` that
-is not a kebab-case name or that names no open change is a usage error (exit 2, nothing on
-standard output), as for lint, and a store that the operating system refuses to read is the error
-`spec` of lint. The exit codes are those of "Findings".
+refused with <e> findings; nothing written`, with `finding` when `<e>` is 1. After an error that
+stops the run before it writes (the error `git`, a held lock, a failed check, or the error `spec`
+of a store that the operating system refuses to read, as for lint), standard output holds nothing.
+After a write that fails, it holds the diff and the rename lines, then `spec archive: <change-id>
+not archived; the change is still open`. A `<change-id>` that is not a kebab-case name or that
+names no open change is a usage error (exit 2, nothing on standard output), as for lint. The exit
+codes are those of "Findings". On Windows (planned, TASK-175) the command refuses before it reads
+anything, with the error `spec` `alz spec archive is not available on Windows`, and exits 69
+(§10.1), because its lock, its checks and its folder move rest on folder handles that the Windows
+build does not have.
 
 **Contract.** (TASK-185.5.) The contract check runs like trace, in the producing repository and
 then in the hub, and never reads outside the repository it runs in. In the producing repository it
@@ -5194,11 +5269,11 @@ layer's skills cite these ids.
 | SPEC141 | lint | author | an intake table missing, or with another header or number of cells | `error [spec] specs/orders/screens/order-detail.md:9: SPEC141 the Fields table does not have the header of the format` |
 | SPEC142 | lint | author | an item without its source | `error [spec] specs/orders/screens/order-detail.md:12: SPEC142 the Source cell is not API, computed by API, app or static` |
 | SPEC143 | lint | author | an item mapped to neither one id, `needs requirement` nor one marker | `error [spec] specs/orders/sources/S-4.md:11: SPEC143 the item is not mapped to a requirement, needs requirement or a marker` |
-| SPEC144 | lint | author | an id in an intake file or a hidden scenario that no living spec and no open change defines | `error [spec] specs/orders/screens/order-detail.md:14: SPEC144 REQ-ORD-031 is not defined` |
+| SPEC144 | lint, archive | author | an id in an intake file or a hidden scenario that no living spec and no open change defines | `error [spec] specs/orders/screens/order-detail.md:14: SPEC144 REQ-ORD-031 is not defined` |
 | SPEC145 | lint | domain-expert | a Status cell outside the four statuses, or `decided` without who and where | `error [spec] specs/orders/sources/S-4.md:12: SPEC145 decided needs who decided and where` |
 | SPEC146 | lint at the spec gate | author | `needs requirement` left in an intake file of a context the change touches | `error [spec] specs/orders/screens/order-detail.md:16: SPEC146 needs requirement is left; the spec gate maps every item` |
 | SPEC147 | lint | designer | a state image that is missing or named for another screen | `error [spec] specs/orders/screens/order-detail.md:24: SPEC147 order-detail--empty.png is not in screens/png/` |
-| SPEC150 | lint | author | a relative link that does not resolve inside the repository | `error [spec] specs/orders/spec.md:16: SPEC150 the link does not name a file or folder in the repository` |
+| SPEC150 | lint, archive | author | a relative link that does not resolve inside the repository | `error [spec] specs/orders/spec.md:16: SPEC150 the link does not name a file or folder in the repository` |
 | SPEC151 | lint | author | a link into `specs/scenarios/` from a file outside it | `error [spec] specs/changes/refunds/proposal.md:9: SPEC151 a link into the hidden scenarios` |
 | SPEC160 | lint with `--scenarios` | qa-engineer | a hidden scenario without its heading, its `Covers:` or `Runs against:` line, or one of its sections | `error [spec] specs/scenarios/orders/refund-limit.md: SPEC160 no Judge section` |
 | SPEC170 | lint at the design gate | architect | a change not on the fast lane (with `proposal.md`, or without it and breaking SPEC136) and without `design.md` | `error [spec] specs/changes/refunds/design.md: SPEC170 the design gate needs design.md` |
@@ -5224,10 +5299,12 @@ layer's skills cite these ids.
 | SPEC214 | trace in the hub | author | a trace report that is not valid JSON or not in the report format | `error [spec] reports/app.json: SPEC214 not a trace report` |
 | SPEC220 | trace at the plan or verify gate | engineering-manager (plan), qa-engineer (verify) | a measure below the gate's threshold | `error [spec] specs/changes/refunds/: SPEC220 tests cover 7 of 9 requirements; the verify gate needs 100 percent` |
 | SPEC301 | archive | domain-expert | a MODIFIED or REMOVED requirement whose block changed after its `Based on` commit | `error [spec] specs/changes/refunds/deltas.md:20: SPEC301 REQ-ORD-007 changed in specs/orders/spec.md after its Based on commit; rebase the delta` |
-| SPEC302 | archive | author | a `Based on` commit at which git cannot give the spec or the architecture: an unknown commit, a file the commit lacks, a commit or blob that a shallow or partial clone does not hold, or a file larger than 1 MiB there | `error [spec] specs/changes/refunds/deltas.md:21: SPEC302 git cannot read specs/orders/spec.md at the Based on commit` |
+| SPEC302 | archive | author | a `Based on` commit at which git cannot give the spec or the architecture: an unknown commit, a file the commit lacks, a commit or blob that a shallow or partial clone does not hold, or a file larger than 1 MiB or not valid UTF-8 there | `error [spec] specs/changes/refunds/deltas.md:21: SPEC302 git cannot read specs/orders/spec.md at the Based on commit` |
 | SPEC303 | archive | domain-expert | an archive folder of the same name that exists already | `error [spec] specs/archive/2027-01-15-refunds/: SPEC303 the archive folder exists already` |
 | SPEC304 | archive | architect | a MODIFIED or REMOVED element whose block changed after its `Based on` commit | `error [spec] specs/changes/refunds/design.md:60: SPEC304 ARC-ORD-003 changed in specs/orders/architecture.md after its Based on commit; rebase the design` |
-| SPEC305 | archive | author | a merged `spec.md` or `architecture.md` that does not read back with exactly the planned blocks in their order | `error [spec] specs/orders/spec.md: SPEC305 REQ-ORD-021 does not read back where the merge puts it; a fenced code block may be left open` |
+| SPEC305 | archive | author | a merged `spec.md` or `architecture.md` that does not read back as planned: other blocks or another order, a block whose content is not its planned text, or a line outside the merged spans whose fenced state changed | `error [spec] specs/orders/spec.md: SPEC305 REQ-ORD-021 does not read back where the merge puts it; a fenced code block may be left open` |
+| SPEC306 | archive | author | a change whose MODIFIED and REMOVED blocks need more than 64 distinct pairs of a living file and a `Based on` commit | `error [spec] specs/changes/refunds/deltas.md:812: SPEC306 the change needs more than 64 reads of the history; rebase the deltas onto fewer commits` |
+| SPEC307 | archive | author | a link in a merged block that names the folder of another open change, or a path inside it | `error [spec] specs/changes/refunds/deltas.md:31: SPEC307 the link names specs/changes/returns/, the folder of another open change, which moves when that change is archived` |
 | SPEC401 | contract in the hub | api-architect | a breaking change to an operation that no MODIFIED or REMOVED delta of an open change covers | `error [spec] reports/api-contract.json: SPEC401 a breaking change to getOrder, and no open change modifies or removes REQ-ORD-004` |
 | SPEC402 | contract in the producing repository | api-architect | an operation added or changed since the base without valid `x-req` ids | `error [spec] api/openapi.yaml: SPEC402 createRefund has no x-req` |
 | SPEC403 | contract in the hub | author | a contract report that is not valid JSON or not in the report format | `error [spec] reports/api-contract.json: SPEC403 not a contract report` |
@@ -5249,7 +5326,11 @@ migration or a security rule, which the fast lane excludes (gr-spec §6). Keepin
 from builders rests on the hooks of TASK-185.7 and on instructions: an agent that runs a
 spec command with `--scenarios`, or reads the folder in a way the hooks do not see, can read them.
 None of this is a security boundary: whoever can change the store can change what it says, and the
-review of the change sees both.
+review of the change sees both. The `Based on` check of `alz spec archive` sees only the history
+of the branch it runs on: a change archived on another branch since this one left the default
+branch is not seen, so archive is run on a branch that is up to date with the default branch (the
+teammate guide of TASK-185.11 asks for it). An agent can run `alz spec archive` as a person can;
+the guard is the review of its diff in the pull request, as for any other change under `specs/`.
 
 ---
 
@@ -5461,7 +5542,8 @@ A command whose own text states other codes, such as `alz account which` (§10),
 
 **Exit code 69** (planned, TASK-175.9; decision-53). 69 means that the command is not available on
 this platform. Only `alz account allow` and `alz account allow --remove` on Windows exit with it
-(§7.13 "Account files and `alz account allow` on Windows"). It is `EX_UNAVAILABLE` of
+(§7.13 "Account files and `alz account allow` on Windows"), and `alz spec archive` on Windows
+(§9.6 "Archive", planned, TASK-185.3.2). It is `EX_UNAVAILABLE` of
 `sysexits.h`, as 70 is `EX_SOFTWARE`. A script can tell it apart from 1, which `allow` gives when
 it refuses for a reason a person can fix or when the person does not confirm.
 

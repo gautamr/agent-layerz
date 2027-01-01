@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2027-01-01T06:00:00Z'
+updated_date: '2027-01-01T06:34:00Z'
 labels:
   - area:rust
   - area:cli
@@ -38,13 +38,14 @@ In the change model a living spec changes only when a finished change is archive
 <!-- SECTION:PLAN:BEGIN -->
 ### Split (owner, 2027-01-01; decision-60)
 This task is the parent of two pull requests. Its acceptance criteria hold when both are done.
-- TASK-185.3.1: the archive plan in alz-core, pure: the Checked, Reconciled and ArchivePlan states, the merge byte for byte, the conflict check through a History port (SPEC301, SPEC302, SPEC304), the link rewrite, SPEC303, the read-back (SPEC305), the lint of the merged store, and their laws.
-- TASK-185.3.2, after TASK-185.3.1: the hardened git read, the clock, the write protocol, `alz spec archive <id> [--dry-run]` with its output and exit codes, the .layer/ invariant, the docs and the security review.
+- TASK-185.3.1: the archive plan in alz-core, pure: the Checked, Reconciled and ArchivePlan states, the merge byte for byte, the conflict check through a History port (SPEC301, SPEC302, SPEC304), the link rewrite (SPEC307), SPEC303, the history cap (SPEC306), the read-back (SPEC305), the lint of the merged store, and their laws.
+- TASK-185.3.2, after TASK-185.3.1: the hardened git read, the clock, the lock, the write protocol and its undo, `alz spec archive <id> [--dry-run]` with its output and exit codes, the .layer/ invariant, the docs and the security review.
 - TASK-185.16 (follow-up, discovered): a lint rule for a fenced code block that does not close inside its requirement block in spec.md or deltas.md.
+- TASK-186 (discovered in review): the same empty GIT_ALLOW_PROTOCOL for the tree reads of §6, since git honours GIT_NO_LAZY_FETCH only from 2.45.
 
 ### Where the design lives
-- The contract: docs/LAYERING-SPEC.md §9.6 "Archive" (all seven owner answers, marked planned for TASK-185.3.1 and TASK-185.3.2), §4.3, §4.5, §9.6 "Links", the rule catalogue (SPEC302 widened, SPEC305 new) and the §10 row.
-- The decision: decision-60, citing decision-58 item 7 and decision-59 item 4.
+- The contract: docs/LAYERING-SPEC.md §9.6 "Archive" (all seven owner answers, marked planned for TASK-185.3.1 and TASK-185.3.2), §4.3, §4.5, §9.6 "Links", "Limits", the rule catalogue (SPEC302 widened, SPEC305 to SPEC307 new) and the §10 row.
+- The decision: decision-60, citing decision-58 item 7 and decision-59 item 4; its items 8 to 14 are the refinements from the architecture and security reviews of 2027-01-01.
 - The git facts: docs/target-facts.md §22.
 - The plans: on TASK-185.3.1 and TASK-185.3.2. The first, single plan of this card, with the seven owner questions, is in the history of this file (commit "docs(spec): plan for alz spec archive (task-185.3)").
 
@@ -56,7 +57,7 @@ This task is the parent of two pull requests. Its acceptance criteria hold when 
 - #5 the architecture deltas and SPEC304: TASK-185.3.1.
 
 ### Release
-The command is new and changes no layer format, generated file or lock: a minor release through TASK-185.12, which depends on TASK-185.3.2. CI that runs archive needs the full history (fetch-depth 0).
+The command is new and changes no layer format, generated file or lock: a minor release through TASK-185.12, which depends on TASK-185.3.2 and TASK-185.16. CI that runs archive needs the full history (fetch-depth 0).
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
