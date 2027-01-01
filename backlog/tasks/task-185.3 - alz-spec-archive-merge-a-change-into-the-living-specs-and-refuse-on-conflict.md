@@ -5,10 +5,11 @@ status: To Do
 assignee:
   - '@implementer'
 created_date: '2026-12-25T15:16:00Z'
-updated_date: '2027-01-01T06:49:00Z'
+updated_date: '2027-01-01T06:50:00Z'
 labels:
   - area:rust
   - area:cli
+  - needs:owner-approval
 dependencies:
   - TASK-185.2
   - TASK-185.15
