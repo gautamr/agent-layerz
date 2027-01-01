@@ -5057,7 +5057,9 @@ error `spec` at the path, `cannot be read: <cause>`, no rule id and exit 1. `.gi
 it is a regular file; a link anywhere in the layout is SPEC901 and any other entry outside it is
 SPEC102. A broken `## ADDED`, `## MODIFIED` or `## REMOVED` block in an archived change is read only
 for the ids it uses (SPEC112). SPEC111, SPEC112, SPEC131, SPEC144, SPEC172 to SPEC175 and SPEC181 to
-SPEC185 are not decided while a file they need was not read. SPEC113 is not decided while
+SPEC185 are not decided while a file they need was not read. SPEC170, and SPEC136 of a change without
+`deltas.md`, read an absence, so a walk that stopped at the entry limit (SPEC904) decides neither: it
+did not look in every folder. SPEC113 is not decided while
 `specs/README.md` has no usable context table. The images of a link count as links (SPEC150), code
 spans are not skipped, and SPEC151 is
 raised whether or not `--scenarios` is given, without looking at the folder; the names `specs` and
