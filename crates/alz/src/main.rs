@@ -136,6 +136,9 @@ fn run_spec(args: SpecArgs, surroundings: Surroundings<'_>) -> ExitCode {
         SpecCommand::Lint(args) => {
             command::spec::lint::run(&args, surroundings, &mut io::stdout(), &mut io::stderr())
         }
+        SpecCommand::Archive(args) => {
+            command::spec::archive::run(&args, surroundings, &mut io::stdout(), &mut io::stderr())
+        }
     })
 }
 

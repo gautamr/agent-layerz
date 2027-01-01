@@ -21,6 +21,11 @@ impl Fault {
     /// The failure of a request that makes no sense (`EINVAL`): a name with a NUL in it.
     pub(super) const INVALID: Self = Self(Errno::INVAL);
 
+    /// Whether the failure is that the lock is held by another process (`EWOULDBLOCK`).
+    pub(crate) const fn is_busy(&self) -> bool {
+        matches!(self.0, Errno::WOULDBLOCK)
+    }
+
     /// What the failure was, as far as a capability decides on it.
     pub(crate) const fn kind(&self) -> FaultKind {
         match self.0 {

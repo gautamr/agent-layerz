@@ -3,9 +3,9 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::sys::Status;
 use crate::sys::windows::fault::Fault;
 use crate::sys::windows::handle::Handle;
+use crate::sys::{FileFacts, Status};
 
 /// What the open handle is: unreachable, there is no handle.
 pub(crate) fn status_of(handle: &Handle) -> Result<Status, Fault> {
@@ -41,4 +41,9 @@ pub(crate) fn read_child_link(parent: &Handle, _name: impl AsRef<OsStr>) -> Resu
 /// run there (git and `claude` are not found, so nothing is started).
 pub(crate) const fn is_executable_file(_candidate: &Path) -> bool {
     false
+}
+
+/// What one `fstat` of the open handle says: unreachable, there is no handle.
+pub(crate) fn file_facts(handle: &Handle) -> Result<FileFacts, Fault> {
+    match *handle {}
 }

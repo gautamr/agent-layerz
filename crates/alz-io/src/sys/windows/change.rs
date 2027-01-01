@@ -74,3 +74,18 @@ pub(crate) fn link_child(
 pub(crate) fn remove_tree(parent: &Handle, _name: impl AsRef<OsStr>) -> Result<(), Fault> {
     match *parent {}
 }
+
+/// Moves the folder `from` in `from_parent` to `to` in `to_parent`, replacing nothing.
+pub(crate) fn move_child_folder_without_replacing(
+    from_parent: &Handle,
+    _from: impl AsRef<OsStr>,
+    _to_parent: &Handle,
+    _to: impl AsRef<OsStr>,
+) -> Result<(), Fault> {
+    match *from_parent {}
+}
+
+/// Gives the open file a group.
+pub(crate) fn set_file_group(handle: &Handle, _group: u32) -> Result<(), Fault> {
+    match *handle {}
+}

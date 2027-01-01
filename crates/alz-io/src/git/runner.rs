@@ -3,11 +3,12 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use alz_core::env::EnvVars;
 use alz_core::git::{
     CloneTransport, GitVersion, ObjectCheck, ObjectContent, TreeEntry, UnreadableOutput,
-    VersionRefusal, child_environment, repository_environment,
+    VersionRefusal, child_environment, history_environment, repository_environment,
 };
 use alz_core::lock::ObjectId;
 use alz_core::path::SafeRelPath;
@@ -137,6 +138,7 @@ impl GitRunner {
                 self.deadlines.other
             },
             stdout_limit: call.limit().bytes(),
+            end_at_limit: false,
         })?;
         if completed.status.success() {
             if completed.stdout_truncated {
@@ -171,7 +173,8 @@ impl GitRunner {
             directory: Some(call.directory()),
             input: None,
             deadline: self.deadlines.other,
-            stdout_limit: 64 * 1024,
+            stdout_limit: call.limit(),
+            end_at_limit: false,
         });
         match finished {
             Ok(done) if !done.stdout_truncated => Answer {
@@ -180,6 +183,55 @@ impl GitRunner {
                 stderr: done.stderr,
             },
             Ok(_) | Err(_) => Answer::not_run(),
+        }
+    }
+
+    /// How long one ordinary git call may take: the deadline of each history read is the shorter of
+    /// this and what is left of the budget of the run.
+    pub(super) const fn call_deadline(&self) -> Duration {
+        self.deadlines.other
+    }
+
+    /// Runs a call that reads the history (spec §9.6 "Archive") on the repository being built: its
+    /// environment is [`history_environment`], its deadline is `deadline`, and git's whole process
+    /// group is ended once its output passes the call's limit. The answer is whatever git did,
+    /// success or not.
+    ///
+    /// # Errors
+    ///
+    /// [`GitFailure`] when git cannot be started, a pipe fails, the deadline passes or the output
+    /// passes the limit; git's standard error is never part of it.
+    pub(super) fn run_history(
+        &self,
+        call: &RepositoryCall<'_>,
+        deadline: Duration,
+    ) -> Result<Answer, GitFailure> {
+        let arguments = call.arguments();
+        let environment = history_environment(&self.environment, call.messages());
+        let done = spawn::run(Invocation {
+            launcher: &self.launcher,
+            git: &self.git,
+            arguments: &arguments,
+            environment: &environment,
+            directory: Some(call.directory()),
+            input: None,
+            deadline,
+            stdout_limit: call.limit(),
+            end_at_limit: call.ends_at_limit(),
+        })?;
+        if done.stdout_truncated {
+            Err(GitFailure::OutputTooLarge)
+        } else if !done.stdout_ended {
+            // A blob that was cut short would read as a changed or missing block.
+            Err(GitFailure::Io(io::Error::other(
+                "the output of git did not end after git did",
+            )))
+        } else {
+            Ok(Answer {
+                code: done.status.code(),
+                stdout: done.stdout,
+                stderr: done.stderr,
+            })
         }
     }
 

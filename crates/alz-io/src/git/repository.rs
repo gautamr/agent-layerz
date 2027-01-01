@@ -14,6 +14,7 @@ use alz_core::identity::{
 };
 use alz_core::memory::Tracking;
 use alz_core::path::SafeRelPath;
+use alz_core::spec::{CommitId, LivingFile};
 
 use super::runner::GitRunner;
 use crate::fs::{Changed, GitConfigSeal, RepoRoot};
@@ -69,7 +70,21 @@ pub(super) enum RepositoryCall<'a> {
         field: Field,
         declared: &'a CommitIdentity,
     },
+    /// `git -c core.fsmonitor=false cat-file blob --end-of-options <commit>:./specs/<context>/<file>`:
+    /// the living file at a commit, for `alz spec archive` (spec §9.6 "Archive"). The commit is
+    /// hexadecimal that a rule checked, the path a context name and a fixed file name.
+    BlobAt {
+        root: &'a Path,
+        commit: &'a CommitId,
+        file: &'a LivingFile,
+    },
 }
+
+/// The most standard output of an ordinary call: 64 KiB.
+const ORDINARY_LIMIT: u64 = 64 * 1024;
+
+/// The most of a living file that is read at a commit: 1 MiB (spec §9.6 "Archive").
+const BLOB_LIMIT: u64 = 1_048_576;
 
 fn os(text: &str) -> OsString {
     OsString::from(text)
@@ -88,8 +103,28 @@ impl RepositoryCall<'_> {
             | Self::Var { .. }
             | Self::Origin { .. }
             | Self::FileGet { .. }
-            | Self::FileSet { .. } => RepositoryMessages::Ignored,
+            | Self::FileSet { .. }
+            | Self::BlobAt { .. } => RepositoryMessages::Ignored,
         }
+    }
+
+    /// The most bytes of standard output the call accepts.
+    pub(super) const fn limit(&self) -> u64 {
+        match self {
+            Self::BlobAt { .. } => BLOB_LIMIT,
+            Self::GitDir { .. }
+            | Self::Tracked { .. }
+            | Self::ShowToplevel { .. }
+            | Self::Var { .. }
+            | Self::Origin { .. }
+            | Self::FileGet { .. }
+            | Self::FileSet { .. } => ORDINARY_LIMIT,
+        }
+    }
+
+    /// Whether git's process group is ended as soon as its output passes [`limit`](Self::limit).
+    pub(super) const fn ends_at_limit(&self) -> bool {
+        matches!(self, Self::BlobAt { .. })
     }
 
     pub(super) fn directory(&self) -> &Path {
@@ -100,7 +135,8 @@ impl RepositoryCall<'_> {
             | Self::Var { root, .. }
             | Self::Origin { root, .. }
             | Self::FileGet { root, .. }
-            | Self::FileSet { root, .. } => root,
+            | Self::FileSet { root, .. }
+            | Self::BlobAt { root, .. } => root,
         }
     }
 
@@ -154,6 +190,18 @@ impl RepositoryCall<'_> {
                 os("--end-of-options"),
                 os(field.user_key().as_str()),
                 os(declared_value(declared, *field)),
+            ],
+            // A `<rev>:<path>` is a tree lookup, not a pathspec. The `./` reads the path from the
+            // working directory, so a repository that is a folder of a larger work tree is read
+            // at its own path (target-facts §22). `--fsmonitor` is turned off on the command line,
+            // which outranks the untrusted `.git/config`.
+            Self::BlobAt { commit, file, .. } => vec![
+                os("-c"),
+                os("core.fsmonitor=false"),
+                os("cat-file"),
+                os("blob"),
+                os("--end-of-options"),
+                os(&format!("{}:./{}", commit.as_str(), file.path_text())),
             ],
         }
     }

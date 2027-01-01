@@ -14,6 +14,8 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,6 +41,9 @@ const ANNOUNCEMENT_GRACE: Duration = Duration::from_secs(1);
 /// What a read of a stream takes at a time.
 const CHUNK: usize = 8 * 1024;
 
+/// How often a call that ends at its output limit looks for the limit passing.
+const LIMIT_POLL: Duration = Duration::from_millis(10);
+
 /// One process to run.
 #[derive(Debug)]
 pub(super) struct Invocation<'a> {
@@ -51,6 +56,10 @@ pub(super) struct Invocation<'a> {
     pub input: Option<Vec<u8>>,
     pub deadline: Duration,
     pub stdout_limit: u64,
+    /// Whether git's whole process group is ended as soon as standard output passes the limit,
+    /// instead of reading the rest and dropping it (spec §9.6 "Archive": a blob is never read
+    /// past 1 MiB).
+    pub end_at_limit: bool,
 }
 
 /// A process that ended by itself.
@@ -60,6 +69,9 @@ pub(super) struct Completed {
     pub stdout: Vec<u8>,
     /// Whether git wrote more than the limit; the rest was read and dropped.
     pub stdout_truncated: bool,
+    /// Whether standard output ended by itself before the grace period passed. A stream that did
+    /// not end (a descendant of git keeps the pipe open) gave only what had come by then.
+    pub stdout_ended: bool,
     pub stderr: Vec<u8>,
 }
 
@@ -98,7 +110,13 @@ fn without_announcement(chunk: &[u8]) -> (&[u8], bool) {
 /// writer never blocks and memory stays bounded. When `announcement` is given, the first byte of
 /// the stream is expected to be [`READY_BYTE`]: it is taken off and reported there. Reading goes
 /// on after the caller stopped listening, so a writer that outlives the call is not cut off.
-fn pump(mut pipe: impl Read, limit: u64, announcement: Option<Sender<()>>, pieces: &Sender<Piece>) {
+fn pump(
+    mut pipe: impl Read,
+    limit: u64,
+    announcement: Option<Sender<()>>,
+    overflow: Option<&AtomicBool>,
+    pieces: &Sender<Piece>,
+) {
     let mut room = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut dropped = false;
     let mut announcement = announcement;
@@ -127,6 +145,9 @@ fn pump(mut pipe: impl Read, limit: u64, announcement: Option<Sender<()>>, piece
                 }
                 if kept < chunk.len() && !dropped {
                     dropped = true;
+                    if let Some(flag) = overflow {
+                        flag.store(true, Ordering::Release);
+                    }
                     pieces.send(Piece::Dropped).unwrap_or_default();
                 }
             }
@@ -144,9 +165,11 @@ fn stream(
     pipe: impl Read + Send + 'static,
     limit: u64,
     announcement: Option<Sender<()>>,
+    overflow: Option<Arc<AtomicBool>>,
 ) -> io::Result<Receiver<Piece>> {
     let (sender, receiver) = mpsc::channel();
-    thread::Builder::new().spawn(move || pump(pipe, limit, announcement, &sender))?;
+    thread::Builder::new()
+        .spawn(move || pump(pipe, limit, announcement, overflow.as_deref(), &sender))?;
     Ok(receiver)
 }
 
@@ -154,6 +177,8 @@ fn stream(
 struct Gathered {
     bytes: Vec<u8>,
     truncated: bool,
+    /// Whether the stream ended, and not the time ran out.
+    ended: bool,
 }
 
 /// Everything that arrives on `pieces` until the stream ends or `until` passes. A stream that has
@@ -162,15 +187,18 @@ fn gather(pieces: &Receiver<Piece>, until: Instant) -> Result<Gathered, GitFailu
     let mut gathered = Gathered {
         bytes: Vec::new(),
         truncated: false,
+        ended: false,
     };
     loop {
         match pieces.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok(Piece::Bytes(bytes)) => gathered.bytes.extend_from_slice(&bytes),
             Ok(Piece::Dropped) => gathered.truncated = true,
             Ok(Piece::Failed(error)) => return Err(GitFailure::Io(error)),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+            Err(RecvTimeoutError::Disconnected) => {
+                gathered.ended = true;
                 return Ok(gathered);
             }
+            Err(RecvTimeoutError::Timeout) => return Ok(gathered),
         }
     }
 }
@@ -193,6 +221,7 @@ fn watch(
     input: Option<Vec<u8>>,
     stdout_limit: u64,
     announcement: Sender<()>,
+    overflow: Option<Arc<AtomicBool>>,
 ) -> io::Result<Watch> {
     let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
     let stderr = child.stderr.take().ok_or_else(missing_pipe)?;
@@ -203,8 +232,8 @@ fn watch(
         in_thread(move || stdin.write_all(&bytes).unwrap_or_default())?;
     }
     Ok(Watch {
-        stdout: stream(stdout, stdout_limit, Some(announcement))?,
-        stderr: stream(stderr, STDERR_KEPT, None)?,
+        stdout: stream(stdout, stdout_limit, Some(announcement), overflow)?,
+        stderr: stream(stderr, STDERR_KEPT, None, None)?,
         status: in_thread(move || child.wait())?,
     })
 }
@@ -212,20 +241,34 @@ fn watch(
 /// Why waiting stopped before git finished.
 enum Stop {
     Expired,
+    /// Standard output passed its limit while git was still running.
+    Overflowed,
     Failed(GitFailure),
 }
 
-/// The status of the copy, if it comes before `until`.
+/// The status of the copy, if it comes before `until`. With an `overflow` flag the wait is a look
+/// every [`LIMIT_POLL`] at whether standard output passed its limit, which ends the wait at once.
 fn next_status(
     receiver: &Receiver<io::Result<ExitStatus>>,
     until: Instant,
+    overflow: Option<&AtomicBool>,
 ) -> Result<ExitStatus, Stop> {
-    match receiver.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        Ok(result) => result.map_err(|error| Stop::Failed(GitFailure::Io(error))),
-        Err(RecvTimeoutError::Timeout) => Err(Stop::Expired),
-        Err(RecvTimeoutError::Disconnected) => Err(Stop::Failed(GitFailure::Io(io::Error::other(
-            "a watcher of the git process stopped",
-        )))),
+    loop {
+        if overflow.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(Stop::Overflowed);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        let slice = overflow.map_or(left, |_| left.min(LIMIT_POLL));
+        match receiver.recv_timeout(slice) {
+            Ok(result) => return result.map_err(|error| Stop::Failed(GitFailure::Io(error))),
+            Err(RecvTimeoutError::Timeout) if Instant::now() < until => {}
+            Err(RecvTimeoutError::Timeout) => return Err(Stop::Expired),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Stop::Failed(GitFailure::Io(io::Error::other(
+                    "a watcher of the git process stopped",
+                ))));
+            }
+        }
     }
 }
 
@@ -310,9 +353,18 @@ pub(super) fn run(invocation: Invocation<'_>) -> Result<Completed, GitFailure> {
         process: Some(child.id()),
         announcement,
     };
-    let watch = watch(child, invocation.input, invocation.stdout_limit, announce)
-        .map_err(GitFailure::Io)?;
-    match next_status(&watch.status, until) {
+    let overflow = invocation
+        .end_at_limit
+        .then(|| Arc::new(AtomicBool::new(false)));
+    let watch = watch(
+        child,
+        invocation.input,
+        invocation.stdout_limit,
+        announce,
+        overflow.clone(),
+    )
+    .map_err(GitFailure::Io)?;
+    match next_status(&watch.status, until, overflow.as_deref()) {
         Ok(status) => {
             running.waited_for();
             let pipes_until = until.min(Instant::now() + PIPE_GRACE);
@@ -322,11 +374,17 @@ pub(super) fn run(invocation: Invocation<'_>) -> Result<Completed, GitFailure> {
                 status,
                 stdout: stdout.bytes,
                 stdout_truncated: stdout.truncated,
+                stdout_ended: stdout.ended,
                 stderr: stderr.bytes,
             })
         }
         // Dropping `running` ends the call.
         Err(Stop::Failed(failure)) => Err(failure),
+        Err(Stop::Overflowed) => {
+            running.end();
+            drop(watch.status.recv_timeout(REAP_GRACE));
+            Err(GitFailure::OutputTooLarge)
+        }
         Err(Stop::Expired) => {
             running.end();
             // Reap the copy so that no zombie stays behind; its result is of no use now.
