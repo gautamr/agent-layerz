@@ -55,7 +55,8 @@ pub(crate) fn file_facts(handle: &Handle) -> Result<FileFacts, Fault> {
         .map(|stat| {
             FileFacts::new(
                 entry_kind(FileType::from_raw_mode(stat.st_mode)).unwrap_or(EntryKind::Other),
-                u64::from(stat.st_nlink),
+                // `st_nlink` is `u16` on macOS and `u64` on Linux: widen to `i128`, which both fit.
+                u64::try_from(i128::from(stat.st_nlink)).unwrap_or(u64::MAX),
                 stat.st_uid,
                 stat.st_gid,
                 super::change::mode_bits(Mode::from_raw_mode(stat.st_mode)),
