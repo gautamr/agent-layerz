@@ -1,13 +1,13 @@
 ---
 id: TASK-187
 title: >-
-  The manifest-edit property test writes a generated directory name such as true
-  unquoted into its own input manifest
+  Two flaky tests on main: the manifest-edit proptest writes true unquoted, and
+  the design-lint doubling laws fail under CI load
 status: Done
 assignee:
   - '@claude'
 created_date: '2027-01-01T07:01:00Z'
-updated_date: '2027-01-01T07:05:00Z'
+updated_date: '2027-01-01T07:18:00Z'
 labels:
   - area:rust
 dependencies: []
@@ -27,6 +27,14 @@ The proptest the_manifest_edit_keeps_every_byte_outside_the_added_lines in crate
 - [x] #1 The generator never writes a held name that YAML reads as a boolean or null, and the failing seed is kept in proptest-regressions
 - [x] #2 mise run rust:check passes
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2027-01-01: PR #138 CI on ubuntu also failed two doubling laws of TASK-185.15 (ratio just over 3 under parallel tests, e.g. 35 ms then 106 ms), as the security re-review had warned. The laws now time four times the input against eight times the time (linear about 4, a product term 16), renamed four_times_..._take_less_than_eight_times_the_time, and spec-coverage follows.
+
+The B1-shape law is named four_times_the_contexts_and_design_elements_take_less_than_eight_times_the_time, to fit one line.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
