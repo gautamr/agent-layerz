@@ -815,3 +815,51 @@ fn spec307_a_link_into_another_open_change_refuses_at_its_line_in_the_delta() {
         "{found:?}"
     );
 }
+
+/// SPEC112: an ADDED id that a living spec holds refuses in step 1, before any history read.
+#[test]
+fn spec112_an_added_id_that_is_used_refuses_before_any_history_read() {
+    let store = store(
+        &living(&[req(1, "answer"), req(2, "answer")], ""),
+        &deltas_md(&[req(2, "answer")], &[modified(1, COMMIT, "twice")], &[]),
+        &design_only_prose(&["REQ-ORD-001", "REQ-ORD-002"]),
+    );
+    let mut git = Git::default();
+    let found = refusal(&plan(&store, &mut git));
+    assert!(
+        found.iter().all(|line| line.ends_with("SPEC112")),
+        "{found:?}"
+    );
+    assert_eq!(git.asked, []);
+}
+
+/// SPEC131: a MODIFIED id that no living spec holds refuses in step 1, before any history read.
+#[test]
+fn spec131_a_modified_id_that_no_living_spec_holds_refuses_before_any_history_read() {
+    let store = store(
+        &living(&[req(1, "answer")], ""),
+        &deltas_md(&[], &[modified(7, COMMIT, "twice")], &[]),
+        &design_only_prose(&["REQ-ORD-007"]),
+    );
+    let mut git = Git::default();
+    let found = refusal(&plan(&store, &mut git));
+    assert!(
+        found.iter().all(|line| line.ends_with("SPEC131")),
+        "{found:?}"
+    );
+    assert_eq!(git.asked, []);
+}
+
+/// SPEC182: an ADDED element id that a living architecture holds refuses in step 1.
+#[test]
+fn spec182_an_added_element_id_that_is_used_refuses_before_any_history_read() {
+    let design = "# refunds design\n\n## Test strategy\nAddresses: REQ-ORD-002\n\n## Architecture ADDED\n\n### ARC-ORD-001 Again\nText.\n";
+    let store = clean().put(DESIGN, design);
+    let mut git = Git::default();
+    let found = refusal(&plan(&store, &mut git));
+    assert!(
+        found.iter().any(|line| line.ends_with("SPEC182")),
+        "{found:?}"
+    );
+    assert_eq!(git.asked, []);
+}

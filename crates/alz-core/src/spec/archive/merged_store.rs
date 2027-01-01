@@ -279,3 +279,92 @@ pub(super) fn lint_merged<S: SpecSource>(
         notes: moved(notes),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::num::NonZeroU32;
+
+    use super::*;
+    use crate::spec::archive::delta::DeltaFile;
+    use crate::spec::archive::file::{LivingFile, LivingKind};
+    use crate::spec::finding::Problem;
+    use crate::spec::names::ContextName;
+    use crate::spec::rule::Rule;
+
+    fn line(n: u32) -> NonZeroU32 {
+        NonZeroU32::new(n).expect("a line number")
+    }
+
+    fn merged() -> Merged {
+        Merged {
+            file: LivingFile::new(
+                ContextName::try_from("orders").expect("a context"),
+                LivingKind::Spec,
+            ),
+            before: Some(String::new()),
+            after: String::new(),
+            origins: vec![
+                LineOrigin::Before(line(7)),
+                LineOrigin::Delta {
+                    file: DeltaFile::Deltas,
+                    line: line(12),
+                },
+                LineOrigin::Added,
+            ],
+            planned: Vec::new(),
+        }
+    }
+
+    fn at(path: &str, n: u32) -> Finding {
+        Finding::new(
+            path,
+            Problem::at(
+                line(n),
+                Rule::MergeReadBack,
+                crate::diagnostic::Message::new("x"),
+            ),
+        )
+    }
+
+    /// Spec §9.6 "Archive" 6: a finding of the merged store names a path and a line that exist now.
+    #[test]
+    fn a_finding_is_moved_to_the_line_it_came_from() {
+        let merged = merged();
+        let by_path = BTreeMap::from([("specs/orders/spec.md".to_owned(), &merged)]);
+        let change = KebabName::try_from("refunds").expect("a change");
+        let moved: Vec<(String, Option<u32>)> = [1, 2, 3]
+            .into_iter()
+            .map(|n| {
+                relocate(
+                    at("specs/orders/spec.md", n),
+                    &by_path,
+                    &change,
+                    "specs/archive/2027-01-15-refunds",
+                )
+            })
+            .map(|finding| {
+                (
+                    finding.path().to_owned(),
+                    finding.line().map(NonZeroU32::get),
+                )
+            })
+            .collect();
+        assert_eq!(
+            moved,
+            [
+                ("specs/orders/spec.md".to_owned(), Some(7)),
+                ("specs/changes/refunds/deltas.md".to_owned(), Some(12)),
+                ("specs/orders/spec.md".to_owned(), None),
+            ]
+        );
+        let inside = relocate(
+            at("specs/archive/2027-01-15-refunds/design.md", 4),
+            &by_path,
+            &change,
+            "specs/archive/2027-01-15-refunds",
+        );
+        assert_eq!(inside.path(), "specs/changes/refunds/design.md");
+        assert_eq!(inside.line().map(NonZeroU32::get), Some(4));
+    }
+}
